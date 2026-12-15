@@ -4,7 +4,7 @@
   <p>
     <strong>經典 KeyKey 打字靈魂，為 Windows 11 原生重鑄。</strong><br />
     以<strong>粵語輸入優先</strong>的全套<strong>繁體中文輸入法</strong>：內建連續整句<strong>智慧粵語</strong>，同時齊備<strong>速成／倉頡（5代與3代）</strong>、<strong>五筆畫</strong>、<strong>好打／傳統注音</strong>、檔案總管雙擊即用 <strong><code>.cin</code> 自訂碼表</strong>，以及零外部依賴、完全離線的<strong>純 Rust 引擎</strong>。<br />
-    <sub>The classic KeyKey typing soul, reborn natively for Windows 11 — Cantonese-first, full Traditional Chinese IME suite.</sub>
+    <sub>The classic KeyKey typing soul, reborn natively for Windows 11. Cantonese-first, full Traditional Chinese IME suite.</sub>
   </p>
 
   <p>
@@ -45,11 +45,11 @@
 
 ## 初心與理念
 
-**KeyKeyWin 源於一份熱愛。** 過去近二十年，無數用家鍾愛經典 KeyKey——不是因為它花巧，而是因為它恰如其分：反應迅捷、浮動列清爽自然、候選字排序貼心順手、自訂 `.cin` 碼表隨插即用。我們打造 KeyKeyWin，正是希望把這份熱愛延續到現代。
+**KeyKeyWin 源於一份熱愛。** 過去近二十年，無數用家鍾愛經典 KeyKey，不是因為它花巧，而是因為它恰如其分：反應迅捷、浮動列清爽自然、候選字排序貼心順手、自訂 `.cin` 碼表隨插即用。我們打造 KeyKeyWin，正是希望把這份熱愛延續到現代。
 
 同時，我們亦希望透過順手自然的粵語輸入法，**守護並傳承粵語「我手寫我口」的書寫藝術**。能夠隨心所欲地打出日常粵語（如 `唔該晒`、`喺邊度`、`屋企`、`傾偈`），是粵語使用者珍貴的語言文化與生活印記。KeyKeyWin 在齊備全套繁體中文輸入法（速成、倉頡、五筆畫、注音與自訂 `.cin`）的基礎上，堅持以粵語輸入為先，讓粵語用家可以毫無阻礙地寫出自己的聲音。
 
-**由零開始的淨室（Clean-Room）重構——並非分支（Fork）——為未來二十年而建。** KeyKeyWin 不含任何 2008–2009 年舊版程式碼，亦**不是**舊專案的 Fork 或相容性封裝層。由零外部依賴的純 Rust 語言引擎與 `"KKLM2026"` 零拷貝共享記憶體詞庫，到原生處理程序內 Windows TSF COM 伺服器、每螢幕高 DPI Direct2D/DirectWrite 介面，以及系統原生 `winsqlite3.dll` WAL 詞庫同步，每一個環節均以當代系統工程技術與方法論由零打造，不依賴任何額外執行階段套件，期望它能穩健地陪伴用家走過 Windows 11 以至未來二十年甚至更長遠的各代 Windows 系統。
+**由零開始的淨室（Clean-Room）重構，並非分支（Fork），為未來二十年而建。** KeyKeyWin 不含任何 2008–2009 年舊版程式碼，亦**不是**舊專案的 Fork 或相容性封裝層。由零外部依賴的純 Rust 語言引擎與 `"KKLM2026"` 零拷貝共享記憶體詞庫，到原生處理程序內 Windows TSF COM 伺服器、每螢幕高 DPI Direct2D/DirectWrite 介面，以及系統原生 `winsqlite3.dll` WAL 詞庫同步，每一個環節均以當代系統工程技術與方法論由零打造，不依賴任何額外執行階段套件，期望它能穩健地陪伴用家走過 Windows 11 以至未來二十年甚至更長遠的各代 Windows 系統。
 
 ---
 
@@ -58,27 +58,27 @@
 如果你曾經非常喜歡經典 KeyKey 爽快直接的打字節奏、輕巧浮動語言列與零臃腫介面，又希望在現代 Windows 11 擁有一套以粵語為先、同時齊備速成、倉頡、五筆畫、注音與自訂 `.cin` 的完整繁體中文輸入法，**KeyKeyWin** 正是為你而設。
 
 - **貼近香港日常口語的智慧粵語：** 支援連續多字詞整句輸入，內建**耶魯粵語（Yale，預設）**、**香港粵拼（LSHK Jyutping）**、**劉錫祥（Sidney Lau）**及**教院拼音（EduHK）**。提供香港**懶音容錯**（`n/l`、`ng/∅`、`gw/g`、`-n/-ng`、`-t/-k`）、2 至 4 字**首字母簡拼**（`mgs → 唔該晒`、`gdw → 廣東話`）、可自訂空白鍵翻頁或送出候選字，加上自動記住常用詞頻，越打越順手。
-- **齊備所有香港與經典 KeyKey 輸入法：** 隨時一鍵切換**速成五代（香港）**、**倉頡五代（香港）**、經典 **速成三代**、**倉頡三代**、**五筆畫**、**好打注音**與**傳統注音**——完整保留香港繁體標準字形（`裏`、`着`、`羣`、`啓`、`峯`、`污`、`衞`、`綫`、`邨`、`滙`、`恒`、`麪`、`菓`、`鈎`）及香港增補字符集第二平面字元（如 `𨋢`），絕不出現私用區（PUA）亂碼豆腐方格。
+- **齊備所有香港與經典 KeyKey 輸入法：** 隨時一鍵切換**速成五代（香港）**、**倉頡五代（香港）**、經典 **速成三代**、**倉頡三代**、**五筆畫**、**好打注音**與**傳統注音**，完整保留香港繁體標準字形（`裏`、`着`、`羣`、`啓`、`峯`、`污`、`衞`、`綫`、`邨`、`滙`、`恒`、`麪`、`菓`、`鈎`）及香港增補字符集第二平面字元（如 `𨋢`），絕不出現私用區（PUA）亂碼豆腐方格。
 - **雙擊即匯入自訂 `.cin` 碼表：** 手上有慣用的 `.cin` 表格（例如 `HK.cin`、粵語形碼或個人速記碼表）？只需於檔案總管直接雙擊檔案（自動支援 UTF-8、UTF-16 及 Big5/CP950），即可立即啟用並自動依最近使用頻率排序候選字。
-- **全面原生支援 Windows 11 — 100% 完全離線：** 支援每螢幕獨立 DPI 高清繪製，提供 *Windows 11 自動深淺色（Fluent）* 與懷舊 *經典 KeyKey 紫黑主題*，在 Chrome、Edge、新版記事本、Windows Terminal、WinUI 3、Office、開始功能表以至全螢幕遊戲同樣流暢——**零聯網請求、零遙測追蹤、無廣告、無需另裝任何執行階段元件**。
+- **全面原生支援 Windows 11，100% 完全離線：** 支援每螢幕獨立 DPI 高清繪製，提供 *Windows 11 自動深淺色（Fluent）* 與懷舊 *經典 KeyKey 紫黑主題*，在 Chrome、Edge、新版記事本、Windows Terminal、WinUI 3、Office、開始功能表以至全螢幕遊戲同樣流暢，**零聯網請求、零遙測追蹤、無廣告、無需另裝任何執行階段元件**。
 
 ---
 
 ## 下載及安裝
 
-**Windows 11（`x64` 及 `x86`）** — 所有元件打包於單一約 `14 MiB` 安裝程式，無需另外下載 VC++ Redistributable 或 `.NET`。
+**Windows 11（`x64` 及 `x86`）：** 所有元件打包於單一約 `14 MiB` 安裝程式，無需另外下載 VC++ Redistributable 或 `.NET`。
 
 | 安裝檔案 | 說明 | 檔案大小 |
 | :--- | :--- | ---: |
 | **[`KeyKeyWin-Setup-1.0.1.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Setup-1.0.1.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `13.79 MiB` |
 | [`KeyKeyWin-Portable-1.0.1-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Portable-1.0.1-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `13.45 MiB` |
-| [所有版本（`v1.0.1`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/SHA256SUMS.txt) 校驗雜湊值 | — |
+| [所有版本（`v1.0.1`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/SHA256SUMS.txt) 校驗雜湊值 | - |
 
 ### 3 步圖形介面安裝（60 秒完成，無需重新開機）
 
 1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.1.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Setup-1.0.1.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
-2. **一頁完成個人化設定：** 點按「**下一步 &gt;**」，選擇介面語言（`繁體中文`、`简体中文` 或 `English`）、預設主要輸入法（*智慧粵語 — 耶魯／粵拼*、*速成五代（香港）*、*倉頡五代（香港）*、*速成三代*、*倉頡三代*、*五筆畫* 或 *好打注音*）及配色風格（*Windows 11 自動深淺色* 或 *經典 KeyKey 紫黑主題*），亦可在精靈內直接預先匯入自訂 `.cin` 檔案，然後按「**立即安裝**」。
-3. **在 Windows 11 任何位置按 `Win + Space`** 切換至 **KeyKey** 即可開始打字——無需登出或重啟電腦（完成頁更內建即時試打區）。
+2. **一頁完成個人化設定：** 點按「**下一步 &gt;**」，選擇介面語言（`繁體中文`、`简体中文` 或 `English`）、預設主要輸入法（*智慧粵語：耶魯／粵拼*、*速成五代（香港）*、*倉頡五代（香港）*、*速成三代*、*倉頡三代*、*五筆畫* 或 *好打注音*）及配色風格（*Windows 11 自動深淺色* 或 *經典 KeyKey 紫黑主題*），亦可在精靈內直接預先匯入自訂 `.cin` 檔案，然後按「**立即安裝**」。
+3. **在 Windows 11 任何位置按 `Win + Space`** 切換至 **KeyKey** 即可開始打字，無需登出或重啟電腦（完成頁更內建即時試打區）。
 
 <details>
 <summary><strong>免安裝 ZIP、靜默命令列部署與零殘留完整解除安裝</strong></summary>
@@ -185,7 +185,7 @@
 
 | 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.1`，2026） |
 | :--- | :--- | :--- |
-| **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static` — **免裝 VC++ 執行階段**） |
+| **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static`，**免裝 VC++ 執行階段**） |
 | **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（`13.79 MiB` 安裝包） |
 | **個人詞庫同步** | 跨處理程序 `BaseIMEServer.exe` RPC（於 AppContainer / UIPI 失效） | 直接連結 Windows 11 內建 **`winsqlite3.dll`（WAL 模式）**，以 `data_version` 版本號實現跨程式無鎖即時同步 |
 | **粵語與香港支援** | 僅支援簡單 `.cin` 查表或偏重台灣注音 | **連續智慧粵語 Viterbi 引擎**（耶魯／粵拼／劉錫祥／教院）+ 精修香港 **速成／倉頡 `5代` 與 `3代`** + HKSCS 第二平面 |
@@ -312,12 +312,12 @@ KeyKeyWin/
 KeyKeyWin 由 **Keith Li** 創作，歡迎於 [LinkedIn](https://www.linkedin.com/in/keithlihk/) 或 [keithli.com](https://keithli.com) 追蹤我。  
 <sub>KeyKeyWin created by Keith Li, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a>.</sub>
 
-KeyKeyWin 以 MIT 開源授權釋出，衷心期望它能陪伴用家與開發者走過未來二十年甚至更長的日子。誠摯歡迎各位開發者研究、改編或 Fork 本專案——若你以此為基礎建立分支或衍生作品，除了依 MIT 條款保留 [`LICENSE.txt`](LICENSE.txt) 外，若能一併保留上述原作者署名，將非常感激。
+KeyKeyWin 以 MIT 開源授權釋出，衷心期望它能陪伴用家與開發者走過未來二十年甚至更長的日子。誠摯歡迎各位開發者研究、改編或 Fork 本專案。若你以此為基礎建立分支或衍生作品，除了依 MIT 條款保留 [`LICENSE.txt`](LICENSE.txt) 外，若能一併保留上述原作者署名，將非常感激。
 
 ---
 
 ## 授權條款
 
-本專案採用 **MIT 授權條款（MIT License）**——詳見 [`LICENSE.txt`](LICENSE.txt)。所有 KeyKeyWin 原始碼均以 MIT 授權釋出，所有編譯詞庫均嚴格採用相容的寬鬆授權純文字資料集（`MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0`；零 `BSD-3-Clause`）；完整上游出處與 SHA-256 校驗紀錄請參閱 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+本專案採用 **MIT 授權條款（MIT License）**（詳見 [`LICENSE.txt`](LICENSE.txt)）。所有 KeyKeyWin 原始碼均以 MIT 授權釋出，所有編譯詞庫均嚴格採用相容的寬鬆授權純文字資料集（`MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0`；零 `BSD-3-Clause`）；完整上游出處與 SHA-256 校驗紀錄請參閱 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 <sub>KeyKeyWin 為獨立開發的開源專案，與 Yahoo 並無任何隸屬、認可或贊助關係。</sub>

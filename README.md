@@ -3,8 +3,8 @@
   <h1>KeyKey for Windows 11</h1>
   <p>
     <strong>The classic KeyKey typing soul, reborn natively for Windows 11.</strong><br />
-    A Cantonese-first <strong>Traditional Chinese IME suite</strong>—combining continuous <strong>Smart Cantonese</strong> with <strong>Quick &amp; Cangjie (5代 &amp; 3代)</strong>, <strong>5-Stroke</strong>, <strong>Phonetic (注音)</strong>, 1-click <strong><code>.cin</code> import</strong>, and an instant, 100% offline <strong>pure-Rust</strong> engine.<br />
-    <sub>經典 KeyKey 打字手感，為 Windows 11 原生重鑄——粵語優先，齊備速成、倉頡、五筆畫、注音與自訂 <code>.cin</code> 全套繁體中文輸入法。</sub>
+    A Cantonese-first <strong>Traditional Chinese IME suite</strong>, combining continuous <strong>Smart Cantonese</strong> with <strong>Quick &amp; Cangjie (5代 &amp; 3代)</strong>, <strong>5-Stroke</strong>, <strong>Phonetic (注音)</strong>, 1-click <strong><code>.cin</code> import</strong>, and an instant, 100% offline <strong>pure-Rust</strong> engine.<br />
+    <sub>經典 KeyKey 打字手感，為 Windows 11 原生重鑄。粵語優先，齊備速成、倉頡、五筆畫、注音與自訂 <code>.cin</code> 全套繁體中文輸入法。</sub>
   </p>
 
   <p>
@@ -45,40 +45,40 @@
 
 ## Our Story
 
-**KeyKeyWin is built out of love.** For nearly two decades, countless people loved classic KeyKey—not for gimmicks or bloat, but because it stayed out of your way: instant response, a clean floating bar, thoughtful candidate ordering, and effortless `.cin` tables that felt like second nature. KeyKeyWin exists to carry that love forward into the modern era.
+**KeyKeyWin is built out of love.** For nearly two decades, countless people loved classic KeyKey, not for gimmicks or bloat, but because it stayed out of your way: instant response, a clean floating bar, thoughtful candidate ordering, and effortless `.cin` tables that felt like second nature. KeyKeyWin exists to carry that love forward into the modern era.
 
-It is also built to **preserve the living art of 「我手寫我口」 (*writing directly as we speak*)** for Cantonese speakers. Expressing everyday spoken Cantonese naturally—`唔該晒`, `喺邊度`, `屋企`, `傾偈`—is a cherished part of Hong Kong and Cantonese culture. While remaining a complete Traditional Chinese IME suite (Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin`), KeyKeyWin puts natural continuous Cantonese first so Cantonese speakers can write in their own voice effortlessly.
+It is also built to **preserve the living art of 「我手寫我口」 (*writing directly as we speak*)** for Cantonese speakers. Expressing everyday spoken Cantonese naturally (`唔該晒`, `喺邊度`, `屋企`, `傾偈`) is a cherished part of Hong Kong and Cantonese culture. While remaining a complete Traditional Chinese IME suite (Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin`), KeyKeyWin puts natural continuous Cantonese first so Cantonese speakers can write in their own voice effortlessly.
 
-**Built clean-room from the ground up — not a fork — for the next 20+ years.** KeyKeyWin contains zero legacy 2008–2009 source code and is **not** a fork or compatibility wrapper. Every layer—from its zero-dependency pure-Rust linguistic core and `"KKLM2026"` zero-copy memory-mapped lexicon to its native in-process Windows TSF COM servers, Per-Monitor HiDPI Direct2D/DirectWrite UI, and OS-serviced `winsqlite3.dll` WAL database—was engineered from scratch using modern systems technology and methodology, with zero external runtime dependencies, in the hope that this software will live on across Windows 11 and future generations of Windows for the next 20 years and beyond.
+**Built clean-room from the ground up, not a fork, for the next 20+ years.** KeyKeyWin contains zero legacy 2008–2009 source code and is **not** a fork or compatibility wrapper. Every layer, from its zero-dependency pure-Rust linguistic core and `"KKLM2026"` zero-copy memory-mapped lexicon to its native in-process Windows TSF COM servers, Per-Monitor HiDPI Direct2D/DirectWrite UI, and OS-serviced `winsqlite3.dll` WAL database, was engineered from scratch using modern systems technology and methodology, with zero external runtime dependencies, in the hope that this software will live on across Windows 11 and future generations of Windows for the next 20 years and beyond.
 
 ---
 
-## Fast, Familiar, Cantonese-First — Full Traditional Chinese Suite
+## Fast, Familiar, Cantonese-First Traditional Chinese Suite
 
-If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKey—and want a modern Windows 11 Traditional Chinese IME that puts first-class Cantonese front and center alongside Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin` tables—**KeyKeyWin** was crafted for you.
+If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKey, and want a modern Windows 11 Traditional Chinese IME that puts first-class Cantonese front and center alongside Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin` tables, **KeyKeyWin** was crafted for you.
 
 - **Type Cantonese the way Hong Kong actually speaks:** Write full multi-syllable phrases naturally in **Cantonese Yale** (default), **LSHK Jyutping**, **Sidney Lau (`劉錫祥`)**, or **EduHK (`教院拼音`)**. Optional lazy-sound fuzzy matching (`n/l`, `ng/∅`, `gw/g`, `-n/-ng`, `-t/-k`), initial abbreviations (`mgs → 唔該晒`, `gdw → 廣東話`), configurable `Space` key behavior (*Next page* or *Send candidate*), and live frequency learning keep your fingers flying.
-- **Every Hong Kong & classic KeyKey mode ready out of the box:** Switch instantly between **Quick 5 (HK)**, **Cangjie 5 (HK)**, classic **Quick 3 (`速成三代`)**, **Cangjie 3 (`倉頡三代`)**, **5-Stroke (`五筆畫`)**, **Smart Phonetic (`好打注音`)**, and **Traditional Phonetic**—preserving authentic Hong Kong Traditional glyphs (`裏`, `着`, `羣`, `啓`, `峯`, `污`, `衞`, `綫`, `邨`, `滙`, `恒`, `麪`, `菓`, `鈎`) and HKSCS Plane-2 characters (`𨋢`) with zero Private Use Area "tofu" boxes.
+- **Every Hong Kong & classic KeyKey mode ready out of the box:** Switch instantly between **Quick 5 (HK)**, **Cangjie 5 (HK)**, classic **Quick 3 (`速成三代`)**, **Cangjie 3 (`倉頡三代`)**, **5-Stroke (`五筆畫`)**, **Smart Phonetic (`好打注音`)**, and **Traditional Phonetic**, preserving authentic Hong Kong Traditional glyphs (`裏`, `着`, `羣`, `啓`, `峯`, `污`, `衞`, `綫`, `邨`, `滙`, `恒`, `麪`, `菓`, `鈎`) and HKSCS Plane-2 characters (`𨋢`) with zero Private Use Area "tofu" boxes.
 - **Double-click `.cin` custom tables:** Have a beloved custom `.cin` dictionary (`HK.cin`, Cantonese shape tables, or personal shorthand)? Double-click it in Windows Explorer (UTF-8, UTF-16, or Big5) to install it immediately with live dynamic candidate ordering.
-- **Native everywhere on Windows 11 — 100% offline:** Crisp Per-Monitor HiDPI rendering in *Windows 11 Fluent Auto* or nostalgic *Classic KeyKey Purple* across Chrome, Edge, New Notepad, Windows Terminal, WinUI 3, Office, Start Menu, and fullscreen games—with **zero cloud calls, zero telemetry, zero ads, and zero extra runtime downloads**.
+- **Native everywhere on Windows 11, 100% offline:** Crisp Per-Monitor HiDPI rendering in *Windows 11 Fluent Auto* or nostalgic *Classic KeyKey Purple* across Chrome, Edge, New Notepad, Windows Terminal, WinUI 3, Office, Start Menu, and fullscreen games, with **zero cloud calls, zero telemetry, zero ads, and zero extra runtime downloads**.
 
 ---
 
 ## Download and Install
 
-**下載及安裝（Windows 11 `x64` & `x86`）** — Everything fits in a single `~14 MiB` installer with no VC++ Redistributable or `.NET` download required.
+**下載及安裝（Windows 11 `x64` & `x86`）:** Everything fits in a single `~14 MiB` installer with no VC++ Redistributable or `.NET` download required.
 
 | Package | Description | Size |
 | :--- | :--- | ---: |
 | **[`KeyKeyWin-Setup-1.0.1.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Setup-1.0.1.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `13.79 MiB` |
 | [`KeyKeyWin-Portable-1.0.1-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Portable-1.0.1-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `13.45 MiB` |
-| [All Releases (`v1.0.1`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/SHA256SUMS.txt) integrity checksums | — |
+| [All Releases (`v1.0.1`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/SHA256SUMS.txt) integrity checksums | - |
 
 ### 3-Step GUI Setup (60 Seconds, No Reboot)
 
 1. **Download & run [`KeyKeyWin-Setup-1.0.1.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Setup-1.0.1.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
-2. **Personalize in one screen:** Click **Next &gt;**, then pick your UI language (`繁體中文`, `简体中文`, or `English`), default input method (*Smart Cantonese — Yale / Jyutping*, *Quick 5 HK*, *Cangjie 5 HK*, *Quick 3*, *Cangjie 3*, *5-Stroke*, or *Smart Phonetic*), theme (*Windows 11 Auto* or *Classic KeyKey Purple*), and optionally pre-import a custom `.cin` file—then click **Install Now** (`立即安裝`).
-3. **Press `Win + Space` anywhere on Windows 11** to switch to **KeyKey** immediately—no sign-out or reboot needed (you can even test typing right inside the Finish screen's live sandbox).
+2. **Personalize in one screen:** Click **Next &gt;**, then pick your UI language (`繁體中文`, `简体中文`, or `English`), default input method (*Smart Cantonese: Yale / Jyutping*, *Quick 5 HK*, *Cangjie 5 HK*, *Quick 3*, *Cangjie 3*, *5-Stroke*, or *Smart Phonetic*), theme (*Windows 11 Auto* or *Classic KeyKey Purple*), and optionally pre-import a custom `.cin` file, then click **Install Now** (`立即安裝`).
+3. **Press `Win + Space` anywhere on Windows 11** to switch to **KeyKey** immediately. No sign-out or reboot is needed (you can even test typing right inside the Finish screen's live sandbox).
 
 <details>
 <summary><strong>Portable ZIP, Silent CLI Deployment &amp; Clean Zero-Residue Uninstall</strong></summary>
@@ -181,11 +181,11 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 
 ## Why KeyKeyWin Stands Apart
 
-**KeyKeyWin** is a **ground-up clean-room build—not a fork** of 2008 C++98/Objective-C code and never a compromised cross-platform wrapper. Every subsystem is engineered cleanly for **Windows 11 and future versions of Windows** so Traditional Chinese and Cantonese typists have a dependable native IME built to last decades.
+**KeyKeyWin** is a **ground-up clean-room build, not a fork** of 2008 C++98/Objective-C code and never a compromised cross-platform wrapper. Every subsystem is engineered cleanly for **Windows 11 and future versions of Windows** so Traditional Chinese and Cantonese typists have a dependable native IME built to last decades.
 
 | Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.1`, 2026) |
 | :--- | :--- | :--- |
-| **Linguistic Core** | C++98 raw pointers, 2009 SQLite `3.6.11`, 2007 Expat `2.0.1` | Pure-Rust `EngineRust/` with **zero external Cargo crates** and static CRT (`/MT`, `+crt-static` — **zero VC++ Redistributable needed**) |
+| **Linguistic Core** | C++98 raw pointers, 2009 SQLite `3.6.11`, 2007 Expat `2.0.1` | Pure-Rust `EngineRust/` with **zero external Cargo crates** and static CRT (`/MT`, `+crt-static`, **zero VC++ Redistributable needed**) |
 | **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`13.79 MiB` setup) |
 | **User Phrase Sync** | Out-of-process `BaseIMEServer.exe` RPC (broken by AppContainer/UIPI) | Windows 11 inbox **`winsqlite3.dll` in WAL mode** with lock-free cross-process `data_version` epoch sync |
 | **Cantonese & HK Suite** | Basic `.cin` lookups or Taiwan-only Mandarin focus | **Continuous Cantonese Viterbi** (*Yale*, *Jyutping*, *Sidney Lau*, *EduHK*) + curated HK **Quick/Cangjie `5代` & `3代`** + HKSCS Plane-2 |
@@ -231,7 +231,7 @@ User phrase learning and dynamic candidate frequency link directly against Windo
 
 ### Privacy Guarantee
 - **100% Offline at Runtime:** Neither `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, `KeyKeyPhraseHelper.dll`, nor `KeyKeyPreferences.exe` opens network sockets or phones home.
-- **Zero Telemetry & Zero Background Daemons:** No analytics, no crash-uploaders, and no always-on helper service—user preferences live in human-readable atomic XML `.plist` files and local SQLite WAL under `%APPDATA%\KeyKey`.
+- **Zero Telemetry & Zero Background Daemons:** No analytics, no crash-uploaders, and no always-on helper service. User preferences live in human-readable atomic XML `.plist` files and local SQLite WAL under `%APPDATA%\KeyKey`.
 
 ### Reproducible 19-Artifact Permissive Corpus (`Tools/BuildDatabase.py`)
 Every lexicon build fetches and SHA-256-verifies **19 plain-text files across 7 strictly permissive upstream repositories** (with an air-gapped `--from-source-only` offline fallback built directly into `KeyKeyDbCooker.exe`):
@@ -311,12 +311,12 @@ KeyKeyWin/
 
 KeyKeyWin created by **Keith Li**, follow me on [LinkedIn](https://www.linkedin.com/in/keithlihk/) or [keithli.com](https://keithli.com).
 
-KeyKeyWin is shared openly under the MIT License in the hope that it serves users and fellow developers for the next 20+ years. You are warmly welcome to study, build upon, or fork this project—if you do, retaining the creator credit above alongside the MIT notice in [`LICENSE.txt`](LICENSE.txt) is very much appreciated.
+KeyKeyWin is shared openly under the MIT License in the hope that it serves users and fellow developers for the next 20+ years. You are warmly welcome to study, build upon, or fork this project. If you do, retaining the creator credit above alongside the MIT notice in [`LICENSE.txt`](LICENSE.txt) is very much appreciated.
 
 ---
 
 ## License
 
-**MIT License** — see [`LICENSE.txt`](LICENSE.txt). All KeyKeyWin source code is MIT-licensed, and all cooked lexicon inputs use strictly permissive plain-text datasets (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`; zero `BSD-3-Clause`); see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for complete upstream attributions and SHA-256 commit pins.
+**MIT License** (see [`LICENSE.txt`](LICENSE.txt)). All KeyKeyWin source code is MIT-licensed, and all cooked lexicon inputs use strictly permissive plain-text datasets (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`; zero `BSD-3-Clause`); see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for complete upstream attributions and SHA-256 commit pins.
 
 <sub>KeyKeyWin is an independent clean-room open-source project and is not affiliated with, endorsed by, or sponsored by Yahoo.</sub>
