@@ -27,6 +27,7 @@
 
   <p>
     <a href="#download-and-install"><strong>Download &amp; Install</strong></a> &nbsp;·&nbsp;
+    <a href="#our-story">Our Story</a> &nbsp;·&nbsp;
     <a href="#visual-tour">Visual Tour</a> &nbsp;·&nbsp;
     <a href="#input-methods-and-everyday-shortcuts">Input Methods</a> &nbsp;·&nbsp;
     <a href="#why-keykeywin-stands-apart">Why KeyKeyWin</a> &nbsp;·&nbsp;
@@ -41,6 +42,16 @@
 </div>
 
 <br />
+
+## Our Story
+
+**KeyKeyWin is built out of love.** For nearly two decades, countless people loved classic KeyKey—not for gimmicks or bloat, but because it stayed out of your way: instant response, a clean floating bar, thoughtful candidate ordering, and effortless `.cin` tables that felt like second nature. KeyKeyWin exists to carry that love forward into the modern era.
+
+It is also built to **preserve the living art of 「我手寫我口」 (*writing directly as we speak*)** for Cantonese speakers. Expressing everyday spoken Cantonese naturally—`唔該晒`, `喺邊度`, `屋企`, `傾偈`—is a cherished part of Hong Kong and Cantonese culture. While remaining a complete Traditional Chinese IME suite (Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin`), KeyKeyWin puts natural continuous Cantonese first so Cantonese speakers can write in their own voice effortlessly.
+
+**Built clean-room from the ground up — not a fork — for the next 20+ years.** KeyKeyWin contains zero legacy 2008–2009 source code and is **not** a fork or compatibility wrapper. Every layer—from its zero-dependency pure-Rust linguistic core and `"KKLM2026"` zero-copy memory-mapped lexicon to its native in-process Windows TSF COM servers, Per-Monitor HiDPI Direct2D/DirectWrite UI, and OS-serviced `winsqlite3.dll` WAL database—was engineered from scratch using modern systems technology and methodology, with zero external runtime dependencies, in the hope that this software will live on across Windows 11 and future generations of Windows for the next 20 years and beyond.
+
+---
 
 ## Fast, Familiar, Cantonese-First — Full Traditional Chinese Suite
 
@@ -170,7 +181,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 
 ## Why KeyKeyWin Stands Apart
 
-Rather than wrapping a 2008 C++98 codebase or chasing lowest-common-denominator cross-platform layers, **KeyKeyWin** is engineered specifically to be a flagship native Windows 11 citizen for Hong Kong and Traditional Chinese typists.
+**KeyKeyWin** is a **ground-up clean-room build—not a fork** of 2008 C++98/Objective-C code and never a compromised cross-platform wrapper. Every subsystem is engineered cleanly for **Windows 11 and future versions of Windows** so Traditional Chinese and Cantonese typists have a dependable native IME built to last decades.
 
 | Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.1`, 2026) |
 | :--- | :--- | :--- |
@@ -235,7 +246,10 @@ Every lexicon build fetches and SHA-256-verifies **19 plain-text files across 7 
 | `chiakich/ChiaKey-Lexicon` (OpenFormosa CV25) | 1 | `CC0-1.0` | Traditional Chinese bigram language model data |
 | `BYVoid/OpenCC` | 3 | `Apache-2.0` | Traditional-to-Simplified character & phrase conversion dictionaries |
 
-**Strict License Firewall:** Copyleft (`GPL` / `LGPL`), `ODbL-1.0` (`jyut6ping3.maps.dict.yaml`), `CC-BY-SA`, Non-Commercial (`words.hk` / `wordshk.txt`), and legacy `BSD-3-Clause` binary seeds are **strictly excluded**. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for every pinned Git commit SHA, SHA-256 digest, and upstream license notice.
+### Clean-Room Guarantee & Verified License Firewall
+- **100% Clean-Room MIT Source Code (Not a Fork):** Every source file in `EngineRust/`, `WindowsModern/`, `Packaging/`, `Tools/`, and `Tests/` is written from scratch under the **MIT License** ([`LICENSE.txt`](LICENSE.txt)), with **zero external Cargo crates**, **zero third-party runtime DLLs** (linking strictly to OS-serviced Windows libraries and static MSVC CRT), and **zero legacy `BSD-3-Clause` source files or binary seed blobs** (`KeyKeySource.db`).
+- **Audited 19-Artifact Permissive Corpus:** `KeyKeyDbCooker.exe` reads **exclusively** the 19 explicitly named plain-text files pinned by Git commit SHA and SHA-256 digest in `Tools/BuildDatabase.py` (no wildcard directory globs, plus an air-gapped `--from-source-only` MIT fallback). All 7 upstream licenses (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`) have been verified directly against their pinned upstream commits, and complete copyright and license notices ship in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) inside both this repository and the Windows installer/portable packages.
+- **Strictly Excluded Non-Permissive Sources:** Copyleft (`GPL` / `LGPL`, including `CanCLID/rime-cantonese-schemes`, `rime/rime-essay`, `rime/rime-stroke`, `rime/rime-cangjie`, and `chewing/libchewing-data`), `ODbL-1.0` (`jyut6ping3.maps.dict.yaml`, `chiaki-tw-homophone-bigram-clean`), Share-Alike (`CC-BY-SA`), Non-Commercial (`words.hk` / `wordshk.txt`, `chiaki-tw-homophone-bigram`, `chiaki-tw-pmi-bigram`), and legacy `BSD-3-Clause` code or binary seeds are **strictly excluded**.
 
 ---
 
@@ -296,6 +310,8 @@ KeyKeyWin/
 ## Author
 
 KeyKeyWin created by **Keith Li**, follow me on [LinkedIn](https://www.linkedin.com/in/keithlihk/) or [keithli.com](https://keithli.com).
+
+KeyKeyWin is shared openly under the MIT License in the hope that it serves users and fellow developers for the next 20+ years. You are warmly welcome to study, build upon, or fork this project—if you do, retaining the creator credit above alongside the MIT notice in [`LICENSE.txt`](LICENSE.txt) is very much appreciated.
 
 ---
 

@@ -27,6 +27,7 @@
 
   <p>
     <a href="#下載及安裝"><strong>下載及安裝</strong></a> &nbsp;·&nbsp;
+    <a href="#初心與理念">初心與理念</a> &nbsp;·&nbsp;
     <a href="#介面預覽">介面預覽</a> &nbsp;·&nbsp;
     <a href="#內建輸入法與常用快捷鍵">輸入法與快捷鍵</a> &nbsp;·&nbsp;
     <a href="#為何選擇-keykeywin">為何選擇 KeyKeyWin</a> &nbsp;·&nbsp;
@@ -41,6 +42,16 @@
 </div>
 
 <br />
+
+## 初心與理念
+
+**KeyKeyWin 源於一份熱愛。** 過去近二十年，無數用家鍾愛經典 KeyKey——不是因為它花巧，而是因為它恰如其分：反應迅捷、浮動列清爽自然、候選字排序貼心順手、自訂 `.cin` 碼表隨插即用。我們打造 KeyKeyWin，正是希望把這份熱愛延續到現代。
+
+同時，我們亦希望透過順手自然的粵語輸入法，**守護並傳承粵語「我手寫我口」的書寫藝術**。能夠隨心所欲地打出日常粵語（如 `唔該晒`、`喺邊度`、`屋企`、`傾偈`），是粵語使用者珍貴的語言文化與生活印記。KeyKeyWin 在齊備全套繁體中文輸入法（速成、倉頡、五筆畫、注音與自訂 `.cin`）的基礎上，堅持以粵語輸入為先，讓粵語用家可以毫無阻礙地寫出自己的聲音。
+
+**由零開始的淨室（Clean-Room）重構——並非分支（Fork）——為未來二十年而建。** KeyKeyWin 不含任何 2008–2009 年舊版程式碼，亦**不是**舊專案的 Fork 或相容性封裝層。由零外部依賴的純 Rust 語言引擎與 `"KKLM2026"` 零拷貝共享記憶體詞庫，到原生處理程序內 Windows TSF COM 伺服器、每螢幕高 DPI Direct2D/DirectWrite 介面，以及系統原生 `winsqlite3.dll` WAL 詞庫同步，每一個環節均以當代系統工程技術與方法論由零打造，不依賴任何額外執行階段套件，期望它能穩健地陪伴用家走過 Windows 11 以至未來二十年甚至更長遠的各代 Windows 系統。
+
+---
 
 ## 熟悉手感，粵語優先的全套繁體中文體驗
 
@@ -170,7 +181,7 @@
 
 ## 為何選擇 KeyKeyWin
 
-**KeyKeyWin** 並非簡單封裝 2008 年舊版 C++98 程式碼，亦不因遷就跨平台抽象層而犧牲桌面體驗，而是專門針對 **Windows 11** 與 **香港／繁體中文打字流程**由零重構的原生輸入法。
+**KeyKeyWin** 是**由零編寫的淨室架構（Clean-Room Build），並非舊版分支（Fork）**，亦不因遷就跨平台抽象層而犧牲桌面體驗；每個子系統均專為 **Windows 11 與未來各代 Windows** 的長遠穩定運作而設。
 
 | 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.1`，2026） |
 | :--- | :--- | :--- |
@@ -235,7 +246,10 @@
 | `chiakich/ChiaKey-Lexicon`（OpenFormosa CV25） | 1 | `CC0-1.0` | 繁體中文雙詞（Bigram）語言模型資料 |
 | `BYVoid/OpenCC` | 3 | `Apache-2.0` | 繁體轉簡體字元與詞彙轉換表 |
 
-**嚴格授權防火牆：** 專案**嚴格排除** Copyleft（`GPL` / `LGPL`）、`ODbL-1.0`（`jyut6ping3.maps.dict.yaml`）、`CC-BY-SA`、非商業條款（`words.hk` / `wordshk.txt`）以及舊式 `BSD-3-Clause` 二進位資料庫。完整 Git Commit SHA 鎖定版本、SHA-256 雜湊值與第三方授權聲明請參閱 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+### 淨室架構保證與經實證校驗的授權防火牆
+- **100% 淨室 MIT 原始碼（非 Fork）：** `EngineRust/`、`WindowsModern/`、`Packaging/`、`Tools/` 與 `Tests/` 內全部原始碼皆由零編寫並採用 **MIT 授權條款**（[`LICENSE.txt`](LICENSE.txt)）；**零外部 Cargo 套件依賴**、**零第三方執行期 DLL**（僅連結 Windows 系統原生函式庫與靜態 MSVC CRT），且**完全不含任何舊式 `BSD-3-Clause` 原始碼或二進位資料庫（`KeyKeySource.db`）**。
+- **19 個寬鬆授權語料逐一校驗：** `KeyKeyDbCooker.exe` 僅讀取 `Tools/BuildDatabase.py` 中以確切 Git Commit SHA 與 SHA-256 雜湊值鎖定的 19 個指定純文字檔（絕不以萬用字元掃描目錄，並內建 `--from-source-only` 離線 MIT 回退模式）。全部 7 個上游專案授權（`MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0`）皆已直接核對其鎖定提交紀錄之原始授權檔案，完整版權與授權全文已收錄於 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)，並隨原始碼、安裝程式與免安裝壓縮包一併提供。
+- **嚴格排除非寬鬆授權來源：** Copyleft（`GPL` / `LGPL`，包括 `CanCLID/rime-cantonese-schemes`、`rime/rime-essay`、`rime/rime-stroke`、`rime/rime-cangjie` 與 `chewing/libchewing-data`）、`ODbL-1.0`（`jyut6ping3.maps.dict.yaml`、`chiaki-tw-homophone-bigram-clean`）、相同方式分享（`CC-BY-SA`）、非商業條款（`words.hk` / `wordshk.txt`、`chiaki-tw-homophone-bigram`、`chiaki-tw-pmi-bigram`）以及舊式 `BSD-3-Clause` 程式碼與二進位詞庫一律**嚴格排除**。
 
 ---
 
@@ -297,6 +311,8 @@ KeyKeyWin/
 
 KeyKeyWin 由 **Keith Li** 創作，歡迎於 [LinkedIn](https://www.linkedin.com/in/keithlihk/) 或 [keithli.com](https://keithli.com) 追蹤我。  
 <sub>KeyKeyWin created by Keith Li, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a>.</sub>
+
+KeyKeyWin 以 MIT 開源授權釋出，衷心期望它能陪伴用家與開發者走過未來二十年甚至更長的日子。誠摯歡迎各位開發者研究、改編或 Fork 本專案——若你以此為基礎建立分支或衍生作品，除了依 MIT 條款保留 [`LICENSE.txt`](LICENSE.txt) 外，若能一併保留上述原作者署名，將非常感激。
 
 ---
 
