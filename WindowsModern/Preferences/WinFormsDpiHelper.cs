@@ -553,6 +553,43 @@ namespace KeyKeyPreferences
                 }
             }
 
+            private Font RemapOwnedFont(
+                Font current,
+                float newScale,
+                Dictionary<Font, FontSpec> oldSpecs,
+                Dictionary<Font, Font> remapped)
+            {
+                if (current == null || !oldSpecs.ContainsKey(current))
+                {
+                    return null;
+                }
+                Font replacement;
+                if (!remapped.TryGetValue(current, out replacement))
+                {
+                    FontSpec spec = oldSpecs[current];
+                    replacement = Create(spec.Family, spec.SizePt, newScale, spec.Style);
+                    remapped[current] = replacement;
+                }
+                return replacement;
+            }
+
+            private void RemapCellStyleFont(
+                DataGridViewCellStyle style,
+                float newScale,
+                Dictionary<Font, FontSpec> oldSpecs,
+                Dictionary<Font, Font> remapped)
+            {
+                if (style == null || style.Font == null)
+                {
+                    return;
+                }
+                Font replacement = RemapOwnedFont(style.Font, newScale, oldSpecs, remapped);
+                if (replacement != null)
+                {
+                    style.Font = replacement;
+                }
+            }
+
             private void ApplyRescaledFontsRecursive(
                 Control ctrl,
                 float newScale,
@@ -570,23 +607,52 @@ namespace KeyKeyPreferences
                                             (isRoot || ctrl.Parent == null || !ReferenceEquals(current, ctrl.Parent.Font));
                 if (hasExplicitOwnedFont)
                 {
-                    Font replacement;
-                    if (!remapped.TryGetValue(current, out replacement))
+                    Font replacement = RemapOwnedFont(current, newScale, oldSpecs, remapped);
+                    if (replacement != null)
                     {
-                        FontSpec spec = oldSpecs[current];
-                        replacement = Create(spec.Family, spec.SizePt, newScale, spec.Style);
-                        remapped[current] = replacement;
+                        ctrl.ResetFont();
+                        ctrl.Font = replacement;
                     }
-                    ctrl.ResetFont();
-                    ctrl.Font = replacement;
                 }
 
-                if (ctrl is Form || ctrl is Panel || ctrl is GroupBox)
+                DataGridView dgv = ctrl as DataGridView;
+                if (dgv != null)
                 {
-                    for (int i = 0; i < ctrl.Controls.Count; ++i)
+                    RemapCellStyleFont(dgv.ColumnHeadersDefaultCellStyle, newScale, oldSpecs, remapped);
+                    RemapCellStyleFont(dgv.DefaultCellStyle, newScale, oldSpecs, remapped);
+                    RemapCellStyleFont(dgv.RowHeadersDefaultCellStyle, newScale, oldSpecs, remapped);
+                    RemapCellStyleFont(dgv.RowsDefaultCellStyle, newScale, oldSpecs, remapped);
+                    RemapCellStyleFont(dgv.AlternatingRowsDefaultCellStyle, newScale, oldSpecs, remapped);
+                    for (int c = 0; c < dgv.Columns.Count; ++c)
                     {
-                        ApplyRescaledFontsRecursive(ctrl.Controls[i], newScale, oldSpecs, remapped, false);
+                        DataGridViewColumn col = dgv.Columns[c];
+                        if (col.HasDefaultCellStyle)
+                        {
+                            RemapCellStyleFont(col.DefaultCellStyle, newScale, oldSpecs, remapped);
+                        }
+                        if (col.HeaderCell != null && col.HeaderCell.HasStyle)
+                        {
+                            RemapCellStyleFont(col.HeaderCell.Style, newScale, oldSpecs, remapped);
+                        }
                     }
+                    int rowHeight = Math.Max(24, (int)Math.Round(28f * newScale));
+                    dgv.RowTemplate.Height = rowHeight;
+                    for (int r = 0; r < dgv.Rows.Count; ++r)
+                    {
+                        if (!dgv.Rows[r].IsNewRow)
+                        {
+                            dgv.Rows[r].Height = rowHeight;
+                        }
+                    }
+                    if (dgv.IsHandleCreated && dgv.ColumnHeadersVisible)
+                    {
+                        dgv.AutoResizeColumnHeadersHeight();
+                    }
+                }
+
+                for (int i = 0; i < ctrl.Controls.Count; ++i)
+                {
+                    ApplyRescaledFontsRecursive(ctrl.Controls[i], newScale, oldSpecs, remapped, false);
                 }
             }
 
@@ -965,12 +1031,9 @@ namespace KeyKeyPreferences
                 return;
             }
 
-            if (parent is Form || parent is Panel || parent is GroupBox)
+            for (int i = 0; i < parent.Controls.Count; ++i)
             {
-                for (int i = 0; i < parent.Controls.Count; ++i)
-                {
-                    RescaleDataGridViewsRecursive(parent.Controls[i], scale);
-                }
+                RescaleDataGridViewsRecursive(parent.Controls[i], scale);
             }
         }
 

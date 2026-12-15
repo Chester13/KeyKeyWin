@@ -214,6 +214,7 @@ public:
     static bool IsUserDirectoryAppContainerConfigured(const std::wstring& userDir);
     static std::wstring ResolveDefaultDataDirectory(HMODULE moduleHandle);
     static std::wstring ResolveDefaultUserDirectory(bool applyAcl);
+    static bool IsDirectoryWritableForTest(const std::wstring& dirPath);
 
     // Deterministic US-QWERTY shifted printable ASCII translation required by KeyKeyCore.
     static bool PrintableAsciiFromVirtualKey(UINT vk, bool shiftDown, bool capsLockOn, char& outChar);

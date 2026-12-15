@@ -89,6 +89,10 @@ public:
     RECT partRect(FloatingBarPart part) const;
     void simulateClickPart(FloatingBarPart part);
     void forcePaintForTest();
+    void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    bool isTrackingMouseLeaveForTest() const { return m_trackingMouseLeave; }
+    UINT layoutDpiForTest() const { return m_layoutDpi; }
     void setForegroundOverrideForTest(int mode) { m_foregroundOverrideForTest = mode; }
     bool isDeferredShowPendingForTest() const { return m_deferredShowPending; }
     static constexpr UINT_PTR deferredShowTimerIdForTest() { return kTimerDeferredShow; }
@@ -157,6 +161,8 @@ private:
     bool m_mouseDown = false;
     bool m_dragging = false;
     bool m_inPopupMenu = false;
+    bool m_deviceLostDuringRender = false;
+    bool m_forceRecreateTargetOnceForTest = false;
     POINT m_dragStartScreen = {};
     POINT m_dragWinStart = {};
 

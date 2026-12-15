@@ -14,6 +14,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -211,8 +212,14 @@ bool DirectoryIsWritable(const std::wstring& dirPath) {
     CreateDirectoryW(dirPath.c_str(), nullptr);
     DWORD attrs = GetFileAttributesW(dirPath.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) return false;
-    std::wstring probe = dirPath + L"\\.keykey_probe_" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-    HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    static std::atomic<uint32_t> s_probeSeq{0};
+    uint32_t seq = s_probeSeq.fetch_add(1, std::memory_order_relaxed);
+    std::wstring probe = dirPath + L"\\.keykey_probe_" +
+                         std::to_wstring(GetCurrentProcessId()) + L"_" +
+                         std::to_wstring(GetCurrentThreadId()) + L"_" +
+                         std::to_wstring(seq) + L".tmp";
+    HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     CloseHandle(h);
@@ -613,8 +620,21 @@ struct SharedRuntimeCache {
 };
 
 SharedRuntimeCache& GetSharedRuntimeCache() {
-    static SharedRuntimeCache cache;
-    return cache;
+    // Immortal heap singleton (mirroring SharedDirect2DFactories): prevents DLL_PROCESS_DETACH
+    // CRT atexit destructors from acquiring mutexes or calling kk_runtime_destroy under OS loader lock
+    // during ExitProcess after sibling threads are terminated. Explicit eviction occurs outside
+    // loader lock in DllCanUnloadNow() via EvictSharedInstance().
+    static SharedRuntimeCache* const cache = new SharedRuntimeCache();
+    return *cache;
+}
+
+bool IsEmergencyTempFallbackUserDir(const std::wstring& dir) {
+    constexpr const wchar_t kSuffix[] = L"KeyKeyAppContainer";
+    constexpr size_t kSuffixLen = (sizeof(kSuffix) / sizeof(wchar_t)) - 1;
+    if (dir.size() < kSuffixLen) return false;
+    size_t pos = dir.size() - kSuffixLen;
+    if (pos > 0 && dir[pos - 1] != L'\\' && dir[pos - 1] != L'/') return false;
+    return _wcsicmp(dir.c_str() + pos, kSuffix) == 0;
 }
 
 bool HasValidKlmMagic(const std::wstring& klmPath) {
@@ -1044,6 +1064,10 @@ std::wstring KeyKeyEngineRuntime::ResolveDefaultUserDirectory(bool applyAcl) {
     return fallback;
 }
 
+bool KeyKeyEngineRuntime::IsDirectoryWritableForTest(const std::wstring& dirPath) {
+    return DirectoryIsWritable(dirPath);
+}
+
 bool KeyKeyEngineRuntime::PrintableAsciiFromVirtualKey(UINT vk, bool shiftDown, bool capsLockOn, char& outChar) {
     if (vk >= 'A' && vk <= 'Z') {
         bool upper = shiftDown ^ capsLockOn;
@@ -1100,61 +1124,78 @@ bool KeyKeyEngineRuntime::IsEvictionSignaled() {
 
 void KeyKeyEngineRuntime::EvictSharedInstance() {
     auto& cache = GetSharedRuntimeCache();
-    std::lock_guard<std::mutex> guard(cache.mutex);
-    cache.warmInstance.reset();
-    cache.cachedModule = nullptr;
-    cache.cachedDataDir.clear();
-    cache.cachedUserDir.clear();
-}
-
-std::shared_ptr<KeyKeyEngineRuntime> KeyKeyEngineRuntime::SharedInstance(HMODULE moduleHandle) {
-    auto& cache = GetSharedRuntimeCache();
-    std::lock_guard<std::mutex> guard(cache.mutex);
-
-    const bool evictSignaled = IsEvictionSignaled();
-    if (evictSignaled) {
-        cache.warmInstance.reset();
+    std::shared_ptr<KeyKeyEngineRuntime> evicted;
+    {
+        std::lock_guard<std::mutex> guard(cache.mutex);
+        evicted = std::move(cache.warmInstance);
         cache.cachedModule = nullptr;
         cache.cachedDataDir.clear();
         cache.cachedUserDir.clear();
     }
+    evicted.reset();
+}
 
-    const std::wstring envDataDir = GetEnvVarW(L"KEYKEYWIN_DATA_DIR");
-    const std::wstring envUserDir = GetEnvVarW(L"KEYKEYWIN_USER_DIR");
-    const bool useDefaultCache = envDataDir.empty() && envUserDir.empty();
+std::shared_ptr<KeyKeyEngineRuntime> KeyKeyEngineRuntime::SharedInstance(HMODULE moduleHandle) {
+    auto& cache = GetSharedRuntimeCache();
+    std::shared_ptr<KeyKeyEngineRuntime> evictedOnSignal;
+    std::shared_ptr<KeyKeyEngineRuntime> evictedOnReplace;
+    std::shared_ptr<KeyKeyEngineRuntime> result;
+    {
+        std::lock_guard<std::mutex> guard(cache.mutex);
 
-    std::wstring dataDir;
-    std::wstring userDir;
-    if (useDefaultCache &&
-        cache.cachedModule == moduleHandle &&
-        !cache.cachedDataDir.empty() &&
-        !cache.cachedUserDir.empty()) {
-        dataDir = cache.cachedDataDir;
-        userDir = cache.cachedUserDir;
-    } else {
-        dataDir = envDataDir.empty() ? ResolveDefaultDataDirectory(moduleHandle) : envDataDir;
-        userDir = envUserDir.empty() ? ResolveDefaultUserDirectory(true) : ResolveDefaultUserDirectory(false);
-        if (useDefaultCache && !dataDir.empty() && !userDir.empty()) {
-            cache.cachedModule = moduleHandle;
-            cache.cachedDataDir = dataDir;
-            cache.cachedUserDir = userDir;
+        const bool evictSignaled = IsEvictionSignaled();
+        if (evictSignaled) {
+            evictedOnSignal = std::move(cache.warmInstance);
+            cache.cachedModule = nullptr;
+            cache.cachedDataDir.clear();
+            cache.cachedUserDir.clear();
+        }
+
+        const std::wstring envDataDir = GetEnvVarW(L"KEYKEYWIN_DATA_DIR");
+        const std::wstring envUserDir = GetEnvVarW(L"KEYKEYWIN_USER_DIR");
+        const bool useDefaultCache = envDataDir.empty() && envUserDir.empty();
+
+        std::wstring dataDir;
+        std::wstring userDir;
+        if (useDefaultCache &&
+            cache.cachedModule == moduleHandle &&
+            !cache.cachedDataDir.empty() &&
+            !cache.cachedUserDir.empty()) {
+            dataDir = cache.cachedDataDir;
+            userDir = cache.cachedUserDir;
+        } else {
+            dataDir = envDataDir.empty() ? ResolveDefaultDataDirectory(moduleHandle) : envDataDir;
+            userDir = envUserDir.empty() ? ResolveDefaultUserDirectory(true) : ResolveDefaultUserDirectory(false);
+        }
+
+        if (cache.warmInstance &&
+            cache.warmInstance->isInitialized() &&
+            cache.warmInstance->dataDirectory() == dataDir &&
+            cache.warmInstance->userDirectory() == userDir) {
+            result = cache.warmInstance;
+        } else {
+            auto sp = std::make_shared<KeyKeyEngineRuntime>(dataDir, userDir, "", false);
+            const bool isFallbackTempUserDir = envUserDir.empty() && IsEmergencyTempFallbackUserDir(userDir);
+            if (sp && sp->isInitialized() && !evictSignaled && !isFallbackTempUserDir) {
+                evictedOnReplace = std::move(cache.warmInstance);
+                cache.warmInstance = sp;
+                if (useDefaultCache && !dataDir.empty() && !userDir.empty()) {
+                    cache.cachedModule = moduleHandle;
+                    cache.cachedDataDir = dataDir;
+                    cache.cachedUserDir = userDir;
+                }
+            } else {
+                evictedOnReplace = std::move(cache.warmInstance);
+                cache.cachedModule = nullptr;
+                cache.cachedDataDir.clear();
+                cache.cachedUserDir.clear();
+            }
+            result = std::move(sp);
         }
     }
-
-    if (cache.warmInstance &&
-        cache.warmInstance->isInitialized() &&
-        cache.warmInstance->dataDirectory() == dataDir &&
-        cache.warmInstance->userDirectory() == userDir) {
-        return cache.warmInstance;
-    }
-
-    auto sp = std::make_shared<KeyKeyEngineRuntime>(dataDir, userDir, "", false);
-    if (sp && sp->isInitialized() && !evictSignaled) {
-        cache.warmInstance = sp;
-    } else {
-        cache.warmInstance.reset();
-    }
-    return sp;
+    evictedOnReplace.reset();
+    evictedOnSignal.reset();
+    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1609,7 +1650,7 @@ bool KeyKeyEngineSession::shouldPassThroughWhenIdle(UINT vk, bool ctrl, bool alt
             return !(m_runtime && m_runtime->m_appearance.toggleInputMethodWithCtrlBackslash);
         }
         if (vk == '0' || vk == '1' || vk == '9') return false;
-        if (!m_alphanumericMode &&
+        if (!isAlphanumericMode() &&
             (vk == VK_OEM_COMMA || vk == VK_OEM_PERIOD || vk == VK_OEM_1 ||
              vk == VK_OEM_7 || vk == VK_OEM_4 || vk == VK_OEM_6)) {
             return false;

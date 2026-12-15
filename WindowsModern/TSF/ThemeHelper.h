@@ -171,41 +171,57 @@ inline UiPalette ResolveUiPaletteWithCustomColors(const std::string& themeMode,
 
 inline UINT GetWindowDpiSafe(HWND hwnd, POINT fallbackPt = {0, 0}, bool hasFallbackPt = false) {
     using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-    static HMODULE s_shcore = []() -> HMODULE {
-        HMODULE h = GetModuleHandleW(L"shcore.dll");
-        return h ? h : LoadLibraryW(L"shcore.dll");
-    }();
-    static GetDpiForMonitorFn s_getDpiForMonitor = s_shcore
-        ? reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(s_shcore, "GetDpiForMonitor"))
-        : nullptr;
+    auto queryMonitorDpi = [](HMONITOR mon) -> UINT {
+        if (!mon) {
+            return 0;
+        }
+        HMODULE hShcore = GetModuleHandleW(L"shcore.dll");
+        bool loadedTemp = false;
+        if (!hShcore) {
+            hShcore = LoadLibraryW(L"shcore.dll");
+            loadedTemp = (hShcore != nullptr);
+        }
+        UINT result = 0;
+        if (hShcore) {
+            auto fn = reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(hShcore, "GetDpiForMonitor"));
+            if (fn) {
+                UINT dx = 96, dy = 96;
+                if (SUCCEEDED(fn(mon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx >= 72) {
+                    result = dx;
+                }
+            }
+            if (loadedTemp) {
+                FreeLibrary(hShcore);
+            }
+        }
+        return result;
+    };
 
     // When a target anchor point is supplied (e.g., before SetWindowPos across mixed-DPI monitors,
     // including primary-monitor origin `{0, 0}`), query the destination monitor's DPI first.
-    if ((hasFallbackPt || fallbackPt.x != 0 || fallbackPt.y != 0) && s_getDpiForMonitor) {
+    if (hasFallbackPt || fallbackPt.x != 0 || fallbackPt.y != 0) {
         HMONITOR targetMon = MonitorFromPoint(fallbackPt, MONITOR_DEFAULTTONEAREST);
-        if (targetMon) {
-            UINT dx = 96, dy = 96;
-            if (SUCCEEDED(s_getDpiForMonitor(targetMon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx >= 72) {
-                return dx;
-            }
+        UINT monDpi = queryMonitorDpi(targetMon);
+        if (monDpi >= 72) {
+            return monDpi;
         }
     }
 
     using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
-    static GetDpiForWindowFn s_getDpiForWindow = reinterpret_cast<GetDpiForWindowFn>(
-        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
-    if (hwnd && s_getDpiForWindow) {
-        UINT dpi = s_getDpiForWindow(hwnd);
+    HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+    auto getDpiForWindow = hUser32
+        ? reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(hUser32, "GetDpiForWindow"))
+        : nullptr;
+    if (hwnd && getDpiForWindow) {
+        UINT dpi = getDpiForWindow(hwnd);
         if (dpi >= 72) {
             return dpi;
         }
     }
     HMONITOR mon = MonitorFromPoint(fallbackPt, MONITOR_DEFAULTTONEAREST);
-    if (s_getDpiForMonitor && mon) {
-        UINT dx = 96, dy = 96;
-        if (SUCCEEDED(s_getDpiForMonitor(mon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx >= 72) {
-            return dx;
-        }
+    UINT fallbackDpi = queryMonitorDpi(mon);
+    if (fallbackDpi >= 72) {
+        return fallbackDpi;
     }
     HDC hdc = GetDC(nullptr);
     UINT dpi = hdc ? static_cast<UINT>(GetDeviceCaps(hdc, LOGPIXELSX)) : 96;

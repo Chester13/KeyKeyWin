@@ -43,6 +43,9 @@ public:
     void hide();
     bool isVisible() const;
     HWND hwnd() const { return m_hwnd; }
+    void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    UINT layoutDpiForTest() const { return m_layoutDpi; }
 
     // Screen RECT directly aligned to the purple block cursor so CandidateWindow anchors flush underneath it.
     RECT cursorAnchorRect() const;
@@ -69,6 +72,8 @@ private:
     InputBufferWindowData m_data;
     UINT m_layoutDpi = 96;
     bool m_hasNativeDwmBorder = false;
+    bool m_deviceLostDuringRender = false;
+    bool m_forceRecreateTargetOnceForTest = false;
     int m_cursorXClientPx = 8;
     int m_cursorWidthPx = 3;
     int m_windowWidthPx = 48;

@@ -33,6 +33,7 @@ const SEC_BPMF_REV_KEYS: usize = 7;
 const SEC_ASSOC_GROUPS: usize = 8;
 const SEC_TC2SC_ENTRIES: usize = 9;
 const SEC_AUX_BLOB: usize = 10;
+const EXPECTED_ELEM_SIZES: [usize; SECTION_COUNT] = [1, 16, 16, 24, 12, 8, 12, 8, 12, 16, 1];
 
 #[derive(Debug, Clone, Copy)]
 pub struct UnigramHit<'a> {
@@ -82,9 +83,13 @@ impl StringArenaBuilder {
             return pos;
         }
         let off = self.buf.len() as u32;
-        let len = s.len().min(u16::MAX as usize) as u16;
-        self.buf.extend_from_slice(&s.as_bytes()[..len as usize]);
-        self.dedup.insert(s[..len as usize].to_string(), (off, len));
+        let mut max_len = s.len().min(u16::MAX as usize);
+        while max_len > 0 && !s.is_char_boundary(max_len) {
+            max_len -= 1;
+        }
+        let len = max_len as u16;
+        self.buf.extend_from_slice(&s.as_bytes()[..max_len]);
+        self.dedup.insert(s[..max_len].to_string(), (off, len));
         (off, len)
     }
 
@@ -331,6 +336,13 @@ impl LexiconBacking {
     fn is_mmap(&self) -> bool {
         matches!(self, Self::Mmap(_))
     }
+
+    fn mmap_file_identity(&self) -> Option<(u32, u64, u64, u64, u64)> {
+        match self {
+            Self::Mmap(m) => m.file_identity(),
+            Self::Owned(_) => None,
+        }
+    }
 }
 
 struct LazySystemCin {
@@ -386,20 +398,16 @@ fn is_klm_identity_verified(id: &KlmFileIdentity) -> bool {
 impl LexiconStore {
     fn open_mmap_with_mode(klm_path: &Path, index_cins: bool) -> Result<Self, String> {
         let canonical = fs::canonicalize(klm_path).unwrap_or_else(|_| klm_path.to_path_buf());
-        let id = klm_file_cache_identity(klm_path)
+        let mmap = ReadOnlyMmap::open(klm_path)?;
+        let id = mmap
+            .file_identity()
             .map(|(vol, fid, wt, sz, csum)| (canonical, vol, fid, wt, sz, csum));
         let already_verified = id.as_ref().map_or(false, is_klm_identity_verified);
-        let mmap = ReadOnlyMmap::open(klm_path)?;
-        let mapped_matches_id = id
-            .as_ref()
-            .map_or(false, |key| read_u64_at(mmap.as_bytes(), 24) == Ok(key.5));
-        let verify_checksum = !(already_verified && mapped_matches_id);
+        let verify_checksum = !already_verified;
         let store = Self::from_backing_ex(LexiconBacking::Mmap(mmap), index_cins, verify_checksum)?;
         if verify_checksum {
             if let Some(key) = id {
-                if read_u64_at(store.backing.as_bytes(), 24) == Ok(key.5) {
-                    record_verified_klm_identity(key);
-                }
+                record_verified_klm_identity(key);
             }
         }
         Ok(store)
@@ -428,24 +436,24 @@ impl LexiconStore {
     pub fn open_mmap_shared(klm_path: &Path) -> Result<Arc<Self>, String> {
         let canonical = fs::canonicalize(klm_path).unwrap_or_else(|_| klm_path.to_path_buf());
         if let Some((vol, fid, wt, sz, csum)) = klm_file_cache_identity(klm_path) {
-            let key = (canonical.clone(), vol, fid, wt, sz, csum);
+            let probe_key = (canonical.clone(), vol, fid, wt, sz, csum);
             if let Ok(cache) = shared_mmap_cache().lock() {
-                if let Some(weak) = cache.get(&key) {
+                if let Some(weak) = cache.get(&probe_key) {
                     if let Some(existing) = weak.upgrade() {
                         return Ok(existing);
                     }
                 }
             }
-            let store = Arc::new(Self::open_mmap(klm_path)?);
-            if read_u64_at(store.backing.as_bytes(), 24) == Ok(csum) {
-                if let Ok(mut cache) = shared_mmap_cache().lock() {
-                    cache.retain(|_, v| v.strong_count() > 0);
-                    cache.insert(key, Arc::downgrade(&store));
-                }
-            }
-            return Ok(store);
         }
-        Ok(Arc::new(Self::open_mmap(klm_path)?))
+        let store = Arc::new(Self::open_mmap(klm_path)?);
+        if let Some((vol, fid, wt, sz, csum)) = store.backing.mmap_file_identity() {
+            let actual_key = (canonical, vol, fid, wt, sz, csum);
+            if let Ok(mut cache) = shared_mmap_cache().lock() {
+                cache.retain(|_, v| v.strong_count() > 0);
+                cache.insert(actual_key, Arc::downgrade(&store));
+            }
+        }
+        Ok(store)
     }
 
     pub fn from_owned_bytes(bytes: Vec<u8>) -> Result<Self, String> {
@@ -617,10 +625,10 @@ impl LexiconStore {
         if sec_cnt != SECTION_COUNT {
             return Err(format!("Unexpected KLM section count {sec_cnt}"));
         }
-        let total_bytes = read_u64_at(data, 16)? as usize;
-        if total_bytes != data.len() {
+        let total_bytes_u64 = read_u64_at(data, 16)?;
+        if total_bytes_u64 != data.len() as u64 {
             return Err(format!(
-                "KLM size mismatch: header={total_bytes}, actual={}",
+                "KLM size mismatch: header={total_bytes_u64}, actual={}",
                 data.len()
             ));
         }
@@ -644,6 +652,12 @@ impl LexiconStore {
             let byte_len = read_u32_at(data, d + 4)? as usize;
             let count = read_u32_at(data, d + 8)? as usize;
             let elem_size = read_u32_at(data, d + 12)? as usize;
+            if elem_size != EXPECTED_ELEM_SIZES[i] {
+                return Err(format!(
+                    "KLM section {i} invalid elem_size {elem_size} (expected {})",
+                    EXPECTED_ELEM_SIZES[i]
+                ));
+            }
             if offset.checked_add(byte_len).map_or(true, |e| e > data.len()) {
                 return Err(format!("KLM section {i} out of bounds"));
             }
@@ -693,11 +707,16 @@ impl LexiconStore {
             }
         }
         let xml_len = read_u32_at(aux, pos)? as usize;
-        pos += 4;
-        if pos + xml_len > aux.len() {
-            return Err("KLM canned_messages_xml truncated".to_string());
-        }
-        let canned_messages_xml = std::str::from_utf8(&aux[pos..pos + xml_len])
+        pos = pos
+            .checked_add(4)
+            .ok_or_else(|| "KLM aux position overflow".to_string())?;
+        let xml_end = pos
+            .checked_add(xml_len)
+            .ok_or_else(|| "KLM canned_messages_xml length overflow".to_string())?;
+        let xml_slice = aux
+            .get(pos..xml_end)
+            .ok_or_else(|| "KLM canned_messages_xml truncated".to_string())?;
+        let canned_messages_xml = std::str::from_utf8(xml_slice)
             .map_err(|_| "Invalid UTF-8 in KLM canned_messages_xml".to_string())?
             .to_string();
 
@@ -709,19 +728,23 @@ impl LexiconStore {
         let mut max_s1 = 0usize;
         if index_cins {
             for i in 0..tc_sec.count {
-                let base = i * 16;
+                let base = i
+                    .checked_mul(16)
+                    .ok_or_else(|| "KLM tc2sc index overflow".to_string())?;
                 let s_off = read_u32_at(tc_slice, base)? as usize;
                 let s_len = read_u16_at(tc_slice, base + 4)? as usize;
                 let stage = read_u16_at(tc_slice, base + 6)?;
-                if s_off + s_len <= arena.len() {
-                    let chars = std::str::from_utf8(&arena[s_off..s_off + s_len])
-                        .map(|s| s.chars().count())
-                        .unwrap_or(0);
-                    if stage == 0 {
-                        s0_end = i + 1;
-                        max_s0 = max_s0.max(chars);
-                    } else {
-                        max_s1 = max_s1.max(chars);
+                if let Some(s_end) = s_off.checked_add(s_len) {
+                    if let Some(raw) = arena.get(s_off..s_end) {
+                        let chars = std::str::from_utf8(raw)
+                            .map(|s| s.chars().count())
+                            .unwrap_or(0);
+                        if stage == 0 {
+                            s0_end = i + 1;
+                            max_s0 = max_s0.max(chars);
+                        } else {
+                            max_s1 = max_s1.max(chars);
+                        }
                     }
                 }
             }
@@ -850,12 +873,14 @@ impl LexiconStore {
         let count = self.sections[SEC_UNIGRAM_GROUPS].count;
         let mut out = Vec::new();
         for i in 0..count {
-            let base = i * 16;
-            if base + 16 > grp.len() {
+            let Some(base) = i.checked_mul(16) else {
                 break;
-            }
-            let q_off = u32::from_le_bytes(grp[base..base + 4].try_into().unwrap()) as usize;
-            let q_len = u16::from_le_bytes(grp[base + 4..base + 6].try_into().unwrap()) as usize;
+            };
+            let Some(row) = grp.get(base..base.saturating_add(16)) else {
+                break;
+            };
+            let q_off = u32::from_le_bytes(row[0..4].try_into().unwrap()) as usize;
+            let q_len = u16::from_le_bytes(row[4..6].try_into().unwrap()) as usize;
             if let Some(s) = self.get_str(q_off, q_len) {
                 if s.starts_with(prefix) {
                     out.push(s.to_string());
@@ -873,16 +898,17 @@ impl LexiconStore {
         let mut hi = count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let base = mid * 16;
-            let q_off = u32::from_le_bytes(grp[base..base + 4].try_into().ok()?) as usize;
-            let q_len = u16::from_le_bytes(grp[base + 4..base + 6].try_into().ok()?) as usize;
-            let mid_bytes = self.arena().get(q_off..q_off + q_len)?;
+            let base = mid.checked_mul(16)?;
+            let row = grp.get(base..base.checked_add(16)?)?;
+            let q_off = u32::from_le_bytes(row[0..4].try_into().ok()?) as usize;
+            let q_len = u16::from_le_bytes(row[4..6].try_into().ok()?) as usize;
+            let mid_bytes = self.arena().get(q_off..q_off.checked_add(q_len)?)?;
             match mid_bytes.cmp(q_bytes) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
-                    let cnt = u16::from_le_bytes(grp[base + 6..base + 8].try_into().ok()?) as usize;
-                    let first = u32::from_le_bytes(grp[base + 8..base + 12].try_into().ok()?) as usize;
+                    let cnt = u16::from_le_bytes(row[6..8].try_into().ok()?) as usize;
+                    let first = u32::from_le_bytes(row[8..12].try_into().ok()?) as usize;
                     return Some((first, cnt));
                 }
             }
@@ -896,16 +922,19 @@ impl LexiconStore {
         };
         let ent = self.sec_bytes(SEC_UNIGRAM_ENTRIES);
         let total = self.sections[SEC_UNIGRAM_ENTRIES].count;
-        let mut out = Vec::with_capacity(cnt);
-        for i in first..first.saturating_add(cnt).min(total) {
-            let base = i * 16;
-            if base + 16 > ent.len() {
+        let end = first.saturating_add(cnt).min(total);
+        let mut out = Vec::with_capacity(end.saturating_sub(first));
+        for i in first..end {
+            let Some(base) = i.checked_mul(16) else {
                 break;
-            }
-            let v_off = u32::from_le_bytes(ent[base..base + 4].try_into().unwrap()) as usize;
-            let v_len = u16::from_le_bytes(ent[base + 4..base + 6].try_into().unwrap()) as usize;
-            let prob = f32::from_bits(u32::from_le_bytes(ent[base + 8..base + 12].try_into().unwrap()));
-            let backoff = f32::from_bits(u32::from_le_bytes(ent[base + 12..base + 16].try_into().unwrap()));
+            };
+            let Some(row) = ent.get(base..base.saturating_add(16)) else {
+                break;
+            };
+            let v_off = u32::from_le_bytes(row[0..4].try_into().unwrap()) as usize;
+            let v_len = u16::from_le_bytes(row[4..6].try_into().unwrap()) as usize;
+            let prob = f32::from_bits(u32::from_le_bytes(row[8..12].try_into().unwrap()));
+            let backoff = f32::from_bits(u32::from_le_bytes(row[12..16].try_into().unwrap()));
             if let Some(val) = self.get_str(v_off, v_len) {
                 out.push(UnigramHit {
                     value: val,
@@ -926,23 +955,24 @@ impl LexiconStore {
         let mut hi = count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let base = mid * 24;
-            let p_off = u32::from_le_bytes(bi[base..base + 4].try_into().ok()?) as usize;
-            let p_len = u16::from_le_bytes(bi[base + 4..base + 6].try_into().ok()?) as usize;
-            let q_len = u16::from_le_bytes(bi[base + 6..base + 8].try_into().ok()?) as usize;
-            let q_off = u32::from_le_bytes(bi[base + 8..base + 12].try_into().ok()?) as usize;
-            let c_off = u32::from_le_bytes(bi[base + 12..base + 16].try_into().ok()?) as usize;
-            let c_len = u16::from_le_bytes(bi[base + 16..base + 18].try_into().ok()?) as usize;
+            let base = mid.checked_mul(24)?;
+            let row = bi.get(base..base.checked_add(24)?)?;
+            let p_off = u32::from_le_bytes(row[0..4].try_into().ok()?) as usize;
+            let p_len = u16::from_le_bytes(row[4..6].try_into().ok()?) as usize;
+            let q_len = u16::from_le_bytes(row[6..8].try_into().ok()?) as usize;
+            let q_off = u32::from_le_bytes(row[8..12].try_into().ok()?) as usize;
+            let c_off = u32::from_le_bytes(row[12..16].try_into().ok()?) as usize;
+            let c_len = u16::from_le_bytes(row[16..18].try_into().ok()?) as usize;
             let key = (
-                arena.get(p_off..p_off + p_len)?,
-                arena.get(q_off..q_off + q_len)?,
-                arena.get(c_off..c_off + c_len)?,
+                arena.get(p_off..p_off.checked_add(p_len)?)?,
+                arena.get(q_off..q_off.checked_add(q_len)?)?,
+                arena.get(c_off..c_off.checked_add(c_len)?)?,
             );
             match key.cmp(&target) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
-                    let bits = u32::from_le_bytes(bi[base + 20..base + 24].try_into().ok()?);
+                    let bits = u32::from_le_bytes(row[20..24].try_into().ok()?);
                     return Some(f32::from_bits(bits));
                 }
             }
@@ -954,32 +984,44 @@ impl LexiconStore {
         let grp = self.sec_bytes(SEC_BPMF_FWD_GROUPS);
         let vals = self.sec_bytes(SEC_BPMF_FWD_VALS);
         let count = self.sections[SEC_BPMF_FWD_GROUPS].count;
+        let total_vals = self.sections[SEC_BPMF_FWD_VALS].count;
         let arena = self.arena();
         let target = abs_key.as_bytes();
         let mut lo = 0usize;
         let mut hi = count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let base = mid * 12;
-            let k_off = u32::from_le_bytes(grp[base..base + 4].try_into().unwrap()) as usize;
-            let k_len = u16::from_le_bytes(grp[base + 4..base + 6].try_into().unwrap()) as usize;
-            let Some(k_bytes) = arena.get(k_off..k_off + k_len) else {
+            let Some(base) = mid.checked_mul(12) else {
+                return Vec::new();
+            };
+            let Some(row) = grp.get(base..base.saturating_add(12)) else {
+                return Vec::new();
+            };
+            let k_off = u32::from_le_bytes(row[0..4].try_into().unwrap()) as usize;
+            let k_len = u16::from_le_bytes(row[4..6].try_into().unwrap()) as usize;
+            let Some(k_end) = k_off.checked_add(k_len) else {
+                return Vec::new();
+            };
+            let Some(k_bytes) = arena.get(k_off..k_end) else {
                 return Vec::new();
             };
             match k_bytes.cmp(target) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
-                    let cnt = u16::from_le_bytes(grp[base + 6..base + 8].try_into().unwrap()) as usize;
-                    let first = u32::from_le_bytes(grp[base + 8..base + 12].try_into().unwrap()) as usize;
-                    let mut out = Vec::with_capacity(cnt);
-                    for i in first..first + cnt {
-                        let vb = i * 8;
-                        if vb + 8 > vals.len() {
+                    let cnt = u16::from_le_bytes(row[6..8].try_into().unwrap()) as usize;
+                    let first = u32::from_le_bytes(row[8..12].try_into().unwrap()) as usize;
+                    let end = first.saturating_add(cnt).min(total_vals);
+                    let mut out = Vec::with_capacity(end.saturating_sub(first));
+                    for i in first..end {
+                        let Some(vb) = i.checked_mul(8) else {
                             break;
-                        }
-                        let v_off = u32::from_le_bytes(vals[vb..vb + 4].try_into().unwrap()) as usize;
-                        let v_len = u16::from_le_bytes(vals[vb + 4..vb + 6].try_into().unwrap()) as usize;
+                        };
+                        let Some(vrow) = vals.get(vb..vb.saturating_add(8)) else {
+                            break;
+                        };
+                        let v_off = u32::from_le_bytes(vrow[0..4].try_into().unwrap()) as usize;
+                        let v_len = u16::from_le_bytes(vrow[4..6].try_into().unwrap()) as usize;
                         if let Some(s) = self.get_str(v_off, v_len) {
                             out.push(s.to_string());
                         }
@@ -995,32 +1037,44 @@ impl LexiconStore {
         let grp = self.sec_bytes(SEC_BPMF_REV_GROUPS);
         let keys = self.sec_bytes(SEC_BPMF_REV_KEYS);
         let count = self.sections[SEC_BPMF_REV_GROUPS].count;
+        let total_keys = self.sections[SEC_BPMF_REV_KEYS].count;
         let arena = self.arena();
         let target = single_char.as_bytes();
         let mut lo = 0usize;
         let mut hi = count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let base = mid * 12;
-            let c_off = u32::from_le_bytes(grp[base..base + 4].try_into().unwrap()) as usize;
-            let c_len = u16::from_le_bytes(grp[base + 4..base + 6].try_into().unwrap()) as usize;
-            let Some(c_bytes) = arena.get(c_off..c_off + c_len) else {
+            let Some(base) = mid.checked_mul(12) else {
+                return Vec::new();
+            };
+            let Some(row) = grp.get(base..base.saturating_add(12)) else {
+                return Vec::new();
+            };
+            let c_off = u32::from_le_bytes(row[0..4].try_into().unwrap()) as usize;
+            let c_len = u16::from_le_bytes(row[4..6].try_into().unwrap()) as usize;
+            let Some(c_end) = c_off.checked_add(c_len) else {
+                return Vec::new();
+            };
+            let Some(c_bytes) = arena.get(c_off..c_end) else {
                 return Vec::new();
             };
             match c_bytes.cmp(target) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
-                    let cnt = u16::from_le_bytes(grp[base + 6..base + 8].try_into().unwrap()) as usize;
-                    let first = u32::from_le_bytes(grp[base + 8..base + 12].try_into().unwrap()) as usize;
-                    let mut out = Vec::with_capacity(cnt);
-                    for i in first..first + cnt {
-                        let kb = i * 8;
-                        if kb + 8 > keys.len() {
+                    let cnt = u16::from_le_bytes(row[6..8].try_into().unwrap()) as usize;
+                    let first = u32::from_le_bytes(row[8..12].try_into().unwrap()) as usize;
+                    let end = first.saturating_add(cnt).min(total_keys);
+                    let mut out = Vec::with_capacity(end.saturating_sub(first));
+                    for i in first..end {
+                        let Some(kb) = i.checked_mul(8) else {
                             break;
-                        }
-                        let k_off = u32::from_le_bytes(keys[kb..kb + 4].try_into().unwrap()) as usize;
-                        let k_len = u16::from_le_bytes(keys[kb + 4..kb + 6].try_into().unwrap()) as usize;
+                        };
+                        let Some(krow) = keys.get(kb..kb.saturating_add(8)) else {
+                            break;
+                        };
+                        let k_off = u32::from_le_bytes(krow[0..4].try_into().unwrap()) as usize;
+                        let k_len = u16::from_le_bytes(krow[4..6].try_into().unwrap()) as usize;
                         if let Some(s) = self.get_str(k_off, k_len) {
                             out.push(s.to_string());
                         }
@@ -1041,18 +1095,26 @@ impl LexiconStore {
         let mut hi = count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let base = mid * 12;
-            let h_off = u32::from_le_bytes(grp[base..base + 4].try_into().unwrap()) as usize;
-            let h_len = u16::from_le_bytes(grp[base + 4..base + 6].try_into().unwrap()) as usize;
-            let Some(h_bytes) = arena.get(h_off..h_off + h_len) else {
+            let Some(base) = mid.checked_mul(12) else {
+                return Vec::new();
+            };
+            let Some(row) = grp.get(base..base.saturating_add(12)) else {
+                return Vec::new();
+            };
+            let h_off = u32::from_le_bytes(row[0..4].try_into().unwrap()) as usize;
+            let h_len = u16::from_le_bytes(row[4..6].try_into().unwrap()) as usize;
+            let Some(h_end) = h_off.checked_add(h_len) else {
+                return Vec::new();
+            };
+            let Some(h_bytes) = arena.get(h_off..h_end) else {
                 return Vec::new();
             };
             match h_bytes.cmp(target) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
-                    let d_len = u16::from_le_bytes(grp[base + 6..base + 8].try_into().unwrap()) as usize;
-                    let d_off = u32::from_le_bytes(grp[base + 8..base + 12].try_into().unwrap()) as usize;
+                    let d_len = u16::from_le_bytes(row[6..8].try_into().unwrap()) as usize;
+                    let d_off = u32::from_le_bytes(row[8..12].try_into().unwrap()) as usize;
                     if let Some(csv) = self.get_str(d_off, d_len) {
                         return csv
                             .split(',')
@@ -1074,16 +1136,17 @@ impl LexiconStore {
         let (mut lo, mut hi) = range;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let base = mid * 16;
-            let s_off = u32::from_le_bytes(tc[base..base + 4].try_into().ok()?) as usize;
-            let s_len = u16::from_le_bytes(tc[base + 4..base + 6].try_into().ok()?) as usize;
-            let s_bytes = arena.get(s_off..s_off + s_len)?;
+            let base = mid.checked_mul(16)?;
+            let row = tc.get(base..base.checked_add(16)?)?;
+            let s_off = u32::from_le_bytes(row[0..4].try_into().ok()?) as usize;
+            let s_len = u16::from_le_bytes(row[4..6].try_into().ok()?) as usize;
+            let s_bytes = arena.get(s_off..s_off.checked_add(s_len)?)?;
             match s_bytes.cmp(target) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
-                    let d_off = u32::from_le_bytes(tc[base + 8..base + 12].try_into().ok()?) as usize;
-                    let d_len = u16::from_le_bytes(tc[base + 12..base + 14].try_into().ok()?) as usize;
+                    let d_off = u32::from_le_bytes(row[8..12].try_into().ok()?) as usize;
+                    let d_len = u16::from_le_bytes(row[12..14].try_into().ok()?) as usize;
                     return self.get_str(d_off, d_len);
                 }
             }
@@ -1190,24 +1253,33 @@ fn read_cin_from_sqlite(db: &SqliteDb, table_name: &str) -> Result<CinTable, Str
 }
 
 fn read_u16_at(data: &[u8], off: usize) -> Result<u16, String> {
-    if off + 2 > data.len() {
-        return Err("KLM u16 out of bounds".to_string());
-    }
-    Ok(u16::from_le_bytes(data[off..off + 2].try_into().unwrap()))
+    let end = off
+        .checked_add(2)
+        .ok_or_else(|| "KLM u16 offset overflow".to_string())?;
+    let slice = data
+        .get(off..end)
+        .ok_or_else(|| "KLM u16 out of bounds".to_string())?;
+    Ok(u16::from_le_bytes(slice.try_into().unwrap()))
 }
 
 fn read_u32_at(data: &[u8], off: usize) -> Result<u32, String> {
-    if off + 4 > data.len() {
-        return Err("KLM u32 out of bounds".to_string());
-    }
-    Ok(u32::from_le_bytes(data[off..off + 4].try_into().unwrap()))
+    let end = off
+        .checked_add(4)
+        .ok_or_else(|| "KLM u32 offset overflow".to_string())?;
+    let slice = data
+        .get(off..end)
+        .ok_or_else(|| "KLM u32 out of bounds".to_string())?;
+    Ok(u32::from_le_bytes(slice.try_into().unwrap()))
 }
 
 fn read_u64_at(data: &[u8], off: usize) -> Result<u64, String> {
-    if off + 8 > data.len() {
-        return Err("KLM u64 out of bounds".to_string());
-    }
-    Ok(u64::from_le_bytes(data[off..off + 8].try_into().unwrap()))
+    let end = off
+        .checked_add(8)
+        .ok_or_else(|| "KLM u64 offset overflow".to_string())?;
+    let slice = data
+        .get(off..end)
+        .ok_or_else(|| "KLM u64 out of bounds".to_string())?;
+    Ok(u64::from_le_bytes(slice.try_into().unwrap()))
 }
 
 pub fn write_klm_file(path: &Path, input: &KlmBuildInput) -> Result<usize, String> {
@@ -1527,5 +1599,195 @@ mod tests {
         drop(ok2);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_klm_rejects_corrupt_elem_size_and_total_bytes_upper_bits() {
+        let mut unigrams = BTreeMap::new();
+        unigrams.insert(
+            "t".to_string(),
+            vec![("測試".to_string(), -1.0f32, 0.0f32)],
+        );
+        let base = build_klm_bytes(&KlmBuildInput {
+            version: "1.0.1-wave1-hdr".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: "<plist><dict><key>CannedMessages</key><array></array></dict></plist>".to_string(),
+        })
+        .unwrap();
+
+        let recompute_checksum = |buf: &mut [u8]| {
+            let sum = fnv1a64(&buf[32..]);
+            buf[24..32].copy_from_slice(&sum.to_le_bytes());
+        };
+
+        // 1. Corrupt SEC_UNIGRAM_GROUPS elem_size = 0 (with valid checksum)
+        let mut zero_elem = base.clone();
+        let ug_dir = HEADER_SIZE + SEC_UNIGRAM_GROUPS * DIR_ENTRY_SIZE;
+        zero_elem[ug_dir + 12..ug_dir + 16].copy_from_slice(&0u32.to_le_bytes());
+        recompute_checksum(&mut zero_elem);
+        let err_zero = LexiconStore::from_owned_bytes(zero_elem)
+            .err()
+            .expect("elem_size=0 must be rejected");
+        assert!(err_zero.contains("elem_size"), "unexpected error: {err_zero}");
+
+        // 2. Corrupt SEC_UNIGRAM_GROUPS elem_size = 4 (smaller than expected 16)
+        let mut small_elem = base.clone();
+        small_elem[ug_dir + 12..ug_dir + 16].copy_from_slice(&4u32.to_le_bytes());
+        recompute_checksum(&mut small_elem);
+        let err_small = LexiconStore::from_owned_bytes(small_elem)
+            .err()
+            .expect("elem_size=4 must be rejected");
+        assert!(err_small.contains("elem_size"), "unexpected error: {err_small}");
+
+        // 3. Upper 32 bits set in total_bytes (catches 32-bit `as usize` truncation on i686)
+        let mut high_total = base.clone();
+        let bogus_total: u64 = (1u64 << 32) | (high_total.len() as u64);
+        high_total[16..24].copy_from_slice(&bogus_total.to_le_bytes());
+        let err_total = LexiconStore::from_owned_bytes(high_total)
+            .err()
+            .expect("upper-32-bit total_bytes mismatch must be rejected");
+        assert!(err_total.contains("size mismatch"), "unexpected error: {err_total}");
+    }
+
+    #[test]
+    fn test_klm_corrupt_arena_offsets_never_panic() {
+        let mut unigrams = BTreeMap::new();
+        unigrams.insert(
+            "ab".to_string(),
+            vec![("你".to_string(), -1.0f32, 0.0f32)],
+        );
+        let bigrams = vec![("你".to_string(), "cd".to_string(), "好".to_string(), -0.5f32)];
+        let mut bpmf_fwd = BTreeMap::new();
+        bpmf_fwd.insert("a".to_string(), vec!["你".to_string()]);
+        let mut bpmf_rev = BTreeMap::new();
+        bpmf_rev.insert("你".to_string(), vec!["a".to_string()]);
+        let mut assoc = BTreeMap::new();
+        assoc.insert("你".to_string(), "好,們".to_string());
+        let mut tc1 = BTreeMap::new();
+        tc1.insert("繁".to_string(), "繁".to_string());
+
+        let mut bytes = build_klm_bytes(&KlmBuildInput {
+            version: "1.0.1-oob".to_string(),
+            unigrams,
+            bigrams,
+            bpmf_fwd,
+            bpmf_rev,
+            assoc,
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: tc1,
+            system_cins: Vec::new(),
+            canned_messages_xml: "<plist><dict><key>CannedMessages</key><array></array></dict></plist>".to_string(),
+        })
+        .unwrap();
+
+        // Corrupt the first u32 (string arena offset) of each table record to u32::MAX
+        // while keeping section bounds and FNV-1a checksum valid.
+        for &sec in &[
+            SEC_UNIGRAM_GROUPS,
+            SEC_UNIGRAM_ENTRIES,
+            SEC_BIGRAM_ENTRIES,
+            SEC_BPMF_FWD_GROUPS,
+            SEC_BPMF_FWD_VALS,
+            SEC_BPMF_REV_GROUPS,
+            SEC_BPMF_REV_KEYS,
+            SEC_ASSOC_GROUPS,
+            SEC_TC2SC_ENTRIES,
+        ] {
+            let dir = HEADER_SIZE + sec * DIR_ENTRY_SIZE;
+            let off = read_u32_at(&bytes, dir).unwrap() as usize;
+            let len = read_u32_at(&bytes, dir + 4).unwrap() as usize;
+            if len >= 4 {
+                bytes[off..off + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            }
+        }
+        let sum = fnv1a64(&bytes[32..]);
+        bytes[24..32].copy_from_slice(&sum.to_le_bytes());
+
+        let store = LexiconStore::from_owned_bytes(bytes).expect("structurally bounded KLM loads");
+        assert!(store.find_unigrams("ab").is_empty());
+        assert!(store.unigram_keys_with_prefix("a").is_empty());
+        assert_eq!(store.find_bigram("你", "cd", "好"), None);
+        assert!(store.find_bpmf_chars("a").is_empty());
+        assert!(store.find_bpmf_keys_for_char("你").is_empty());
+        assert!(store.find_associated_tails("你").is_empty());
+        assert_eq!(store.lookup_tc2sc_in_range(store.tc2sc_stage1_range, "繁"), None);
+        assert_eq!(store.convert_tc2sc("繁"), "繁");
+    }
+
+    #[test]
+    fn test_read_only_mmap_denies_concurrent_write_allows_delete_rename() {
+        let mut unigrams = BTreeMap::new();
+        unigrams.insert("t".to_string(), vec![("測".to_string(), -1.0f32, 0.0f32)]);
+        let bytes = build_klm_bytes(&KlmBuildInput {
+            version: "1.0.1-share".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: "<plist><dict><key>CannedMessages</key><array></array></dict></plist>".to_string(),
+        })
+        .unwrap();
+
+        let root = std::env::temp_dir().join(format!("kk_klm_share_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let klm_file = root.join("lexicon.klm");
+        let renamed_file = root.join("lexicon.klm.old");
+        fs::write(&klm_file, &bytes).unwrap();
+
+        let mmap = ReadOnlyMmap::open(&klm_file).expect("ReadOnlyMmap::open");
+        let single_handle_id = mmap.file_identity().expect("single-handle file_identity");
+        let path_id = klm_file_cache_identity(&klm_file).expect("klm_file_cache_identity");
+        assert_eq!(single_handle_id, path_id);
+
+        // Concurrent write open MUST fail with ERROR_SHARING_VIOLATION (Win32 32) because
+        // ReadOnlyMmap omits FILE_SHARE_WRITE (prevents in-place SIGBUS/UB mutation).
+        let write_err = fs::OpenOptions::new()
+            .write(true)
+            .open(&klm_file)
+            .expect_err("concurrent write open must be denied while mmap is active");
+        assert_eq!(
+            write_err.raw_os_error(),
+            Some(32),
+            "expected Win32 ERROR_SHARING_VIOLATION (32), got: {write_err}"
+        );
+
+        // Atomic rename-aside MUST succeed while mmap is active (FILE_SHARE_DELETE preserved
+        // for zero-downtime hot-swap upgrade/uninstall).
+        fs::rename(&klm_file, &renamed_file)
+            .expect("rename-aside must succeed while ReadOnlyMmap is held");
+        assert_eq!(&mmap.as_bytes()[..8], KLM_MAGIC);
+
+        drop(mmap);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_string_arena_intern_utf8_boundary_truncation() {
+        let mut arena = StringArenaBuilder::new();
+        // 1 ASCII byte + 22,000 x 3-byte CJK chars = 66,001 bytes; byte index 65,535 lands
+        // inside a 3-byte UTF-8 sequence, so truncation must back off to a char boundary.
+        let mut long_s = String::with_capacity(66_001);
+        long_s.push('a');
+        for _ in 0..22_000 {
+            long_s.push('粵');
+        }
+        let (off, len) = arena.intern(&long_s);
+        let slice = &arena.buf[off as usize..(off as usize + len as usize)];
+        let decoded = std::str::from_utf8(slice).expect("truncated interned slice must be valid UTF-8");
+        assert!(decoded.starts_with('a'));
+        assert!(decoded.len() <= u16::MAX as usize);
+        assert!(decoded.len() >= (u16::MAX as usize) - 2);
     }
 }

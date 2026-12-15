@@ -162,14 +162,17 @@ void FloatingBarWindow::destroy() {
         m_d2dFactory = nullptr;
     }
     if (m_hwnd) {
-        if (GetCapture() == m_hwnd) {
+        HWND hwnd = m_hwnd;
+        m_hwnd = nullptr;
+        if (GetCapture() == hwnd) {
             ReleaseCapture();
         }
-        DestroyWindow(m_hwnd);
-        m_hwnd = nullptr;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        DestroyWindow(hwnd);
     }
     m_mouseDown = false;
     m_dragging = false;
+    m_trackingMouseLeave = false;
     m_inPopupMenu = false;
     m_deferredShowPending = false;
 }
@@ -559,6 +562,7 @@ void FloatingBarWindow::hide() {
     }
     m_mouseDown = false;
     m_dragging = false;
+    m_trackingMouseLeave = false;
     m_hoverPart = FloatingBarPart::None;
     m_pressedPart = FloatingBarPart::None;
 }
@@ -683,13 +687,32 @@ void FloatingBarWindow::render() {
     const UINT32 h = static_cast<UINT32>((std::max)(1L, rc.bottom - rc.top));
     D2D1_SIZE_U curSize = m_renderTarget->GetPixelSize();
     if (curSize.width != w || curSize.height != h) {
-        m_renderTarget->Resize(D2D1::SizeU(w, h));
+        HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(w, h));
+        if (hrResize == D2DERR_RECREATE_TARGET) {
+            discardD2DResources();
+            ensureD2DResources();
+            if (!m_renderTarget) {
+                return;
+            }
+        }
     }
+    m_deviceLostDuringRender = false;
     renderToTarget(m_renderTarget,
                    static_cast<float>(w),
                    static_cast<float>(h),
                    m_layoutDpi,
                    !m_hasNativeDwmBorder);
+    if (m_deviceLostDuringRender) {
+        m_deviceLostDuringRender = false;
+        ensureD2DResources();
+        if (m_renderTarget) {
+            renderToTarget(m_renderTarget,
+                           static_cast<float>(w),
+                           static_cast<float>(h),
+                           m_layoutDpi,
+                           !m_hasNativeDwmBorder);
+        }
+    }
 }
 
 void FloatingBarWindow::renderToTarget(ID2D1RenderTarget* rt,
@@ -871,11 +894,6 @@ void FloatingBarWindow::renderToTarget(ID2D1RenderTarget* rt,
         rt->DrawLine(D2D1::Point2F(dx, topY), D2D1::Point2F(dx, botY), borderBrush, 1.0f);
     }
 
-    HRESULT hr = rt->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
-        discardD2DResources();
-    }
-
     if (gearFmt) gearFmt->Release();
     if (chevronFmt) chevronFmt->Release();
     if (badgeFmt) badgeFmt->Release();
@@ -889,6 +907,16 @@ void FloatingBarWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (hoverBrush) hoverBrush->Release();
     if (borderBrush) borderBrush->Release();
     if (bgBrush) bgBrush->Release();
+
+    HRESULT hr = rt->EndDraw();
+    if (rt == m_renderTarget && m_forceRecreateTargetOnceForTest) {
+        m_forceRecreateTargetOnceForTest = false;
+        hr = D2DERR_RECREATE_TARGET;
+    }
+    if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
+        discardD2DResources();
+        m_deviceLostDuringRender = true;
+    }
 }
 
 LRESULT CALLBACK FloatingBarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -949,7 +977,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_DPICHANGED: {
             UINT newDpi = HIWORD(wp);
-            if (newDpi >= 72) {
+            if (newDpi >= 72 && newDpi != m_layoutDpi) {
                 int w = 0, h = 0;
                 computeLayoutForDpi(newDpi, w, h);
                 const RECT* suggested = reinterpret_cast<const RECT*>(lp);
@@ -958,12 +986,23 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     : resolveClampedPosition(w, h, newDpi, m_currentX, m_currentY);
                 m_currentX = pos.x;
                 m_currentY = pos.y;
-                discardD2DResources();
                 SetWindowPos(m_hwnd, HWND_TOPMOST, pos.x, pos.y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+                if (m_renderTarget) {
+                    HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
+                        static_cast<UINT32>((std::max)(1, w)),
+                        static_cast<UINT32>((std::max)(1, h))));
+                    if (hrResize == D2DERR_RECREATE_TARGET) {
+                        discardD2DResources();
+                    }
+                }
                 InvalidateRect(m_hwnd, nullptr, FALSE);
             }
             return 0;
         }
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
+            m_hwnd = nullptr;
+            return 0;
 
         case WM_SETCURSOR: {
             if (LOWORD(lp) == HTCLIENT) {

@@ -4733,6 +4733,313 @@ int main(int argc, char* argv[]) {
                 SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
             }
 
+            // 17. Wave 1 TSF, Password-Safety, Async-Popup, Direct2D Device-Loss & Mixed-DPI Regressions
+            {
+                std::filesystem::path w1User = tempUser / "wave1_tsf_user";
+                std::filesystem::create_directories(w1User, ec);
+                {
+                    std::ofstream loaderPlist(w1User / "com.keykeywin.KeyKey.plist", std::ios::binary);
+                    loaderPlist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                                << "<plist version=\"1.0\"><dict>\n"
+                                << "  <key>PrimaryInputMethod</key><string>SmartCantonese</string>\n"
+                                << "  <key>ShouldShowFloatingBar</key><string>true</string>\n"
+                                << "  <key>ShouldUseTransparentStatusBar</key><string>true</string>\n"
+                                << "</dict></plist>\n";
+                }
+                SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", w1User.wstring().c_str());
+                KeyKeyEngineRuntime::EvictSharedInstance();
+
+                MockThreadMgr w1Tm;
+                auto* w1Svc = new KeyKeyTextService();
+                Expect(SUCCEEDED(w1Svc->ActivateEx(&w1Tm, 120, 0)),
+                       "Section 17: ActivateEx succeeds for Wave 1 TSF regression suite");
+
+                // 17a. B-08: Single-context Chromium floating-buffer password flip (IS_DEFAULT -> IS_PASSWORD)
+                //      must NOT keep eating keys when m_composition == nullptr and m_usingFloatingInputBuffer == true.
+                {
+                    MockEditableTfContext chromeCtx;
+                    chromeCtx.exposeInputScope = true;
+                    chromeCtx.inputScopeProp.scope = IS_DEFAULT;
+                    chromeCtx.backend.rejectStartCompositionNullOk = true; // Force floating input buffer
+                    chromeCtx.backend.provideActiveView = true;
+                    chromeCtx.backend.layoutRect = RECT{320, 260, 322, 282};
+                    MockSingleContextDocMgr chromeDoc(&chromeCtx);
+                    w1Svc->OnSetFocus(&chromeDoc, nullptr);
+
+                    BOOL eaten = FALSE;
+                    w1Svc->OnTestKeyDown(&chromeCtx, 'G', 0, &eaten);
+                    Expect(eaten == TRUE, "Section 17a: 'g' eaten in non-password floating-buffer context");
+                    w1Svc->OnKeyDown(&chromeCtx, 'G', 0, &eaten);
+                    w1Svc->OnTestKeyDown(&chromeCtx, 'O', 0, &eaten);
+                    w1Svc->OnKeyDown(&chromeCtx, 'O', 0, &eaten);
+                    Expect(w1Svc->isUsingFloatingInputBufferForTest() &&
+                           !w1Svc->hasActiveCompositionForTest() &&
+                           w1Svc->inputBufferWindowForTest().isVisible() &&
+                           w1Svc->candidateWindowForTest().isVisible(),
+                           "Section 17a: Floating input buffer + candidate window active with m_composition == nullptr");
+
+                    // Same ITfContext* flips dynamically to IS_PASSWORD (Chromium SPA / HTML password field focus)
+                    chromeCtx.inputScopeProp.scope = IS_PASSWORD;
+                    eaten = TRUE;
+                    w1Svc->OnTestKeyDown(&chromeCtx, 'A', 0, &eaten);
+                    Expect(eaten == FALSE,
+                           "Section 17a: Single-context IS_PASSWORD transition immediately passes key through (*pfEaten == FALSE)");
+                    Expect(!w1Svc->isUsingFloatingInputBufferForTest() &&
+                           !w1Svc->inputBufferWindowForTest().isVisible() &&
+                           !w1Svc->candidateWindowForTest().isVisible(),
+                           "Section 17a: Password transition hides floating input buffer & candidate window and clears session");
+                }
+
+                // 17b. B-07: Null-context OnPreservedKey & OnKeyUp fall back to m_activeContext
+                {
+                    MockEditableTfContext inlineCtx;
+                    inlineCtx.backend.rejectStartCompositionNullOk = false;
+                    MockSingleContextDocMgr inlineDoc(&inlineCtx);
+                    w1Svc->OnSetFocus(&inlineDoc, nullptr);
+
+                    BOOL eaten = FALSE;
+                    w1Svc->OnTestKeyDown(&inlineCtx, 'G', 0, &eaten);
+                    w1Svc->OnKeyDown(&inlineCtx, 'G', 0, &eaten);
+                    w1Svc->OnTestKeyDown(&inlineCtx, 'O', 0, &eaten);
+                    w1Svc->OnKeyDown(&inlineCtx, 'O', 0, &eaten);
+                    Expect(w1Svc->hasActiveCompositionForTest(),
+                           "Section 17b: Inline composition established before null-context preserved key");
+
+                    eaten = FALSE;
+                    w1Svc->OnPreservedKey(nullptr, GUID_KeyKeyPreservedKey_CycleIM, &eaten);
+                    Expect(eaten == TRUE && !w1Svc->hasActiveCompositionForTest(),
+                           "Section 17b: OnPreservedKey(nullptr, CycleIM) resolves m_activeContext and ends inline composition cleanly");
+
+                    // Switch back to SmartCantonese and ensure Chinese mode after VK_SHIFT tap
+                    w1Svc->selectInputMethodFromLangBar("SmartCantonese");
+                    eaten = FALSE;
+                    w1Svc->OnKeyDown(&inlineCtx, VK_SHIFT, 0, &eaten);
+                    eaten = FALSE;
+                    w1Svc->OnKeyUp(nullptr, VK_SHIFT, 0, &eaten);
+                    Expect(!w1Svc->hasActiveCompositionForTest(),
+                           "Section 17b: OnKeyUp(nullptr, VK_SHIFT) completes cleanly via m_activeContext");
+                    if (w1Svc->engineSessionForTest()) {
+                        w1Svc->engineSessionForTest()->setAlphanumericMode(false);
+                    }
+                }
+
+                // 17c. B-10, B-11, B-12: Async deferred tooltip, OnCompositionTerminated clearing m_pendingCommitText,
+                //      and failed floating-buffer commit hiding popups
+                {
+                    MockEditableTfContext asyncCtx;
+                    asyncCtx.backend.blockSyncAndQueueAsync = true;
+                    MockSingleContextDocMgr asyncDoc(&asyncCtx);
+                    w1Svc->OnSetFocus(&asyncDoc, nullptr);
+
+                    KeyKeyStepResult asyncStep;
+                    asyncStep.handled = true;
+                    asyncStep.committedText = L"\u597D"; // 好
+                    asyncStep.toolTipText = L"AsyncDeferredTooltip";
+                    HRESULT hrAsync = w1Svc->applyStepResultForTest(&asyncCtx, asyncStep);
+                    Expect(hrAsync == TF_S_ASYNC &&
+                           w1Svc->pendingCommitText() == L"\u597D" &&
+                           !w1Svc->toolTipWindowForTest().isVisible(),
+                           "Section 17c: TF_S_ASYNC defers auxiliary tooltip until async edit session executes");
+
+                    Expect(!asyncCtx.backend.queuedAsyncSessions.empty() &&
+                           SUCCEEDED(asyncCtx.backend.drainOldestAsyncSession()),
+                           "Section 17c: Queued async edit session drained cleanly");
+                    Expect(w1Svc->pendingCommitText().empty() &&
+                           w1Svc->toolTipWindowForTest().isVisible() &&
+                           !asyncCtx.backend.committedHistory.empty() &&
+                           asyncCtx.backend.committedHistory.back() == L"\u597D",
+                           "Section 17c: Async completion commits text, clears pendingCommitText, and reveals deferred tooltip");
+
+                    // Queue a second async commit, then trigger OnCompositionTerminated -> clears pendingCommitText (B-11)
+                    KeyKeyStepResult asyncStep2;
+                    asyncStep2.handled = true;
+                    asyncStep2.committedText = L"\u5F85"; // 待
+                    HRESULT hrAsync2 = w1Svc->applyStepResultForTest(&asyncCtx, asyncStep2);
+                    Expect(hrAsync2 == TF_S_ASYNC && w1Svc->pendingCommitText() == L"\u5F85",
+                           "Section 17c: Second async commit queued before termination");
+                    w1Svc->OnCompositionTerminated(1, nullptr);
+                    Expect(w1Svc->pendingCommitText().empty(),
+                           "Section 17c: OnCompositionTerminated clears stale m_pendingCommitText (B-11)");
+                    while (!asyncCtx.backend.queuedAsyncSessions.empty()) {
+                        asyncCtx.backend.drainOldestAsyncSession();
+                    }
+
+                    // Failed floating-buffer commit must clean up floating input buffer & candidate popups (B-10)
+                    MockEditableTfContext failFloatCtx;
+                    failFloatCtx.backend.rejectStartCompositionNullOk = true;
+                    MockSingleContextDocMgr failFloatDoc(&failFloatCtx);
+                    w1Svc->OnSetFocus(&failFloatDoc, nullptr);
+                    BOOL eaten = FALSE;
+                    w1Svc->OnTestKeyDown(&failFloatCtx, 'G', 0, &eaten);
+                    w1Svc->OnKeyDown(&failFloatCtx, 'G', 0, &eaten);
+                    Expect(w1Svc->isUsingFloatingInputBufferForTest() &&
+                           w1Svc->inputBufferWindowForTest().isVisible(),
+                           "Section 17c: Floating buffer visible prior to failed commit");
+                    failFloatCtx.backend.failSetText = true;
+                    KeyKeyStepResult commitFailStep;
+                    commitFailStep.handled = true;
+                    commitFailStep.committedText = L"\u9AD8"; // 高
+                    HRESULT hrFail = w1Svc->applyStepResultForTest(&failFloatCtx, commitFailStep);
+                    Expect(FAILED(hrFail) &&
+                           !w1Svc->isUsingFloatingInputBufferForTest() &&
+                           !w1Svc->inputBufferWindowForTest().isVisible() &&
+                           !w1Svc->candidateWindowForTest().isVisible(),
+                           "Section 17c: Failed floating-buffer commit hides InputBufferWindow & CandidateWindow cleanly (B-10)");
+                }
+
+                // 17d. B-03: SymbolWindow custom DropdownMenuRunner callback selects category cleanly
+                {
+                    auto cats = KeyKeyEngineRuntime::SharedInstance(g_hInstance)->symbolCategories();
+                    auto& symWin = w1Svc->symbolWindowMutableForTest();
+                    symWin.ensureCreated(g_hInstance);
+                    bool runnerCalled = false;
+                    symWin.setDropdownMenuRunner([&runnerCalled](HMENU hMenu, POINT) -> UINT {
+                        runnerCalled = (hMenu != nullptr);
+                        if (hMenu) {
+                            DestroyMenu(hMenu);
+                        }
+                        return 102; // category index 2
+                    });
+                    symWin.show(cats, RECT{200, 200, 202, 224}, "Light", "zh_HK", 0);
+                    symWin.triggerCategoryDropdownForTest();
+                    Expect(runnerCalled && symWin.selectedCategory() == 2,
+                           "Section 17d: SymbolWindow DropdownMenuRunner executes cleanly and selects category 2 (B-03)");
+                }
+
+                // 17e. B-13: FloatingBarWindow mouse-leave reset & SymbolWindow/PunctuationKeyboardWindow capture release on hide()
+                {
+                    auto& fb = w1Svc->floatingBarWindowMutableForTest();
+                    fb.setForegroundOverrideForTest(1);
+                    FloatingBarState fbState;
+                    fbState.imDisplayName = L"\u5EE3\u6771\u8A71";
+                    fbState.badgeGlyph = L"\u7CB5";
+                    fbState.transparentStatusBar = true;
+                    fb.show(fbState, 120, 120);
+                    SendMessageW(fb.hwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
+                    Expect(fb.isTrackingMouseLeaveForTest(),
+                           "Section 17e: FloatingBar tracks mouse leave on WM_MOUSEMOVE");
+                    fb.hide();
+                    Expect(!fb.isTrackingMouseLeaveForTest(),
+                           "Section 17e: FloatingBar::hide() resets m_trackingMouseLeave = false (B-13)");
+                    fb.show(fbState, 120, 120);
+                    BYTE alpha = 255;
+                    DWORD flags = 0;
+                    GetLayeredWindowAttributes(fb.hwnd(), nullptr, &alpha, &flags);
+                    Expect(!fb.isTrackingMouseLeaveForTest() && alpha < 255,
+                           "Section 17e: Re-shown transparent FloatingBar starts translucent without stuck mouse-leave state");
+                    fb.setForegroundOverrideForTest(-1);
+
+                    auto& symWin = w1Svc->symbolWindowMutableForTest();
+                    SetCapture(symWin.hwnd());
+                    symWin.hide();
+                    Expect(GetCapture() != symWin.hwnd(),
+                           "Section 17e: SymbolWindow::hide() releases Win32 mouse capture (B-13)");
+
+                    auto& puncWin = w1Svc->punctuationKeyboardWindowMutableForTest();
+                    puncWin.ensureCreated(g_hInstance);
+                    puncWin.show(RECT{200, 200, 202, 224}, false, "Light", "zh_HK");
+                    SetCapture(puncWin.hwnd());
+                    puncWin.hide();
+                    Expect(GetCapture() != puncWin.hwnd(),
+                           "Section 17e: PunctuationKeyboardWindow::hide() releases Win32 mouse capture (B-13)");
+                }
+
+                // 17f. B-15: Direct2D D2DERR_RECREATE_TARGET bounded single retry across all 6 popup windows
+                {
+                    auto cats = KeyKeyEngineRuntime::SharedInstance(g_hInstance)->symbolCategories();
+                    auto& fb = w1Svc->floatingBarWindowMutableForTest();
+                    fb.setForegroundOverrideForTest(1);
+                    FloatingBarState fbState;
+                    fbState.imDisplayName = L"\u5EE3\u6771\u8A71";
+                    fbState.badgeGlyph = L"\u7CB5";
+                    fb.show(fbState, 140, 140);
+                    fb.forceRecreateTargetOnceForTest();
+                    fb.forcePaintForTest();
+                    Expect(fb.hasRenderTargetForTest(),
+                           "Section 17f: FloatingBarWindow recovers from D2DERR_RECREATE_TARGET in single render retry");
+
+                    auto& cand = w1Svc->candidateWindowMutableForTest();
+                    cand.ensureCreated(g_hInstance);
+                    CandidateWindowData cdata;
+                    cdata.candidates = {L"\u9AD8", L"\u544A"};
+                    cdata.selectionKeys = {L'1', L'2'};
+                    cand.updateAndShow(cdata, RECT{200, 200, 202, 224});
+                    cand.forceRecreateTargetOnceForTest();
+                    InvalidateRect(cand.hwnd(), nullptr, FALSE);
+                    UpdateWindow(cand.hwnd());
+                    Expect(cand.hasRenderTargetForTest(),
+                           "Section 17f: CandidateWindow recovers from D2DERR_RECREATE_TARGET in single render retry");
+
+                    auto& notify = w1Svc->notifyWindowMutableForTest();
+                    notify.ensureCreated(g_hInstance);
+                    notify.showToast(L"KeyKeyWin", L"Device-loss recovery check", RECT{200, 200, 202, 224}, true, "Light");
+                    notify.forceRecreateTargetOnceForTest();
+                    InvalidateRect(notify.hwnd(), nullptr, FALSE);
+                    UpdateWindow(notify.hwnd());
+                    Expect(notify.hasRenderTargetForTest(),
+                           "Section 17f: NotifyWindow recovers from D2DERR_RECREATE_TARGET in single render retry");
+
+                    auto& ib = w1Svc->inputBufferWindowMutableForTest();
+                    ib.ensureCreated(g_hInstance);
+                    InputBufferWindowData ibData;
+                    ibData.composingText = L"go";
+                    ibData.cursorIndex = 2;
+                    ib.updateAndShow(ibData, RECT{200, 200, 202, 224});
+                    ib.forceRecreateTargetOnceForTest();
+                    InvalidateRect(ib.hwnd(), nullptr, FALSE);
+                    UpdateWindow(ib.hwnd());
+                    Expect(ib.hasRenderTargetForTest(),
+                           "Section 17f: InputBufferWindow recovers from D2DERR_RECREATE_TARGET in single render retry");
+
+                    auto& sym = w1Svc->symbolWindowMutableForTest();
+                    sym.show(cats, RECT{200, 200, 202, 224}, "Light", "zh_HK", 0);
+                    sym.forceRecreateTargetOnceForTest();
+                    InvalidateRect(sym.hwnd(), nullptr, FALSE);
+                    UpdateWindow(sym.hwnd());
+                    Expect(sym.hasRenderTargetForTest(),
+                           "Section 17f: SymbolWindow recovers from D2DERR_RECREATE_TARGET in single render retry");
+
+                    auto& punc = w1Svc->punctuationKeyboardWindowMutableForTest();
+                    punc.show(RECT{200, 200, 202, 224}, false, "Light", "zh_HK");
+                    punc.forceRecreateTargetOnceForTest();
+                    InvalidateRect(punc.hwnd(), nullptr, FALSE);
+                    UpdateWindow(punc.hwnd());
+                    Expect(punc.hasRenderTargetForTest(),
+                           "Section 17f: PunctuationKeyboardWindow recovers from D2DERR_RECREATE_TARGET in single render retry");
+
+                    // 17g. B-16: WM_DPICHANGED same-DPI stale rect guard & genuine DPI transition
+                    auto verifyDpiGuard = [&](HWND hwnd, UINT curDpi, const char* label, auto getDpiFn) {
+                        RECT before = {};
+                        GetWindowRect(hwnd, &before);
+                        RECT bogus = {10, 10, 42, 42};
+                        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(curDpi, curDpi), reinterpret_cast<LPARAM>(&bogus));
+                        RECT afterSame = {};
+                        GetWindowRect(hwnd, &afterSame);
+                        Expect((afterSame.right - afterSame.left) == (before.right - before.left) &&
+                               (afterSame.bottom - afterSame.top) == (before.bottom - before.top),
+                               std::string("Section 17g: ") + label + " ignores same-DPI WM_DPICHANGED stale suggested rect (B-16)");
+
+                        UINT targetDpi = (curDpi == 96) ? 144 : 96;
+                        RECT suggested = {100, 100, 460, 320};
+                        SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(targetDpi, targetDpi), reinterpret_cast<LPARAM>(&suggested));
+                        Expect(getDpiFn() == targetDpi,
+                               std::string("Section 17g: ") + label + " transitions layoutDpi on genuine WM_DPICHANGED");
+                    };
+                    verifyDpiGuard(cand.hwnd(), cand.layoutDpiForTest(), "CandidateWindow", [&]() { return cand.layoutDpiForTest(); });
+                    verifyDpiGuard(notify.hwnd(), notify.layoutDpiForTest(), "NotifyWindow", [&]() { return notify.layoutDpiForTest(); });
+                    verifyDpiGuard(fb.hwnd(), fb.layoutDpiForTest(), "FloatingBarWindow", [&]() { return fb.layoutDpiForTest(); });
+                    verifyDpiGuard(sym.hwnd(), sym.layoutDpiForTest(), "SymbolWindow", [&]() { return sym.layoutDpiForTest(); });
+                    verifyDpiGuard(ib.hwnd(), ib.layoutDpiForTest(), "InputBufferWindow", [&]() { return ib.layoutDpiForTest(); });
+                    verifyDpiGuard(punc.hwnd(), punc.layoutDpiForTest(), "PunctuationKeyboardWindow", [&]() { return punc.layoutDpiForTest(); });
+
+                    fb.setForegroundOverrideForTest(-1);
+                }
+
+                w1Svc->Deactivate();
+                w1Svc->Release();
+                KeyKeyEngineRuntime::EvictSharedInstance();
+            }
+
             SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", tempUser.wstring().c_str());
         }
     }

@@ -38,6 +38,9 @@ public:
     void hide();
     bool isVisible() const;
     HWND hwnd() const { return m_hwnd; }
+    void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    UINT layoutDpiForTest() const { return m_layoutDpi; }
 
     // Resolves physical QWERTY virtual key to its classic KeyKey BIKeyboardForm symbol.
     static bool lookupSymbolForVirtualKey(UINT vk, std::wstring& outSymbol);
@@ -87,6 +90,8 @@ private:
     bool m_trackingMouseLeave = false;
     bool m_mouseDown = false;
     bool m_dragging = false;
+    bool m_deviceLostDuringRender = false;
+    bool m_forceRecreateTargetOnceForTest = false;
     POINT m_dragStartScreen = {};
     POINT m_dragWinStart = {};
 

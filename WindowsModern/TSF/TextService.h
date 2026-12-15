@@ -124,13 +124,18 @@ public:
     KeyKeyEngineSession* engineSessionForTest() const { return m_session.get(); }
     KeyKeyCandidateUIElement* candidateUIElementForTest() const { return m_uiElement; }
     const CandidateWindow& candidateWindowForTest() const { return m_candidateWindow; }
+    CandidateWindow& candidateWindowMutableForTest() { return m_candidateWindow; }
     const FloatingBarWindow& floatingBarWindowForTest() const { return m_floatingBarWindow; }
     FloatingBarWindow& floatingBarWindowMutableForTest() { return m_floatingBarWindow; }
     const InputBufferWindow& inputBufferWindowForTest() const { return m_inputBufferWindow; }
+    InputBufferWindow& inputBufferWindowMutableForTest() { return m_inputBufferWindow; }
     const PunctuationKeyboardWindow& punctuationKeyboardWindowForTest() const { return m_punctuationKeyboardWindow; }
+    PunctuationKeyboardWindow& punctuationKeyboardWindowMutableForTest() { return m_punctuationKeyboardWindow; }
     const NotifyWindow& notifyWindowForTest() const { return m_notifyWindow; }
+    NotifyWindow& notifyWindowMutableForTest() { return m_notifyWindow; }
     const NotifyWindow& toolTipWindowForTest() const { return m_toolTipWindow; }
     const SymbolWindow& symbolWindowForTest() const { return m_symbolWindow; }
+    SymbolWindow& symbolWindowMutableForTest() { return m_symbolWindow; }
     bool isUsingFloatingInputBufferForTest() const { return m_usingFloatingInputBuffer; }
     RECT lastCaretRectForTest() const { return m_lastCaretRect; }
     bool hasValidCaretRectForTest() const { return m_hasValidCaretRect; }
@@ -198,6 +203,7 @@ private:
     void clearDisplayAttributes(TfEditCookie ec, ITfContext* context, ITfRange* range);
     void updateInputBufferPresentation(const KeyKeyStepResult& result, const RECT& caretRect);
     void updateCandidatePresentation(const KeyKeyStepResult& result, const RECT& caretRect);
+    void presentAuxiliaryPopups(const KeyKeyStepResult& step, const RECT& anchorRect);
     bool ensureCandidateWindow();
     bool ensureInputBufferWindow();
     bool ensurePunctuationKeyboardWindow();
@@ -216,6 +222,7 @@ private:
     void persistLoaderPlistKey(const std::string& key, const std::string& value);
     void persistFloatingBarPosition(int x, int y);
     void showPopupMenuFromFloatingBar(HMENU hMenu, POINT screenAnchor, bool openAbove);
+    UINT showPopupMenuFromSymbolWindow(HMENU hMenu, POINT screenAnchor);
     bool isContextDisabledOrPassword(ITfContext* context);
     void cleanupForDisabledContext(ITfContext* context);
     RECT fallbackCaretRect() const;

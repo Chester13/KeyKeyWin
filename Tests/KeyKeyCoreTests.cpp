@@ -12,6 +12,7 @@
 #include <aclapi.h>
 #include <sddl.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -2864,6 +2865,148 @@ int main(int argc, char* argv[]) {
         Expect(KeyKeyEngineRuntime::ConfigureUserDirectoryAppContainerAccess(aclDir.wstring()) &&
                KeyKeyEngineRuntime::IsUserDirectoryAppContainerConfigured(aclDir.wstring()),
                "Section 28b: Repair restores OVIMMandarinPackage Low-IL and passes configured check");
+    }
+
+    // 29. Wave 1 Safety Regressions: SharedInstance no-cache-on-failure (B-04),
+    //     multi-threaded probe/cache stress (B-05 + B-06#1), and CapsLock idle pass-through (B-09)
+    {
+        // 29a. B-04: Cold SharedInstance failure with missing KEYKEYWIN_DATA_DIR must NOT poison warm cache
+        std::filesystem::path badData = tempUser / "nonexistent_data_dir_b04";
+        std::filesystem::path okUser = tempUser / "b04_user";
+        std::filesystem::create_directories(okUser, ec);
+        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", badData.wstring().c_str());
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", okUser.wstring().c_str());
+        KeyKeyEngineRuntime::EvictSharedInstance();
+
+        auto failedRt = KeyKeyEngineRuntime::SharedInstance();
+        Expect(!failedRt || !failedRt->isInitialized(),
+               "Section 29a: SharedInstance fails cleanly when KEYKEYWIN_DATA_DIR is missing");
+        failedRt.reset();
+
+        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
+        auto recoveredRt = KeyKeyEngineRuntime::SharedInstance();
+        Expect(recoveredRt && recoveredRt->isInitialized(),
+               "Section 29a: Failed cold SharedInstance did not poison cache; restoring KEYKEYWIN_DATA_DIR succeeds immediately");
+        recoveredRt.reset();
+        KeyKeyEngineRuntime::EvictSharedInstance();
+
+        // 29b. B-05 + B-06#1: 8-thread concurrent DirectoryIsWritable / SharedInstance / EvictSharedInstance
+        std::filesystem::path stressUser = tempUser / "b05_stress_user";
+        std::filesystem::create_directories(stressUser, ec);
+        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", stressUser.wstring().c_str());
+
+        std::atomic<int> badShared{0};
+        std::atomic<int> probeFailures{0};
+        std::vector<std::thread> workers;
+        workers.reserve(8);
+        for (int t = 0; t < 8; ++t) {
+            workers.emplace_back([&, t]() {
+                for (int i = 0; i < 25; ++i) {
+                    if (!KeyKeyEngineRuntime::IsDirectoryWritableForTest(stressUser.wstring())) {
+                        ++probeFailures;
+                    }
+                    auto rt = KeyKeyEngineRuntime::SharedInstance();
+                    if (!rt || !rt->isInitialized()) {
+                        ++badShared;
+                    }
+                    rt.reset();
+                    if (((t + i) % 7) == 0) {
+                        KeyKeyEngineRuntime::EvictSharedInstance();
+                    }
+                }
+            });
+        }
+        for (auto& th : workers) {
+            th.join();
+        }
+        KeyKeyEngineRuntime::EvictSharedInstance();
+        bool leftoverProbe = false;
+        for (const auto& entry : std::filesystem::directory_iterator(stressUser, ec)) {
+            std::wstring name = entry.path().filename().wstring();
+            if (name.rfind(L".keykey_probe_", 0) == 0) {
+                leftoverProbe = true;
+            }
+        }
+        Expect(badShared.load() == 0 && probeFailures.load() == 0 && !leftoverProbe,
+               "Section 29b: 8-thread DirectoryIsWritable / SharedInstance / EvictSharedInstance stress passes with zero .keykey_probe_ leaks");
+
+        // 29c. B-09: EnablesCapsLockAsAlphanumericModeToggle + InitialInputMode=English must derive
+        //      shouldPassThroughWhenIdle() from effective isAlphanumericMode() (CapsLock LED), not stale m_alphanumericMode.
+        std::filesystem::path capsUser = tempUser / "b09_caps_user";
+        std::filesystem::create_directories(capsUser, ec);
+        {
+            std::ofstream plist(capsUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+            plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                  << "<plist version=\"1.0\"><dict>\n"
+                  << "  <key>PrimaryInputMethod</key><string>SmartCantonese</string>\n"
+                  << "  <key>InitialInputMode</key><string>English</string>\n"
+                  << "  <key>EnablesCapsLockAsAlphanumericModeToggle</key><string>true</string>\n"
+                  << "</dict></plist>\n";
+        }
+        KeyKeyEngineRuntime capsRt(dataDir, capsUser.wstring());
+        const auto capsApp = capsRt.appearanceSettings();
+        Expect(capsRt.isInitialized() &&
+               capsApp.capsLockAlphanumeric &&
+               capsApp.initialInputMode == "English",
+               "Section 29c: CapsLock-toggle + InitialInputMode=English plist loaded cleanly (not ignored)");
+        auto capsSess = capsRt.createSession();
+        Expect(capsSess != nullptr, "Section 29c: CapsLock session created");
+        if (capsSess) {
+            capsSess->activate();
+            const bool hostCapsOn = (GetKeyState(VK_CAPITAL) & 1) != 0;
+            Expect(capsSess->isAlphanumericMode() == hostCapsOn,
+                   "Section 29c: isAlphanumericMode() strictly tracks CapsLock toggle state");
+            BYTE ctrlKeyState[256] = {};
+            ctrlKeyState[VK_CONTROL] = 0x80;
+            ctrlKeyState[VK_LCONTROL] = 0x80;
+            if (hostCapsOn) {
+                ctrlKeyState[VK_CAPITAL] = 0x01;
+            }
+            KeyKeyStepResult probeComma = capsSess->handleVirtualKey(VK_OEM_COMMA, 0, ctrlKeyState, false, true);
+            Expect(probeComma.handled == !hostCapsOn,
+                   "Section 29c: handleVirtualKey(Ctrl+,) pass-through matches CapsLock LED state, not stale m_alphanumericMode");
+            if (!hostCapsOn) {
+                KeyKeyStepResult comma = capsSess->handleVirtualKey(VK_OEM_COMMA, 0, ctrlKeyState, false, false);
+                Expect(comma.handled && comma.committedText == L"\uFF0C",
+                       "Section 29c: With CapsLock OFF and InitialInputMode=English, Ctrl+, emits full-width comma instead of passing through");
+            }
+            capsSess->deactivate();
+        }
+
+        // 29d. B-06#1: SharedInstance while Local\KeyKeyWin_EvictRuntimeEvent is signaled evicts previous
+        //      warm instance outside cache.mutex without re-pinning the warm cache while signaled.
+        {
+            SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
+            SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", okUser.wstring().c_str());
+            KeyKeyEngineRuntime::EvictSharedInstance();
+            auto warm1 = KeyKeyEngineRuntime::SharedInstance();
+            const KeyKeyEngineRuntime* warm1Ptr = warm1.get();
+            Expect(warm1 && warm1->isInitialized(), "Section 29d: Warm SharedInstance populated prior to signaled eviction");
+            warm1.reset();
+
+            HANDLE hEvict = CreateEventW(nullptr, TRUE, TRUE, KeyKeyEngineRuntime::kRuntimeEvictEventName);
+            Expect(hEvict != nullptr, "Section 29d: Created signaled Local\\KeyKeyWin_EvictRuntimeEvent");
+            auto freshDuringEvict = KeyKeyEngineRuntime::SharedInstance();
+            const KeyKeyEngineRuntime* freshPtr = freshDuringEvict.get();
+            Expect(freshDuringEvict && freshDuringEvict->isInitialized() && freshPtr != warm1Ptr,
+                   "Section 29d: SharedInstance during signaled eviction replaces warm instance outside cache.mutex");
+            freshDuringEvict.reset();
+
+            auto secondDuringEvict = KeyKeyEngineRuntime::SharedInstance();
+            Expect(secondDuringEvict && secondDuringEvict->isInitialized() && secondDuringEvict.get() != freshPtr,
+                   "Section 29d: SharedInstance refuses to pin warm cache while eviction event remains signaled");
+            secondDuringEvict.reset();
+
+            if (hEvict) {
+                ResetEvent(hEvict);
+                CloseHandle(hEvict);
+            }
+            KeyKeyEngineRuntime::EvictSharedInstance();
+        }
+
+        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", nullptr);
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", nullptr);
     }
 
     std::filesystem::remove_all(tempUser, ec);

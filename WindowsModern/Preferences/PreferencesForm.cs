@@ -3454,7 +3454,14 @@ namespace KeyKeyPreferences
 
         internal Form CreateExcludedPhrasesDialog()
         {
+            WinFormsDpiHelper.DpiFontBag unusedFonts;
+            return CreateExcludedPhrasesDialog(out unusedFonts);
+        }
+
+        internal Form CreateExcludedPhrasesDialog(out WinFormsDpiHelper.DpiFontBag outFonts)
+        {
             var dlgFonts = new WinFormsDpiHelper.DpiFontBag();
+            outFonts = dlgFonts;
             float dlgScale = _dpiScale;
             Icon dlgIcon = TryExtractAppIcon();
             var dlg = new SimulatedTestAwareForm(_testDpiScale.HasValue)
@@ -5334,20 +5341,23 @@ namespace KeyKeyPreferences
             return true;
         }
 
-        public void DumpUiAuditPngsForTest(string outDir)
+        public void DumpUiAuditPngsForTest(string outDir, string prefix = null)
         {
             Directory.CreateDirectory(outDir);
+            string pfx = !string.IsNullOrEmpty(prefix)
+                ? prefix
+                : (string.Equals(_lang, "en", StringComparison.OrdinalIgnoreCase) ? "prefs_en_150_" : "prefs_150_");
             string[] names = new[]
             {
-                "prefs_150_tab0_general.png",
-                "prefs_150_tab1_cantonese.png",
-                "prefs_150_tab2_cangjie.png",
-                "prefs_150_tab3_generic.png",
-                "prefs_150_tab4_phonetic.png",
-                "prefs_150_tab5_phrases.png",
-                "prefs_150_tab6_snippets.png",
-                "prefs_150_tab7_appearance.png",
-                "prefs_150_tab8_about.png"
+                pfx + "tab0_general.png",
+                pfx + "tab1_cantonese.png",
+                pfx + "tab2_cangjie.png",
+                pfx + "tab3_generic.png",
+                pfx + "tab4_phonetic.png",
+                pfx + "tab5_phrases.png",
+                pfx + "tab6_snippets.png",
+                pfx + "tab7_appearance.png",
+                pfx + "tab8_about.png"
             };
             try
             {
@@ -5373,13 +5383,85 @@ namespace KeyKeyPreferences
                         using (var bmp = new Bitmap(editDlg.Width, editDlg.Height))
                         {
                             editDlg.DrawToBitmap(bmp, new Rectangle(0, 0, editDlg.Width, editDlg.Height));
-                            bmp.Save(Path.Combine(outDir, "prefs_150_edit_phrase_dialog.png"), System.Drawing.Imaging.ImageFormat.Png);
+                            bmp.Save(Path.Combine(outDir, pfx + "edit_phrase_dialog.png"), System.Drawing.Imaging.ImageFormat.Png);
                         }
                     }
                     finally
                     {
                         editDlg.Hide();
                     }
+                }
+                WinFormsDpiHelper.DpiFontBag unusedExclFonts;
+                using (Form exclDlg = CreateExcludedPhrasesDialog(out unusedExclFonts))
+                {
+                    try
+                    {
+                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(exclDlg);
+                        exclDlg.PerformLayout();
+                        Application.DoEvents();
+                        using (var bmp = new Bitmap(exclDlg.Width, exclDlg.Height))
+                        {
+                            exclDlg.DrawToBitmap(bmp, new Rectangle(0, 0, exclDlg.Width, exclDlg.Height));
+                            bmp.Save(Path.Combine(outDir, pfx + "excluded_phrases_dialog.png"), System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    finally
+                    {
+                        exclDlg.Hide();
+                    }
+                }
+            }
+            finally
+            {
+                Hide();
+            }
+        }
+
+        public void DumpLiveRescaledCrit02PngsForTest(string outDir, string tag)
+        {
+            Directory.CreateDirectory(outDir);
+            try
+            {
+                WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
+
+                // Capture ExcludedPhrasesDialog after genuine live 1.0x -> 1.5x DPI rescale (CRIT-02 surface #2)
+                WinFormsDpiHelper.DpiFontBag exclFonts;
+                using (Form exclDlg = CreateExcludedPhrasesDialog(out exclFonts))
+                {
+                    try
+                    {
+                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(exclDlg);
+                        float exclScale = 1.0f;
+                        WinFormsDpiHelper.RescaleFormForTest(exclDlg, 1.0f, 1.5f, ref exclScale, exclFonts, 460, 320, null);
+                        exclDlg.PerformLayout();
+                        Application.DoEvents();
+                        using (var bmp = new Bitmap(Math.Max(1, exclDlg.Width), Math.Max(1, exclDlg.Height)))
+                        {
+                            exclDlg.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                            bmp.Save(Path.Combine(outDir, "prefs_" + tag + "_rescaled_100_to_150_excluded_phrases.png"), System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    finally
+                    {
+                        exclDlg.Hide();
+                    }
+                }
+
+                // Capture Tab 5 (_phraseGrid) after genuine live 1.0x -> 1.5x DPI rescale (CRIT-02 surface #1)
+                WinFormsDpiHelper.RescaleFormForTest(this, 1.0f, 1.5f, ref _dpiScale, _fonts, 840, 620, () =>
+                {
+                    RefreshDpiBitmaps();
+                    FitAllComboBoxes();
+                    FitModuleListExactRows();
+                    if (_previewPanel != null) _previewPanel.Invalidate();
+                });
+                SelectPageByIndexForTest(5);
+                PerformLayout();
+                Application.DoEvents();
+                using (var bmp = new Bitmap(Math.Max(1, Width), Math.Max(1, Height)))
+                {
+                    DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                    bmp.Save(Path.Combine(outDir, "prefs_" + tag + "_rescaled_100_to_150_tab5_phrases.png"), System.Drawing.Imaging.ImageFormat.Png);
                 }
             }
             finally
@@ -5815,6 +5897,21 @@ namespace KeyKeyPreferences
                     });
                     Application.DoEvents();
                     verifyAllViews("dpiRescale150");
+                    if (_phraseGrid != null)
+                    {
+                        SelectPageByIndexForTest(5);
+                        PerformLayout();
+                        Application.DoEvents();
+                        if (_phraseGrid.ColumnHeadersDefaultCellStyle.Font == null ||
+                            _phraseGrid.ColumnHeadersDefaultCellStyle.Font.Height <= 0)
+                        {
+                            throw new Exception("Phrase grid header font invalid after 1.0x->1.5x DPI rescale.");
+                        }
+                        using (var gridBmp = new Bitmap(Math.Max(1, _phraseGrid.Width), Math.Max(1, _phraseGrid.Height)))
+                        {
+                            _phraseGrid.DrawToBitmap(gridBmp, new Rectangle(0, 0, gridBmp.Width, gridBmp.Height));
+                        }
+                    }
 
                     // Simulate 1024x768 monitor WM_GETMINMAXINFO clamping (SM_CXMAXTRACK = 1036px) at 1.5x DPI
                     // so multi-line GroupBox wrapping regressions are caught locally as well as on headless CI runners.
@@ -5838,9 +5935,20 @@ namespace KeyKeyPreferences
                     });
                     Application.DoEvents();
                     verifyAllViews("dpiRoundTrip100");
+                    if (_phraseGrid != null)
+                    {
+                        SelectPageByIndexForTest(5);
+                        PerformLayout();
+                        Application.DoEvents();
+                        using (var gridBmp = new Bitmap(Math.Max(1, _phraseGrid.Width), Math.Max(1, _phraseGrid.Height)))
+                        {
+                            _phraseGrid.DrawToBitmap(gridBmp, new Rectangle(0, 0, gridBmp.Width, gridBmp.Height));
+                        }
+                    }
                 }
 
-                using (Form exclDlg = CreateExcludedPhrasesDialog())
+                WinFormsDpiHelper.DpiFontBag exclFonts;
+                using (Form exclDlg = CreateExcludedPhrasesDialog(out exclFonts))
                 {
                     string scaleStr = _dpiScale.ToString("0.00", CultureInfo.InvariantCulture);
                     try
@@ -5858,6 +5966,28 @@ namespace KeyKeyPreferences
                             exclDlg,
                             "ExcludedPhrasesDialog[" + _lang + ",minSize,scale=" + scaleStr + "]",
                             _dpiScale);
+
+                        if (_testDpiScale.HasValue && Math.Abs(_testDpiScale.Value - 1.0f) < 0.01f)
+                        {
+                            float exclScale = 1.0f;
+                            WinFormsDpiHelper.RescaleFormForTest(exclDlg, 1.0f, 1.5f, ref exclScale, exclFonts, 460, 320, null);
+                            Application.DoEvents();
+                            using (var dlgBmp = new Bitmap(Math.Max(1, exclDlg.Width), Math.Max(1, exclDlg.Height)))
+                            {
+                                exclDlg.DrawToBitmap(dlgBmp, new Rectangle(0, 0, dlgBmp.Width, dlgBmp.Height));
+                            }
+                            WinFormsDpiHelper.VerifyNoClippedControls(
+                                exclDlg,
+                                "ExcludedPhrasesDialog[" + _lang + ",dpiRescale150,scale=1.50]",
+                                exclScale);
+
+                            WinFormsDpiHelper.RescaleFormForTest(exclDlg, 1.5f, 1.0f, ref exclScale, exclFonts, 460, 320, null);
+                            Application.DoEvents();
+                            using (var dlgBmp = new Bitmap(Math.Max(1, exclDlg.Width), Math.Max(1, exclDlg.Height)))
+                            {
+                                exclDlg.DrawToBitmap(dlgBmp, new Rectangle(0, 0, dlgBmp.Width, dlgBmp.Height));
+                            }
+                        }
                     }
                     finally
                     {

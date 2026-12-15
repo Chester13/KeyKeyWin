@@ -128,9 +128,17 @@ void CandidateWindow::destroy() {
         m_d2dFactory = nullptr;
     }
     if (m_hwnd) {
-        DestroyWindow(m_hwnd);
+        HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
+        if (GetCapture() == hwnd) {
+            ReleaseCapture();
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        DestroyWindow(hwnd);
     }
+    m_mouseDown = false;
+    m_dragging = false;
+    m_trackingMouseLeave = false;
 }
 
 void CandidateWindow::setCallbacks(CandidateClickCallback onClick, PageChangeCallback onPage) {
@@ -386,7 +394,12 @@ void CandidateWindow::updateAndShow(const CandidateWindowData& data, const RECT&
 
     SetWindowPos(m_hwnd, HWND_TOPMOST, pos.x, pos.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (m_renderTarget) {
-        m_renderTarget->Resize(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h)));
+        HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
+            static_cast<UINT32>((std::max)(1, w)),
+            static_cast<UINT32>((std::max)(1, h))));
+        if (hrResize == D2DERR_RECREATE_TARGET) {
+            discardD2DResources();
+        }
     }
     InvalidateRect(m_hwnd, nullptr, FALSE);
     UpdateWindow(m_hwnd);
@@ -432,7 +445,7 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_DPICHANGED: {
             UINT newDpi = HIWORD(wp);
-            if (newDpi >= 72 && !m_data.candidates.empty()) {
+            if (newDpi >= 72 && newDpi != m_layoutDpi && !m_data.candidates.empty()) {
                 RECT curRc = {};
                 GetWindowRect(m_hwnd, &curRc);
                 const RECT* suggested = reinterpret_cast<const RECT*>(lp);
@@ -445,12 +458,21 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 computeLayout(newDpi, maxWorkW, w, h);
                 SetWindowPos(m_hwnd, HWND_TOPMOST, posX, posY, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
                 if (m_renderTarget) {
-                    m_renderTarget->Resize(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h)));
+                    HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
+                        static_cast<UINT32>((std::max)(1, w)),
+                        static_cast<UINT32>((std::max)(1, h))));
+                    if (hrResize == D2DERR_RECREATE_TARGET) {
+                        discardD2DResources();
+                    }
                 }
                 InvalidateRect(m_hwnd, nullptr, FALSE);
             }
             return 0;
         }
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
+            m_hwnd = nullptr;
+            return 0;
         case WM_CAPTURECHANGED:
             m_mouseDown = false;
             m_dragging = false;
@@ -562,7 +584,15 @@ void CandidateWindow::render() {
     float w = static_cast<float>(rc.right - rc.left);
     float h = static_cast<float>(rc.bottom - rc.top);
     UINT dpi = (m_layoutDpi >= 72) ? m_layoutDpi : GetWindowDpiSafe(m_hwnd);
+    m_deviceLostDuringRender = false;
     renderToTarget(m_renderTarget, w, h, dpi, !m_hasNativeDwmBorder);
+    if (m_deviceLostDuringRender) {
+        m_deviceLostDuringRender = false;
+        ensureD2DResources();
+        if (m_renderTarget) {
+            renderToTarget(m_renderTarget, w, h, dpi, !m_hasNativeDwmBorder);
+        }
+    }
 }
 
 void CandidateWindow::renderToTarget(ID2D1RenderTarget* rt,
@@ -760,8 +790,14 @@ void CandidateWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (keycapHiTextBrush) keycapHiTextBrush->Release();
     if (secondaryBrush) secondaryBrush->Release();
 
-    if (rt->EndDraw() == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
+    HRESULT hr = rt->EndDraw();
+    if (rt == m_renderTarget && m_forceRecreateTargetOnceForTest) {
+        m_forceRecreateTargetOnceForTest = false;
+        hr = D2DERR_RECREATE_TARGET;
+    }
+    if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
         discardD2DResources();
+        m_deviceLostDuringRender = true;
     }
 }
 

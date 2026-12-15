@@ -4,9 +4,10 @@
 // - Launches asInvoker in the real desktop user's session so personalization writes to the user's
 //   own %APPDATA%\KeyKey and Win+Space activation takes effect live without sign-out.
 // - Spawns itself elevated (--elevated-worker) to extract its own embedded KeyKeyPayload.zip
-//   directly into Admin-protected <InstallDir>\.staging-<guid> (zero %TEMP% TOCTOU / CWE-377)
-//   with strict Zip-Slip path canonicalization (CWE-22), delegating canonical COM/TSF/ACL
-//   registration to Install-KeyKeyWin.ps1 with CreateNoWindow=true (zero console windows).
+//   directly into an Admin-only %ProgramData%\KeyKeyWin-Setup-<guid> directory (zero %TEMP%
+//   or user-writable --install-dir TOCTOU / CWE-377 / CWE-732) with strict Zip-Slip path
+//   canonicalization (CWE-22), delegating canonical COM/TSF/ACL registration to
+//   Install-KeyKeyWin.ps1 with CreateNoWindow=true (zero console windows).
 //
 
 using System;
@@ -114,6 +115,17 @@ namespace KeyKeyInstaller
             int GetActiveProfile(ref Guid catid, out TF_INPUTPROCESSORPROFILE pProfile);
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SECURITY_ATTRIBUTES
+        {
+            public int nLength;
+            public IntPtr lpSecurityDescriptor;
+            public int bInheritHandle;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern bool CreateDirectoryW(string lpPathName, ref SECURITY_ATTRIBUTES lpSecurityAttributes);
+
         [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
 
@@ -128,8 +140,9 @@ namespace KeyKeyInstaller
             string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "KeyKeyWin");
             string targetSid = "";
             string targetAppData = "";
-            string errLogFile = "";
+            string stageId = "";
             string selfTestDir = null;
+            string dumpPngDir = null;
 
             for (int i = 0; i < args.Length; ++i)
             {
@@ -144,20 +157,26 @@ namespace KeyKeyInstaller
                     targetSid = args[++i];
                 else if (string.Equals(a, "--target-appdata", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     targetAppData = args[++i];
-                else if (string.Equals(a, "--error-log", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                    errLogFile = args[++i];
+                else if (string.Equals(a, "--stage-id", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    stageId = args[++i];
                 else if (string.Equals(a, "--self-test", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     selfTestDir = args[++i];
+                else if (string.Equals(a, "--dump-ui-pngs", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    dumpPngDir = args[++i];
             }
 
             if (!string.IsNullOrEmpty(selfTestDir))
             {
                 return RunSelfTest(selfTestDir);
             }
+            if (!string.IsNullOrEmpty(dumpPngDir))
+            {
+                return RunDumpUiPngs(dumpPngDir);
+            }
 
             if (elevatedWorker)
             {
-                return RunElevatedWorker(installDir, targetSid, targetAppData, errLogFile);
+                return RunElevatedWorker(installDir, targetSid, targetAppData, stageId);
             }
 
             string callerSid = "";
@@ -255,25 +274,224 @@ namespace KeyKeyInstaller
             }
         }
 
-        private static int RunElevatedWorker(string installDir, string targetSid, string targetAppData, string errLogFile)
+        internal static bool IsValidStageId(string id)
+        {
+            if (string.IsNullOrEmpty(id) || id.Length != 32)
+            {
+                return false;
+            }
+            for (int i = 0; i < id.Length; ++i)
+            {
+                char c = id[i];
+                bool isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!isHex)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static DirectorySecurity BuildAdminOnlyDirectorySecurity()
+        {
+            var sec = new DirectorySecurity();
+            sec.SetAccessRuleProtection(true, false);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            sec.AddAccessRule(new FileSystemAccessRule(
+                admins,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(
+                system,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+            return sec;
+        }
+
+        internal static DirectorySecurity BuildAdminWriteCallerReadDirectorySecurity(string callerSid)
+        {
+            DirectorySecurity sec = BuildAdminOnlyDirectorySecurity();
+            if (!string.IsNullOrWhiteSpace(callerSid))
+            {
+                try
+                {
+                    var userSid = new SecurityIdentifier(callerSid.Trim());
+                    // Strictly Read + Synchronize + Delete (zero WriteData / CreateFiles / CreateDirectories /
+                    // AppendData / ChangePermissions) so the caller can read and clean up error.txt without
+                    // ever being able to plant symlinks, junctions, or files inside the Admin-owned folder.
+                    sec.AddAccessRule(new FileSystemAccessRule(
+                        userSid,
+                        FileSystemRights.Read | FileSystemRights.Synchronize | FileSystemRights.Delete,
+                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                        PropagationFlags.None,
+                        AccessControlType.Allow));
+                }
+                catch
+                {
+                }
+            }
+            return sec;
+        }
+
+        internal static FileSecurity BuildAdminWriteCallerReadFileSecurity(string callerSid)
+        {
+            var sec = new FileSecurity();
+            sec.SetAccessRuleProtection(true, false);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
+            if (!string.IsNullOrWhiteSpace(callerSid))
+            {
+                try
+                {
+                    var userSid = new SecurityIdentifier(callerSid.Trim());
+                    sec.AddAccessRule(new FileSystemAccessRule(
+                        userSid,
+                        FileSystemRights.Read | FileSystemRights.Synchronize | FileSystemRights.Delete,
+                        AccessControlType.Allow));
+                }
+                catch
+                {
+                }
+            }
+            return sec;
+        }
+
+        // Atomically creates a brand-new directory via Win32 CreateDirectoryW with the supplied
+        // SECURITY_DESCRIPTOR. Unlike Directory.CreateDirectory(path, ds), CreateDirectoryW fails
+        // with ERROR_ALREADY_EXISTS (183) if an unprivileged user pre-created or planted a junction
+        // at dirPath, eliminating pre-creation TOCTOU in %ProgramData%.
+        internal static void CreateNewDirectoryWithSecurity(string dirPath, DirectorySecurity security)
+        {
+            if (string.IsNullOrWhiteSpace(dirPath))
+            {
+                throw new ArgumentException("Directory path must not be empty.", "dirPath");
+            }
+            if (security == null)
+            {
+                throw new ArgumentNullException("security");
+            }
+            byte[] sdBytes = security.GetSecurityDescriptorBinaryForm();
+            IntPtr pSd = Marshal.AllocHGlobal(sdBytes.Length);
+            try
+            {
+                Marshal.Copy(sdBytes, 0, pSd, sdBytes.Length);
+                var sa = new SECURITY_ATTRIBUTES
+                {
+                    nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)),
+                    lpSecurityDescriptor = pSd,
+                    bInheritHandle = 0
+                };
+                if (!CreateDirectoryW(dirPath, ref sa))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    throw new IOException("CreateDirectoryW failed for '" + dirPath + "' (Win32 " + err + ").");
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pSd);
+            }
+
+            if ((File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException("Newly created directory is unexpectedly a reparse point: " + dirPath);
+            }
+        }
+
+        internal static void CreateAdminOnlyDirectory(string dirPath)
+        {
+            CreateNewDirectoryWithSecurity(dirPath, BuildAdminOnlyDirectorySecurity());
+        }
+
+        internal static string GetSetupErrorDirectory(string stageId)
+        {
+            if (!IsValidStageId(stageId))
+            {
+                return "";
+            }
+            string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            return Path.Combine(progData, "KeyKeyWin-SetupErr-" + stageId);
+        }
+
+        private static void SweepStaleErrorDirectories()
+        {
+            try
+            {
+                string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                DateTime cutoffUtc = DateTime.UtcNow.AddHours(-1);
+                var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                const string prefix = "KeyKeyWin-SetupErr-";
+                foreach (string dir in Directory.GetDirectories(progData, prefix + "*"))
+                {
+                    try
+                    {
+                        string name = Path.GetFileName(dir);
+                        if (string.IsNullOrEmpty(name) || !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        string suffix = name.Substring(prefix.Length);
+                        if (!IsValidStageId(suffix))
+                        {
+                            continue;
+                        }
+                        var info = new DirectoryInfo(dir);
+                        if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.CreationTimeUtc >= cutoffUtc)
+                        {
+                            continue;
+                        }
+                        IdentityReference owner = Directory.GetAccessControl(dir, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
+                        if (owner == null || (!owner.Equals(adminsSid) && !owner.Equals(systemSid)))
+                        {
+                            continue;
+                        }
+                        // Re-lock strictly to Admins+SYSTEM before unlinking so non-admin Delete rights cannot race cleanup.
+                        Directory.SetAccessControl(dir, BuildAdminOnlyDirectorySecurity());
+                        string errFile = Path.Combine(dir, "error.txt");
+                        if (File.Exists(errFile) && (File.GetAttributes(errFile) & FileAttributes.ReparsePoint) == 0)
+                        {
+                            File.Delete(errFile);
+                        }
+                        Directory.Delete(dir, false);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static int RunElevatedWorker(string installDir, string targetSid, string targetAppData, string stageId)
         {
             if (!IsAdministrator())
             {
-                WriteErrLog(errLogFile, "Administrator privileges are required to register KeyKey TSF services.");
+                WriteErrLog(stageId, targetSid, "Administrator privileges are required to register KeyKey TSF services.");
                 return 5;
             }
 
             string cleanInstallDir = Path.GetFullPath(installDir);
-            string stagingDir = Path.Combine(cleanInstallDir, ".staging-" + Guid.NewGuid().ToString("N"));
+            string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string stagingDir = Path.Combine(progData, "KeyKeyWin-Setup-" + Guid.NewGuid().ToString("N"));
             try
             {
-                Directory.CreateDirectory(cleanInstallDir);
+                CreateAdminOnlyDirectory(stagingDir);
                 ExtractEmbeddedPayloadSafe(stagingDir);
 
                 string psScript = Path.Combine(stagingDir, "Install-KeyKeyWin.ps1");
                 if (!File.Exists(psScript))
                 {
-                    WriteErrLog(errLogFile, "Install-KeyKeyWin.ps1 was missing from embedded payload.");
+                    WriteErrLog(stageId, targetSid, "Install-KeyKeyWin.ps1 was missing from embedded payload.");
                     return 2;
                 }
 
@@ -292,13 +510,13 @@ namespace KeyKeyInstaller
                 if (rc != 0)
                 {
                     string psMsg = !string.IsNullOrWhiteSpace(psStderr) ? psStderr : psStdout;
-                    WriteErrLog(errLogFile, string.IsNullOrWhiteSpace(psMsg) ? ("Install-KeyKeyWin.ps1 exited with code " + rc) : psMsg);
+                    WriteErrLog(stageId, targetSid, string.IsNullOrWhiteSpace(psMsg) ? ("Install-KeyKeyWin.ps1 exited with code " + rc) : psMsg);
                 }
                 return rc;
             }
             catch (Exception ex)
             {
-                WriteErrLog(errLogFile, ex.Message);
+                WriteErrLog(stageId, targetSid, ex.Message);
                 return 1;
             }
             finally
@@ -316,24 +534,50 @@ namespace KeyKeyInstaller
             }
         }
 
-        private static void WriteErrLog(string path, string message)
+        private static void WriteErrLog(string stageId, string targetSid, string message)
         {
-            if (string.IsNullOrWhiteSpace(path)) return;
-            try { File.WriteAllText(path, message ?? "", new UTF8Encoding(false)); } catch { }
+            if (!IsValidStageId(stageId)) return;
+            try
+            {
+                SweepStaleErrorDirectories();
+                string errDir = GetSetupErrorDirectory(stageId);
+                if (string.IsNullOrEmpty(errDir))
+                {
+                    return;
+                }
+                // Step 1: Atomically create errDir with Admin+SYSTEM-only ACL (fails on ERROR_ALREADY_EXISTS).
+                // Non-admin callers have ZERO access until error.txt is written, flushed, and closed.
+                CreateAdminOnlyDirectory(errDir);
+                string errFile = Path.Combine(errDir, "error.txt");
+                byte[] utf8 = new UTF8Encoding(false).GetBytes(message ?? "");
+                using (var fs = new FileStream(errFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(utf8, 0, utf8.Length);
+                    fs.Flush(true);
+                }
+                // Step 2: Only after error.txt is sealed, grant the non-admin caller Read + Synchronize + Delete.
+                File.SetAccessControl(errFile, BuildAdminWriteCallerReadFileSecurity(targetSid));
+                Directory.SetAccessControl(errDir, BuildAdminWriteCallerReadDirectorySecurity(targetSid));
+            }
+            catch
+            {
+            }
         }
 
         internal static int LaunchElevatedInstall(string installDir, string callerSid, string callerAppData, out string errorText)
         {
             errorText = "";
             string selfExe = Assembly.GetExecutingAssembly().Location;
-            string errFile = Path.Combine(Path.GetTempPath(), "KeyKeySetup-err-" + Guid.NewGuid().ToString("N") + ".txt");
+            string stageId = Guid.NewGuid().ToString("N");
+            string errDir = GetSetupErrorDirectory(stageId);
+            string errFile = string.IsNullOrEmpty(errDir) ? "" : Path.Combine(errDir, "error.txt");
             try
             {
                 var sb = new StringBuilder();
                 sb.Append("--elevated-worker --install-dir ").Append(QuoteArg(installDir));
                 if (!string.IsNullOrWhiteSpace(callerSid)) sb.Append(" --target-sid ").Append(QuoteArg(callerSid));
                 if (!string.IsNullOrWhiteSpace(callerAppData)) sb.Append(" --target-appdata ").Append(QuoteArg(callerAppData));
-                sb.Append(" --error-log ").Append(QuoteArg(errFile));
+                sb.Append(" --stage-id ").Append(stageId);
 
                 var psi = new ProcessStartInfo
                 {
@@ -351,7 +595,7 @@ namespace KeyKeyInstaller
                         return 1;
                     }
                     p.WaitForExit();
-                    if (p.ExitCode != 0 && File.Exists(errFile))
+                    if (p.ExitCode != 0 && !string.IsNullOrEmpty(errFile) && File.Exists(errFile))
                     {
                         errorText = File.ReadAllText(errFile, Encoding.UTF8).Trim();
                     }
@@ -370,7 +614,8 @@ namespace KeyKeyInstaller
             }
             finally
             {
-                try { if (File.Exists(errFile)) File.Delete(errFile); } catch { }
+                try { if (!string.IsNullOrEmpty(errFile) && File.Exists(errFile)) File.Delete(errFile); } catch { }
+                try { if (!string.IsNullOrEmpty(errDir) && Directory.Exists(errDir)) Directory.Delete(errDir, false); } catch { }
             }
         }
 
@@ -994,6 +1239,105 @@ namespace KeyKeyInstaller
                 if (PlistStore.Load(PlistStore.PathForModule(cj3Dir)).GetString("PrimaryInputMethod") != "Generic-cj-cin")
                     throw new Exception("Cangjie 3 personalization did not set PrimaryInputMethod=Generic-cj-cin.");
 
+                // 5. Verify Wave 1 C-M1 / C-M2 Admin-only staging ACL, caller read/delete error ACL, and stageId validation
+                if (!IsValidStageId("0123456789abcdefABCDEF0123456789"))
+                    throw new Exception("IsValidStageId rejected valid 32-hex GUID.");
+                foreach (string badId in new[] { "", "short", "..\\evil", "C:\\Windows\\win.ini", "0123456789abcdef0123456789abcdeg" })
+                {
+                    if (IsValidStageId(badId))
+                        throw new Exception("IsValidStageId accepted unsafe stageId: " + badId);
+                    if (!string.IsNullOrEmpty(GetSetupErrorDirectory(badId)))
+                        throw new Exception("GetSetupErrorDirectory returned non-empty path for unsafe stageId: " + badId);
+                }
+
+                DirectorySecurity adminSec = BuildAdminOnlyDirectorySecurity();
+                if (!adminSec.AreAccessRulesProtected)
+                    throw new Exception("BuildAdminOnlyDirectorySecurity must protect ACL against inheritance.");
+                var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                AuthorizationRuleCollection adminRules = adminSec.GetAccessRules(true, false, typeof(SecurityIdentifier));
+                if (adminRules.Count != 2)
+                    throw new Exception("BuildAdminOnlyDirectorySecurity expected exactly 2 rules (Admins + SYSTEM), got " + adminRules.Count);
+                foreach (FileSystemAccessRule rule in adminRules)
+                {
+                    bool allowedSid = rule.IdentityReference.Equals(adminsSid) || rule.IdentityReference.Equals(systemSid);
+                    if (!allowedSid || rule.AccessControlType != AccessControlType.Allow)
+                        throw new Exception("Unexpected ACL rule in BuildAdminOnlyDirectorySecurity: " + rule.IdentityReference);
+                }
+
+                string sampleCallerSid = "S-1-5-21-3623811015-3361044348-30300820-1013";
+                DirectorySecurity errSec = BuildAdminWriteCallerReadDirectorySecurity(sampleCallerSid);
+                if (!errSec.AreAccessRulesProtected)
+                    throw new Exception("BuildAdminWriteCallerReadDirectorySecurity must protect ACL against inheritance.");
+                var callerSidObj = new SecurityIdentifier(sampleCallerSid);
+                bool sawCallerRule = false;
+                FileSystemRights forbiddenCallerWrites =
+                    FileSystemRights.WriteData | FileSystemRights.CreateFiles |
+                    FileSystemRights.AppendData | FileSystemRights.CreateDirectories |
+                    FileSystemRights.WriteAttributes | FileSystemRights.WriteExtendedAttributes |
+                    FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+                foreach (FileSystemAccessRule rule in errSec.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+                {
+                    if (rule.IdentityReference.Equals(callerSidObj))
+                    {
+                        sawCallerRule = true;
+                        if ((rule.FileSystemRights & forbiddenCallerWrites) != 0)
+                            throw new Exception("Caller error-dir ACL must not grant any write/create rights: " + rule.FileSystemRights);
+                        if ((rule.FileSystemRights & FileSystemRights.Read) == 0 ||
+                            (rule.FileSystemRights & FileSystemRights.Delete) == 0)
+                            throw new Exception("Caller error-dir ACL must grant Read and Delete: " + rule.FileSystemRights);
+                    }
+                    else if (!rule.IdentityReference.Equals(adminsSid) && !rule.IdentityReference.Equals(systemSid))
+                    {
+                        throw new Exception("Unexpected SID in BuildAdminWriteCallerReadDirectorySecurity: " + rule.IdentityReference);
+                    }
+                }
+                if (!sawCallerRule)
+                    throw new Exception("BuildAdminWriteCallerReadDirectorySecurity omitted caller Read/Delete rule.");
+
+                FileSecurity errFileSec = BuildAdminWriteCallerReadFileSecurity(sampleCallerSid);
+                if (!errFileSec.AreAccessRulesProtected)
+                    throw new Exception("BuildAdminWriteCallerReadFileSecurity must protect ACL against inheritance.");
+                bool sawCallerFileRule = false;
+                foreach (FileSystemAccessRule rule in errFileSec.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+                {
+                    if (rule.IdentityReference.Equals(callerSidObj))
+                    {
+                        sawCallerFileRule = true;
+                        if ((rule.FileSystemRights & forbiddenCallerWrites) != 0)
+                            throw new Exception("Caller error.txt ACL must not grant any write/create rights: " + rule.FileSystemRights);
+                        if ((rule.FileSystemRights & FileSystemRights.Read) == 0 ||
+                            (rule.FileSystemRights & FileSystemRights.Delete) == 0)
+                            throw new Exception("Caller error.txt ACL must grant Read and Delete: " + rule.FileSystemRights);
+                    }
+                }
+                if (!sawCallerFileRule)
+                    throw new Exception("BuildAdminWriteCallerReadFileSecurity omitted caller Read/Delete rule.");
+
+                // Verify atomic CreateNewDirectoryWithSecurity rejects pre-existing directories (Win32 ERROR_ALREADY_EXISTS)
+                string atomicTestDir = Path.Combine(isolatedDir, "atomic_dir_check");
+                var currentUserSid = WindowsIdentity.GetCurrent().User;
+                var testSec = new DirectorySecurity();
+                testSec.SetAccessRuleProtection(true, false);
+                testSec.AddAccessRule(new FileSystemAccessRule(
+                    currentUserSid,
+                    FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+                CreateNewDirectoryWithSecurity(atomicTestDir, testSec);
+                bool rejectedExisting = false;
+                try
+                {
+                    CreateNewDirectoryWithSecurity(atomicTestDir, testSec);
+                }
+                catch (IOException)
+                {
+                    rejectedExisting = true;
+                }
+                if (!rejectedExisting)
+                    throw new Exception("CreateNewDirectoryWithSecurity silently succeeded on an already-existing directory (TOCTOU regression).");
+
                 Directory.Delete(isolatedDir, true);
                 Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip layout, HK personalization & .cin pre-import).");
                 return 0;
@@ -1002,6 +1346,40 @@ namespace KeyKeyInstaller
             {
                 Console.Error.WriteLine("KeyKeyWin-Setup self-test FAILED: " + ex);
                 return 1;
+            }
+        }
+
+        private static int RunDumpUiPngs(string outDir)
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "KeyKeySetupPngDump_" + Process.GetCurrentProcess().Id);
+            try
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+                Directory.CreateDirectory(tempDir);
+                Directory.CreateDirectory(outDir);
+                var locales = new[]
+                {
+                    new KeyValuePair<string, string>("zh-HK", "zhHK"),
+                    new KeyValuePair<string, string>("en", "en")
+                };
+                foreach (var pair in locales)
+                {
+                    using (var wiz = new SetupWizardForm(tempDir, "S-1-5-21-0", tempDir, pair.Key, 1.5f))
+                    {
+                        wiz.DumpUiAuditPngsForTest(outDir, pair.Value);
+                    }
+                }
+                Console.WriteLine("Dumped KeyKeySetup 150%-DPI PNGs to: " + outDir);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("KeyKeySetup --dump-ui-pngs FAILED: " + ex);
+                return 1;
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
             }
         }
 
@@ -1792,6 +2170,32 @@ namespace KeyKeyInstaller
                             throw new Exception("SetupWizardForm 2.0x->1.0x font round-trip mismatch: progress=" + _lblProgressMsg.Font.Size + "px, sandbox=" + _txtSandbox.Font.Size + "px");
                         }
                         verifySteps("roundTrip100");
+                    }
+                }
+                finally
+                {
+                    Hide();
+                }
+            }
+
+            public void DumpUiAuditPngsForTest(string outDir, string tag)
+            {
+                Directory.CreateDirectory(outDir);
+                try
+                {
+                    WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
+                    int[] steps = new[] { 1, 3 };
+                    string[] names = new[] { "step1_welcome", "step3_finish" };
+                    for (int i = 0; i < steps.Length; ++i)
+                    {
+                        ShowStep(steps[i]);
+                        PerformLayout();
+                        Application.DoEvents();
+                        using (var bmp = new Bitmap(Width, Height))
+                        {
+                            DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                            bmp.Save(Path.Combine(outDir, "setup_" + tag + "_150_" + names[i] + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                        }
                     }
                 }
                 finally

@@ -99,8 +99,10 @@ void InputBufferWindow::destroy() {
         m_d2dFactory = nullptr;
     }
     if (m_hwnd) {
-        DestroyWindow(m_hwnd);
+        HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        DestroyWindow(hwnd);
     }
 }
 
@@ -242,9 +244,12 @@ void InputBufferWindow::updateAndShow(const InputBufferWindowData& data, const R
 
     SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (m_renderTarget) {
-        m_renderTarget->Resize(D2D1::SizeU(
+        HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
             static_cast<UINT32>((std::max)(1, width)),
             static_cast<UINT32>((std::max)(1, height))));
+        if (hrResize == D2DERR_RECREATE_TARGET) {
+            discardD2DResources();
+        }
     }
     render();
 }
@@ -424,8 +429,13 @@ void InputBufferWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (brBorder) brBorder->Release();
 
     HRESULT hr = rt->EndDraw();
+    if (rt == m_renderTarget && m_forceRecreateTargetOnceForTest) {
+        m_forceRecreateTargetOnceForTest = false;
+        hr = D2DERR_RECREATE_TARGET;
+    }
     if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
         discardD2DResources();
+        m_deviceLostDuringRender = true;
     }
 }
 
@@ -441,7 +451,15 @@ void InputBufferWindow::render() {
     GetClientRect(m_hwnd, &rc);
     float w = static_cast<float>((std::max)(1L, rc.right - rc.left));
     float h = static_cast<float>((std::max)(1L, rc.bottom - rc.top));
+    m_deviceLostDuringRender = false;
     renderToTarget(m_renderTarget, w, h, m_layoutDpi, !m_hasNativeDwmBorder);
+    if (m_deviceLostDuringRender) {
+        m_deviceLostDuringRender = false;
+        ensureD2DResources();
+        if (m_renderTarget) {
+            renderToTarget(m_renderTarget, w, h, m_layoutDpi, !m_hasNativeDwmBorder);
+        }
+    }
 }
 
 LRESULT CALLBACK InputBufferWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -486,14 +504,21 @@ LRESULT InputBufferWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_windowY = y;
             SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
             if (m_renderTarget) {
-                m_renderTarget->Resize(D2D1::SizeU(
+                HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
                     static_cast<UINT32>((std::max)(1, width)),
                     static_cast<UINT32>((std::max)(1, height))));
+                if (hrResize == D2DERR_RECREATE_TARGET) {
+                    discardD2DResources();
+                }
             }
             render();
         }
         return 0;
     }
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
+        m_hwnd = nullptr;
+        return 0;
     default:
         return DefWindowProcW(m_hwnd, msg, wp, lp);
     }

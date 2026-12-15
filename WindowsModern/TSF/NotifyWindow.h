@@ -29,6 +29,9 @@ public:
     bool isVisible() const;
     HWND hwnd() const { return m_hwnd; }
     bool getRenderTargetDpi(float& dpiX, float& dpiY) const;
+    void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    UINT layoutDpiForTest() const { return m_layoutDpi; }
     void configureForRenderAudit(const std::wstring& title,
                                  const std::wstring& message,
                                  const std::string& themeMode,
@@ -57,6 +60,8 @@ private:
     int m_phase = 0; // 0 = hold, 1 = fade
     UINT m_layoutDpi = 96;
     bool m_hasNativeDwmBorder = false;
+    bool m_deviceLostDuringRender = false;
+    bool m_forceRecreateTargetOnceForTest = false;
 
     ID2D1Factory* m_d2dFactory = nullptr;
     IDWriteFactory* m_dwriteFactory = nullptr;

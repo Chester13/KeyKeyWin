@@ -778,11 +778,30 @@ namespace KeyKeyPreferences
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
                 Directory.CreateDirectory(tempDir);
                 string systemDb = PlistStore.ResolveSystemDbPath();
-                using (var form = new PreferencesForm(tempDir, systemDb, false, "zh-HK", false, 1.5f))
+                string userDb = Path.Combine(tempDir, "OVIMMandarinPackage", "SmartMandarinUserData.db");
+                Directory.CreateDirectory(Path.GetDirectoryName(userDb));
+                // Seed realistic Cantonese phrases & exclusion so DataGridView headers AND rows render populated text
+                PhraseNative.KeyKeyPhrase_AddOrUpdate(userDb, "\u5514\u8A72\u6652", "\u7CB5:m,goi,saai");
+                PhraseNative.KeyKeyPhrase_AddOrUpdate(userDb, "\u9999\u6E2F\u4EBA", "\u7CB5:heung,gong,yan");
+                PhraseNative.KeyKeyPhrase_AddExclusion(userDb, "\u6E2C\u8A66\u8A5E", "\u7CB5:chaak,si,chi");
+
+                using (var formHk = new PreferencesForm(tempDir, systemDb, false, "zh-HK", false, 1.5f))
                 {
-                    form.DumpUiAuditPngsForTest(outDir);
+                    formHk.DumpUiAuditPngsForTest(outDir, "prefs_150_");
                 }
-                Console.WriteLine("Dumped Preferences 150%-DPI PNGs to: " + outDir);
+                using (var formEn = new PreferencesForm(tempDir, systemDb, false, "en", false, 1.5f))
+                {
+                    formEn.DumpUiAuditPngsForTest(outDir, "prefs_en_150_");
+                }
+                using (var rescaleHk = new PreferencesForm(tempDir, systemDb, false, "zh-HK", false, 1.0f))
+                {
+                    rescaleHk.DumpLiveRescaledCrit02PngsForTest(outDir, "zhHK");
+                }
+                using (var rescaleEn = new PreferencesForm(tempDir, systemDb, false, "en", false, 1.0f))
+                {
+                    rescaleEn.DumpLiveRescaledCrit02PngsForTest(outDir, "en");
+                }
+                Console.WriteLine("Dumped Preferences 150%-DPI + live-rescaled CRIT-02 PNGs (zh-HK & en) to: " + outDir);
                 return 0;
             }
             catch (Exception ex)

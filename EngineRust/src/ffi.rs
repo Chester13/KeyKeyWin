@@ -51,7 +51,7 @@ pub struct KkSession(EngineSession);
 pub struct KkPlist(PlistFile);
 
 unsafe fn slice_to_str<'a>(ptr: *const u8, len: usize) -> &'a str {
-    if ptr.is_null() || len == 0 {
+    if ptr.is_null() || len == 0 || len > (isize::MAX as usize) {
         return "";
     }
     let bytes = slice::from_raw_parts(ptr, len);
@@ -150,7 +150,11 @@ fn encode_snapshot(s: &StepSnapshot) -> Vec<u8> {
 #[no_mangle]
 pub extern "C" fn kk_bytes_free(buf: KkBytes) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !buf.ptr.is_null() && buf.cap > 0 {
+        if !buf.ptr.is_null()
+            && buf.cap > 0
+            && buf.len <= buf.cap
+            && buf.cap <= (isize::MAX as usize)
+        {
             unsafe {
                 drop(Vec::from_raw_parts(buf.ptr, buf.len, buf.cap));
             }

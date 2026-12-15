@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 BuildDatabase.py
-Reproducible 2026 open-source lexicon builder for KeyKeyWin (Windows 11 port, MIT License).
+Reproducible 2026 open-source lexicon builder for KeyKeyWin (Clean-room Windows 11 TSF IME, MIT License).
 
 Default mode fetches and SHA-256 verifies 19 strictly permissive (MIT, CC0-1.0,
 Apache-2.0, CC-BY-4.0; zero BSD-3-Clause) plain-text corpus artifacts:
@@ -23,8 +23,9 @@ Then invokes the pure-Rust `KeyKeyDbCooker.exe` (linked against Windows 11 inbox
   1. `KeyKey.db` (SQLite lexicon for compatibility & PhraseBridge reading lookup)
   2. `KeyKeyLexicon.klm` (`"KKLM2026"` zero-copy `MapViewOfFile` binary lexicon)
 
-Pass `--from-source-only` (or operate offline) to cook strictly from the built-in
+Pass `--from-source-only` to explicitly cook strictly from the built-in
 MIT pure-Rust fallback tables in `KeyKeyDbCooker.exe` with zero network access.
+Default mode fails fast (non-zero exit) if any pinned corpus artifact cannot be fetched or verified.
 """
 
 import argparse
@@ -210,7 +211,16 @@ def fetch_verified_artifact(cache_dir: str, spec: dict) -> str:
     return dest_path
 
 
-def verify_cooked_artifacts(db_path: str, klm_path: str) -> None:
+def fnv1a64(data: bytes) -> int:
+    h = 0xCBF29CE484222325
+    prime = 0x00000100000001B3
+    mask = 0xFFFFFFFFFFFFFFFF
+    for b in data:
+        h = ((h ^ b) * prime) & mask
+    return h
+
+
+def verify_cooked_artifacts(db_path: str, klm_path: str, from_source_only: bool = False) -> None:
     required_tables = [
         "unigrams",
         "bigrams",
@@ -228,6 +238,17 @@ def verify_cooked_artifacts(db_path: str, klm_path: str) -> None:
         "prepopulated_service_data",
         "cooked_information",
     ]
+    # Empirical full-corpus minimum row floors (built-in offline stub has <100 rows;
+    # full cooked corpus has >100K unigrams/bigrams, >10K CJ5/CJ3 rows, >10K @C: Cantonese rows).
+    full_build_table_floors = {
+        "unigrams": 100000,
+        "bigrams": 10000,
+        "Generic-cj5-hk-cin": 50000,
+        "Generic-cj-cin": 25000,
+        "Generic-simplex5-hk-cin": 50000,
+        "Generic-simplex-cin": 25000,
+        "Generic-stroke5-cin": 50000,
+    }
     conn = sqlite3.connect(pathlib.Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
     try:
         cur = conn.cursor()
@@ -236,8 +257,19 @@ def verify_cooked_artifacts(db_path: str, klm_path: str) -> None:
             raise RuntimeError(f"SQLite quick_check failed: {integrity}")
         for tbl in required_tables:
             count = cur.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0]
-            if count <= 0:
-                raise RuntimeError(f"Required table '{tbl}' is empty")
+            min_rows = 1 if from_source_only else full_build_table_floors.get(tbl, 1)
+            if count < min_rows:
+                raise RuntimeError(
+                    f"Required table '{tbl}' has {count} rows (minimum required: {min_rows})"
+                )
+        if not from_source_only:
+            canto_count = cur.execute(
+                "SELECT COUNT(*) FROM unigrams WHERE qstring LIKE '@C:%'"
+            ).fetchone()[0]
+            if canto_count < 50000:
+                raise RuntimeError(
+                    f"Full lexicon build missing Cantonese corpus: only {canto_count} '@C:%' rows (minimum 50000)"
+                )
         ver = cur.execute("SELECT value FROM cooked_information WHERE key = 'version'").fetchone()
         if not ver or not ver[0]:
             raise RuntimeError("Missing version in cooked_information")
@@ -249,18 +281,27 @@ def verify_cooked_artifacts(db_path: str, klm_path: str) -> None:
         raise RuntimeError(f"Missing KLM artifact: {klm_path}")
     actual_size = os.path.getsize(klm_path)
     with open(klm_path, "rb") as kf:
-        hdr = kf.read(48)
-    if len(hdr) < 48 or hdr[:8] != b"KKLM2026":
+        klm_bytes = kf.read()
+    if len(klm_bytes) < 48 or klm_bytes[:8] != b"KKLM2026":
         raise RuntimeError(f"Invalid KLM header magic in {klm_path}")
-    fmt_ver, sec_cnt, total_bytes = struct.unpack_from("<IIQ", hdr, 8)
-    uni_cnt, bi_cnt = struct.unpack_from("<II", hdr, 40)
+    fmt_ver, sec_cnt, total_bytes, expected_sum = struct.unpack_from("<IIQQ", klm_bytes, 8)
+    uni_cnt, bi_cnt = struct.unpack_from("<II", klm_bytes, 40)
     if fmt_ver != 2 or sec_cnt != 11 or total_bytes != actual_size:
         raise RuntimeError(
             f"Corrupt KLM header: ver={fmt_ver} secs={sec_cnt} total={total_bytes} actual={actual_size}"
         )
+    actual_sum = fnv1a64(memoryview(klm_bytes)[32:])
+    if actual_sum != expected_sum:
+        raise RuntimeError(
+            f"KLM FNV-1a checksum mismatch: header=0x{expected_sum:016x} actual=0x{actual_sum:016x}"
+        )
+    if not from_source_only and (uni_cnt < 100000 or bi_cnt < 10000):
+        raise RuntimeError(
+            f"Full KLM lexicon failed minimum corpus threshold: unigrams={uni_cnt:,}, bigrams={bi_cnt:,} (minimum 100,000 / 10,000)"
+        )
     print(
         f"[BuildDatabase] KLM mmap lexicon verified: {klm_path} "
-        f"({actual_size:,} bytes, unigrams={uni_cnt:,}, bigrams={bi_cnt:,})"
+        f"({actual_size:,} bytes, unigrams={uni_cnt:,}, bigrams={bi_cnt:,}, fnv1a=0x{actual_sum:016x})"
     )
 
 
@@ -301,10 +342,18 @@ def main() -> int:
             return 2
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             print(
-                f"[BuildDatabase] Notice: Remote corpus unreachable ({exc}); falling back to built-in MIT offline cooker.",
+                f"[BuildDatabase] ERROR: Remote/cached corpus failure ({exc}). "
+                "Refusing silent degradation to offline stub; pass --from-source-only explicitly for a minimal fallback build.",
                 file=sys.stderr,
             )
-            fetched = {}
+            return 3
+
+        if len(fetched) != len(PINNED_ARTIFACTS):
+            print(
+                f"[BuildDatabase] ERROR: Incomplete pinned corpus set ({len(fetched)}/{len(PINNED_ARTIFACTS)}).",
+                file=sys.stderr,
+            )
+            return 3
 
         if all(
             k in fetched
@@ -331,7 +380,7 @@ def main() -> int:
             )
         ):
             extra_flags.extend(["--opencc-dir", os.path.join(cache_dir, "opencc")])
-        if any(
+        if all(
             k in fetched
             for k in (
                 "yuetyam_jyutping",
@@ -342,6 +391,13 @@ def main() -> int:
             )
         ):
             extra_flags.extend(["--cantonese-dir", os.path.join(cache_dir, "cantonese")])
+
+        if len(extra_flags) != 10:
+            print(
+                f"[BuildDatabase] ERROR: Missing corpus directory flags ({extra_flags}).",
+                file=sys.stderr,
+            )
+            return 3
 
     cmd = [
         args.cooker,
@@ -358,14 +414,13 @@ def main() -> int:
                 os.remove(p)
         return proc.returncode
 
-    verify_cooked_artifacts(tmp_db, tmp_klm)
-
-    # Publish both artifacts atomically as a consistent pair; roll back out_db if out_klm replace fails.
+    # Verify cooked artifacts and publish atomically as a consistent pair; always clean temp files.
     bak_db = out_db + ".prev_bak"
     had_prev_db = os.path.isfile(out_db)
     if os.path.exists(bak_db):
         os.remove(bak_db)
     try:
+        verify_cooked_artifacts(tmp_db, tmp_klm, from_source_only=args.from_source_only)
         if had_prev_db:
             shutil.copy2(out_db, bak_db)
         os.replace(tmp_db, out_db)

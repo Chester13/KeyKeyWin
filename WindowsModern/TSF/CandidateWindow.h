@@ -51,6 +51,9 @@ public:
     RECT prevPageRect() const { return m_prevPageRect; }
     RECT nextPageRect() const { return m_nextPageRect; }
     int hoverIndex() const { return m_hoverIndex; }
+    void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    UINT layoutDpiForTest() const { return m_layoutDpi; }
     void configureForRenderAudit(const CandidateWindowData& data,
                                  UINT dpi,
                                  int maxWorkWidthPx,
@@ -81,6 +84,8 @@ private:
     bool m_mouseDown = false;
     bool m_dragging = false;
     bool m_trackingMouseLeave = false;
+    bool m_deviceLostDuringRender = false;
+    bool m_forceRecreateTargetOnceForTest = false;
     POINT m_dragStartScreen = {};
     POINT m_dragWinStart = {};
 

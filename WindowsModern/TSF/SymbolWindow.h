@@ -23,6 +23,7 @@ public:
     using SymbolSelectedCallback = std::function<void(const std::wstring& symbol)>;
     using CategoryChangedCallback = std::function<void(size_t categoryIndex)>;
     using SimpleCallback = std::function<void()>;
+    using DropdownMenuRunner = std::function<UINT(HMENU hMenu, POINT screenAnchor)>;
 
     SymbolWindow();
     ~SymbolWindow();
@@ -37,6 +38,13 @@ public:
     void setOnCategoryChanged(CategoryChangedCallback cb);
     void setOnEditSnippets(SimpleCallback cb);
     void setOnCloseRequested(SimpleCallback cb);
+    void setDropdownMenuRunner(DropdownMenuRunner runner);
+    void setInDropdownMenu(bool inMenu) { m_inDropdownMenu = inMenu; }
+    bool isInDropdownMenu() const { return m_inDropdownMenu; }
+    void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    UINT layoutDpiForTest() const { return m_layoutDpi; }
+    void triggerCategoryDropdownForTest() { showCategoryDropdownMenu(); }
 
     void show(const std::vector<KeyKeySymbolCategory>& categories,
               const RECT& anchorRect,
@@ -133,6 +141,8 @@ private:
     bool m_userDragged = false;
     bool m_inDropdownMenu = false;
     bool m_trackingMouseLeave = false;
+    bool m_deviceLostDuringRender = false;
+    bool m_forceRecreateTargetOnceForTest = false;
     POINT m_dragStartScreen = {};
     POINT m_dragWinStart = {};
 
@@ -140,6 +150,7 @@ private:
     CategoryChangedCallback m_onCategoryChanged;
     SimpleCallback m_onEditSnippets;
     SimpleCallback m_onCloseRequested;
+    DropdownMenuRunner m_dropdownRunner;
 
     ID2D1Factory* m_d2dFactory = nullptr;
     IDWriteFactory* m_dwriteFactory = nullptr;

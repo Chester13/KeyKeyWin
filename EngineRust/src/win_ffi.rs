@@ -341,7 +341,6 @@ type Handle = isize;
 const INVALID_HANDLE_VALUE: Handle = -1;
 const GENERIC_READ: u32 = 0x8000_0000;
 const FILE_SHARE_READ: u32 = 0x0000_0001;
-const FILE_SHARE_WRITE: u32 = 0x0000_0002;
 const FILE_SHARE_DELETE: u32 = 0x0000_0004;
 const OPEN_EXISTING: u32 = 3;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
@@ -654,7 +653,7 @@ pub fn klm_file_cache_identity(path: &Path) -> Option<(u32, u64, u64, u64, u64)>
         CreateFileW(
             w.as_ptr(),
             GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
             ptr::null(),
             OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL,
@@ -743,7 +742,7 @@ impl ReadOnlyMmap {
             CreateFileW(
                 w.as_ptr(),
                 GENERIC_READ,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                FILE_SHARE_READ | FILE_SHARE_DELETE,
                 ptr::null(),
                 OPEN_EXISTING,
                 FILE_ATTRIBUTE_NORMAL,
@@ -763,13 +762,13 @@ impl ReadOnlyMmap {
             }
             return Err(format!("Empty or unreadable mmap file '{s}'"));
         }
-        let len = match usize::try_from(file_size) {
-            Ok(v) => v,
+        let len = match isize::try_from(file_size) {
+            Ok(v) => v as usize,
             Err(_) => {
                 unsafe {
                     CloseHandle(file_handle);
                 }
-                return Err(format!("Mmap file exceeds address space: '{s}'"));
+                return Err(format!("Mmap file exceeds isize::MAX address space: '{s}'"));
             }
         };
 
@@ -804,6 +803,33 @@ impl ReadOnlyMmap {
 
     pub fn as_bytes(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.base_ptr, self.len) }
+    }
+
+    /// Returns `(volume_serial, file_index, write_time, file_size, klm_header_checksum)`
+    /// atomically from this open mapping's own file handle and mapped header view (zero TOCTOU).
+    pub fn file_identity(&self) -> Option<(u32, u64, u64, u64, u64)> {
+        if self.file_handle == 0 || self.file_handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let bytes = self.as_bytes();
+        let hdr_sum_bytes: [u8; 8] = bytes.get(24..32)?.try_into().ok()?;
+        let mut info = ByHandleFileInformation::default();
+        let ok_info = unsafe { GetFileInformationByHandle(self.file_handle, &mut info) };
+        if ok_info == 0 {
+            return None;
+        }
+        let file_index = ((info.file_index_high as u64) << 32) | (info.file_index_low as u64);
+        let write_time =
+            ((info.last_write_time.high as u64) << 32) | (info.last_write_time.low as u64);
+        let size = ((info.file_size_high as u64) << 32) | (info.file_size_low as u64);
+        let header_checksum = u64::from_le_bytes(hdr_sum_bytes);
+        Some((
+            info.volume_serial_number,
+            file_index,
+            write_time,
+            size,
+            header_checksum,
+        ))
     }
 }
 

@@ -75,8 +75,12 @@ void NotifyWindow::destroy() {
         m_d2dFactory = nullptr;
     }
     if (m_hwnd) {
-        DestroyWindow(m_hwnd);
+        HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
+        KillTimer(hwnd, kTimerHold);
+        KillTimer(hwnd, kTimerFade);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        DestroyWindow(hwnd);
     }
 }
 
@@ -243,7 +247,12 @@ void NotifyWindow::showToast(const std::wstring& title,
     SetLayeredWindowAttributes(m_hwnd, 0, m_alpha, LWA_ALPHA);
     SetWindowPos(m_hwnd, HWND_TOPMOST, pos.x, pos.y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (m_renderTarget) {
-        m_renderTarget->Resize(D2D1::SizeU(static_cast<UINT32>(width), static_cast<UINT32>(height)));
+        HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
+            static_cast<UINT32>((std::max)(1, width)),
+            static_cast<UINT32>((std::max)(1, height))));
+        if (hrResize == D2DERR_RECREATE_TARGET) {
+            discardD2DResources();
+        }
     }
     InvalidateRect(m_hwnd, nullptr, FALSE);
     UpdateWindow(m_hwnd);
@@ -289,21 +298,31 @@ LRESULT NotifyWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_DPICHANGED: {
             UINT newDpi = HIWORD(wp);
-            if (newDpi >= 72) {
-                m_layoutDpi = newDpi;
+            if (newDpi >= 72 && newDpi != m_layoutDpi) {
+                int w = 0, h = 0;
+                computeToastSize(newDpi, w, h);
+                RECT curRc = {};
+                GetWindowRect(m_hwnd, &curRc);
                 const RECT* suggested = reinterpret_cast<const RECT*>(lp);
-                if (suggested) {
-                    int w = (std::max)(1, static_cast<int>(suggested->right - suggested->left));
-                    int h = (std::max)(1, static_cast<int>(suggested->bottom - suggested->top));
-                    SetWindowPos(m_hwnd, HWND_TOPMOST, suggested->left, suggested->top, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
-                    if (m_renderTarget) {
-                        m_renderTarget->Resize(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h)));
+                int x = suggested ? suggested->left : curRc.left;
+                int y = suggested ? suggested->top : curRc.top;
+                SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+                if (m_renderTarget) {
+                    HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
+                        static_cast<UINT32>((std::max)(1, w)),
+                        static_cast<UINT32>((std::max)(1, h))));
+                    if (hrResize == D2DERR_RECREATE_TARGET) {
+                        discardD2DResources();
                     }
                 }
                 InvalidateRect(m_hwnd, nullptr, FALSE);
             }
             return 0;
         }
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
+            m_hwnd = nullptr;
+            return 0;
         case WM_TIMER:
             if (wp == kTimerHold) {
                 KillTimer(m_hwnd, kTimerHold);
@@ -333,7 +352,15 @@ void NotifyWindow::render() {
     float w = static_cast<float>(rc.right - rc.left);
     float h = static_cast<float>(rc.bottom - rc.top);
     UINT dpi = (m_layoutDpi >= 72) ? m_layoutDpi : GetWindowDpiSafe(m_hwnd);
+    m_deviceLostDuringRender = false;
     renderToTarget(m_renderTarget, w, h, dpi, !m_hasNativeDwmBorder);
+    if (m_deviceLostDuringRender) {
+        m_deviceLostDuringRender = false;
+        ensureD2DResources();
+        if (m_renderTarget) {
+            renderToTarget(m_renderTarget, w, h, dpi, !m_hasNativeDwmBorder);
+        }
+    }
 }
 
 void NotifyWindow::renderToTarget(ID2D1RenderTarget* rt,
@@ -409,8 +436,14 @@ void NotifyWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (primaryBrush) primaryBrush->Release();
     if (secondaryBrush) secondaryBrush->Release();
 
-    if (rt->EndDraw() == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
+    HRESULT hr = rt->EndDraw();
+    if (rt == m_renderTarget && m_forceRecreateTargetOnceForTest) {
+        m_forceRecreateTargetOnceForTest = false;
+        hr = D2DERR_RECREATE_TARGET;
+    }
+    if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
         discardD2DResources();
+        m_deviceLostDuringRender = true;
     }
 }
 
