@@ -22,7 +22,7 @@ internal static class GenerateKeyKeyIcon
     {
         if (args.Length < 1 || string.IsNullOrWhiteSpace(args[0]))
         {
-            Console.Error.WriteLine("Usage: GenerateKeyKeyIcon.exe <output.ico>");
+            Console.Error.WriteLine("Usage: GenerateKeyKeyIcon.exe <output.ico> [output-logo.png]");
             return 1;
         }
 
@@ -33,6 +33,18 @@ internal static class GenerateKeyKeyIcon
             Directory.CreateDirectory(parent);
         }
 
+        string pngOutPath = (args.Length >= 2 && !string.IsNullOrWhiteSpace(args[1]))
+            ? Path.GetFullPath(args[1])
+            : null;
+        if (pngOutPath != null)
+        {
+            string pngParent = Path.GetDirectoryName(pngOutPath);
+            if (!string.IsNullOrEmpty(pngParent))
+            {
+                Directory.CreateDirectory(pngParent);
+            }
+        }
+
         var frames = new List<byte[]>(Sizes.Length);
         for (int i = 0; i < Sizes.Length; ++i)
         {
@@ -40,11 +52,19 @@ internal static class GenerateKeyKeyIcon
             using (Bitmap bmp = RenderKeycapBitmap(sz))
             {
                 frames.Add(sz >= 256 ? EncodePngFrame(bmp) : EncodeDib32Frame(bmp));
+                if (sz == 256 && pngOutPath != null)
+                {
+                    bmp.Save(pngOutPath, ImageFormat.Png);
+                }
             }
         }
 
         WriteIcoFile(outPath, Sizes, frames);
         Console.WriteLine("Generated " + outPath + " (" + Sizes.Length + " frames: 16..256px).");
+        if (pngOutPath != null)
+        {
+            Console.WriteLine("Generated " + pngOutPath + " (256x256px PNG).");
+        }
         return 0;
     }
 
@@ -119,11 +139,11 @@ internal static class GenerateKeyKeyIcon
                 }
             }
 
-            // Crisp geometric 'K' letterform centered on the keytop
+            // Crisp geometric 'K' letterform centered on the keytop across all sizes
             float kFontPx = topRect.Height * (size <= 20 ? 0.80f : 0.72f);
             float kCenterOffsetY = size <= 20 ? 0.02f : 0.03f;
             var kLayout = new RectangleF(
-                topRect.Left - (size >= 64 ? topRect.Width * 0.06f : 0f),
+                topRect.Left,
                 topRect.Top + topRect.Height * kCenterOffsetY,
                 topRect.Width,
                 topRect.Height);
@@ -137,37 +157,6 @@ internal static class GenerateKeyKeyIcon
                 Color.FromArgb(255, 52, 18, 92)))
             {
                 g.DrawString("K", font, kBrush, kLayout, sf);
-            }
-
-            // Subtle Hong Kong '粵' corner seal on high-resolution frames (>= 64px)
-            if (size >= 64)
-            {
-                float badgeSz = s * 0.31f;
-                float bx = baseRect.Right - badgeSz - s * 0.03f;
-                float by = baseRect.Bottom - badgeSz - s * 0.03f;
-                var badgeRect = new RectangleF(bx, by, badgeSz, badgeSz);
-                float badgeR = badgeSz * 0.28f;
-
-                using (GraphicsPath bp = CreateRoundedRect(badgeRect, badgeR))
-                using (var bb = new LinearGradientBrush(
-                    new PointF(badgeRect.Left, badgeRect.Top),
-                    new PointF(badgeRect.Left, badgeRect.Bottom),
-                    Color.FromArgb(255, 217, 119, 6),
-                    Color.FromArgb(255, 180, 83, 9)))
-                {
-                    g.FillPath(bb, bp);
-                    using (var borderPen = new Pen(Color.FromArgb(245, 255, 255, 255), Math.Max(1.5f, s * 0.018f)))
-                    {
-                        g.DrawPath(borderPen, bp);
-                    }
-                }
-
-                using (var cantoFont = new Font("Microsoft JhengHei UI", badgeSz * 0.62f, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                using (var fg = new SolidBrush(Color.White))
-                {
-                    g.DrawString("粵", cantoFont, fg, new RectangleF(bx, by + badgeSz * 0.03f, badgeSz, badgeSz), sf);
-                }
             }
         }
         return bmp;

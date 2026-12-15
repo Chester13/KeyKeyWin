@@ -59,7 +59,7 @@ jobs:
       - name: Stage Windows 11 single-file Setup, portable ZIP & SHA256SUMS
         shell: pwsh
         run: |
-          $ver = "1.0.0"
+          $ver = "1.0.1"
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
             $ver = $Matches[1]
           }

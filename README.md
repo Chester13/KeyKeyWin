@@ -3,8 +3,8 @@
   <h1>KeyKey for Windows 11</h1>
   <p>
     <strong>The classic KeyKey typing soul, reborn natively for Windows 11.</strong><br />
-    Built Hong Kong-first with continuous <strong>Smart Cantonese</strong>, authentic <strong>Quick &amp; Cangjie (5代 &amp; 3代)</strong>, 1-click <strong><code>.cin</code> table import</strong>, and an instant, 100% offline <strong>pure-Rust</strong> engine.<br />
-    <sub>經典 KeyKey 打字手感，為 Windows 11 與香港粵語／繁體中文用家原生重鑄。</sub>
+    A Cantonese-first <strong>Traditional Chinese IME suite</strong>—combining continuous <strong>Smart Cantonese</strong> with <strong>Quick &amp; Cangjie (5代 &amp; 3代)</strong>, <strong>5-Stroke</strong>, <strong>Phonetic (注音)</strong>, 1-click <strong><code>.cin</code> import</strong>, and an instant, 100% offline <strong>pure-Rust</strong> engine.<br />
+    <sub>經典 KeyKey 打字手感，為 Windows 11 原生重鑄——粵語優先，齊備速成、倉頡、五筆畫、注音與自訂 <code>.cin</code> 全套繁體中文輸入法。</sub>
   </p>
 
   <p>
@@ -12,17 +12,17 @@
   </p>
 
   <p>
-    <strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-HK.md"><strong>繁體中文（香港）</strong></a>
+    <strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-HK.md"><strong>繁體中文</strong></a>
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.0" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.1" height="24" /></a>
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 and WOW64 x86" height="24" /></a>
-    <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Hong Kong First: Cantonese, Quick, Cangjie, .cin" height="24" /></a>
+    <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
     <a href="#under-the-hood-systems-architecture"><img src="docs/assets/badge-rust.svg" alt="Core Engine: Pure Rust, 0 Crates" height="24" /></a>
     <a href="#privacy-and-clean-room-mit-licensing"><img src="docs/assets/badge-privacy.svg" alt="Privacy: 100% Offline, 0 Telemetry" height="24" /></a>
     <a href="LICENSE.txt"><img src="docs/assets/badge-license.svg" alt="License: MIT" height="24" /></a>
-    <a href="README.zh-HK.md"><img src="docs/assets/badge-lang-zh.svg" alt="繁體中文說明文件" height="24" /></a>
+    <a href="README.zh-HK.md"><img src="docs/assets/badge-lang-zh.svg" alt="README: 繁體中文" height="24" /></a>
   </p>
 
   <p>
@@ -42,9 +42,9 @@
 
 <br />
 
-## Fast, Familiar, Effortlessly Hong Kong
+## Fast, Familiar, Cantonese-First — Full Traditional Chinese Suite
 
-If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKey—and wished it worked effortlessly on modern Windows 11 with first-class Hong Kong Cantonese—**KeyKeyWin** was crafted for you.
+If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKey—and want a modern Windows 11 Traditional Chinese IME that puts first-class Cantonese front and center alongside Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin` tables—**KeyKeyWin** was crafted for you.
 
 - **Type Cantonese the way Hong Kong actually speaks:** Write full multi-syllable phrases naturally in **Cantonese Yale** (default), **LSHK Jyutping**, **Sidney Lau (`劉錫祥`)**, or **EduHK (`教院拼音`)**. Optional lazy-sound fuzzy matching (`n/l`, `ng/∅`, `gw/g`, `-n/-ng`, `-t/-k`), initial abbreviations (`mgs → 唔該晒`, `gdw → 廣東話`), configurable `Space` key behavior (*Next page* or *Send candidate*), and live frequency learning keep your fingers flying.
 - **Every Hong Kong & classic KeyKey mode ready out of the box:** Switch instantly between **Quick 5 (HK)**, **Cangjie 5 (HK)**, classic **Quick 3 (`速成三代`)**, **Cangjie 3 (`倉頡三代`)**, **5-Stroke (`五筆畫`)**, **Smart Phonetic (`好打注音`)**, and **Traditional Phonetic**—preserving authentic Hong Kong Traditional glyphs (`裏`, `着`, `羣`, `啓`, `峯`, `污`, `衞`, `綫`, `邨`, `滙`, `恒`, `麪`, `菓`, `鈎`) and HKSCS Plane-2 characters (`𨋢`) with zero Private Use Area "tofu" boxes.
@@ -59,14 +59,14 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 | Package | Description | Size |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.0.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Setup-1.0.0.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文（香港）` / `English` / `简体中文`) | `13.81 MiB` |
-| [`KeyKeyWin-Portable-1.0.0-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Portable-1.0.0-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `13.47 MiB` |
-| [All Releases (`v1.0.0`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/SHA256SUMS.txt) integrity checksums | — |
+| **[`KeyKeyWin-Setup-1.0.1.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Setup-1.0.1.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `13.79 MiB` |
+| [`KeyKeyWin-Portable-1.0.1-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Portable-1.0.1-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `13.45 MiB` |
+| [All Releases (`v1.0.1`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/SHA256SUMS.txt) integrity checksums | — |
 
 ### 3-Step GUI Setup (60 Seconds, No Reboot)
 
-1. **Download & run [`KeyKeyWin-Setup-1.0.0.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Setup-1.0.0.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
-2. **Personalize in one screen:** Click **Next &gt;**, then pick your UI language (`繁體中文（香港）`, `简体中文`, or `English`), default input method (*Smart Cantonese — Yale / Jyutping*, *Quick 5 HK*, *Cangjie 5 HK*, *Quick 3*, *Cangjie 3*, *5-Stroke*, or *Smart Phonetic*), theme (*Windows 11 Auto* or *Classic KeyKey Purple*), and optionally pre-import a custom `.cin` file—then click **Install Now** (`立即安裝`).
+1. **Download & run [`KeyKeyWin-Setup-1.0.1.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Setup-1.0.1.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
+2. **Personalize in one screen:** Click **Next &gt;**, then pick your UI language (`繁體中文`, `简体中文`, or `English`), default input method (*Smart Cantonese — Yale / Jyutping*, *Quick 5 HK*, *Cangjie 5 HK*, *Quick 3*, *Cangjie 3*, *5-Stroke*, or *Smart Phonetic*), theme (*Windows 11 Auto* or *Classic KeyKey Purple*), and optionally pre-import a custom `.cin` file—then click **Install Now** (`立即安裝`).
 3. **Press `Win + Space` anywhere on Windows 11** to switch to **KeyKey** immediately—no sign-out or reboot needed (you can even test typing right inside the Finish screen's live sandbox).
 
 <details>
@@ -76,9 +76,9 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 - **Silent GUI installer:**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.0.exe --quiet
+  .\KeyKeyWin-Setup-1.0.1.exe --quiet
   ```
-- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.0-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Portable-1.0.0-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
+- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.1-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.1/KeyKeyWin-Portable-1.0.1-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -172,10 +172,10 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 
 Rather than wrapping a 2008 C++98 codebase or chasing lowest-common-denominator cross-platform layers, **KeyKeyWin** is engineered specifically to be a flagship native Windows 11 citizen for Hong Kong and Traditional Chinese typists.
 
-| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.0`, 2026) |
+| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.1`, 2026) |
 | :--- | :--- | :--- |
 | **Linguistic Core** | C++98 raw pointers, 2009 SQLite `3.6.11`, 2007 Expat `2.0.1` | Pure-Rust `EngineRust/` with **zero external Cargo crates** and static CRT (`/MT`, `+crt-static` — **zero VC++ Redistributable needed**) |
-| **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`13.81 MiB` setup) |
+| **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`13.79 MiB` setup) |
 | **User Phrase Sync** | Out-of-process `BaseIMEServer.exe` RPC (broken by AppContainer/UIPI) | Windows 11 inbox **`winsqlite3.dll` in WAL mode** with lock-free cross-process `data_version` epoch sync |
 | **Cantonese & HK Suite** | Basic `.cin` lookups or Taiwan-only Mandarin focus | **Continuous Cantonese Viterbi** (*Yale*, *Jyutping*, *Sidney Lau*, *EduHK*) + curated HK **Quick/Cangjie `5代` & `3代`** + HKSCS Plane-2 |
 | **Windows 11 Native UI** | Legacy IMM32 `.ime` & `.NET 2.0` dialogs | Native in-process `x64` + `x86` **TSF (`IMMERSIVESUPPORT`)**, Per-Monitor DPI **Direct2D/DirectWrite**, & fullscreen UILess support |
@@ -267,7 +267,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.0.exe), portable ZIP & SHA256SUMS.txt
+# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.1.exe), portable ZIP & SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 

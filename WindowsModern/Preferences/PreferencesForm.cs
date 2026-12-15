@@ -1703,7 +1703,7 @@ namespace KeyKeyPreferences
             _cmbUiLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(220) };
             _cmbUiLang.Items.AddRange(new object[]
             {
-                new KeyValuePair<string, string>("zh-HK", "繁體中文 (香港)"),
+                new KeyValuePair<string, string>("zh-HK", "繁體中文"),
                 new KeyValuePair<string, string>("zh-CN", "简体中文"),
                 new KeyValuePair<string, string>("en", "English")
             });
@@ -3632,7 +3632,7 @@ namespace KeyKeyPreferences
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.0",
+                Text = "KeyKey  1.0.1",
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -3643,9 +3643,9 @@ namespace KeyKeyPreferences
             heroText.Controls.Add(new Label
             {
                 Text = T(
-                    "專為香港及粵語使用者打造的輸入法，承襲經典 KeyKey 的流暢體驗。",
-                    "专为香港及粤语用户打造的输入法，承袭经典 KeyKey 的流畅体验。",
-                    "Crafted for Hong Kong & Cantonese typists, carrying forward classic KeyKey."),
+                    "粵語優先、齊備全套繁體中文輸入法，承襲經典 KeyKey 的流暢體驗。",
+                    "粤语优先、齐备全套繁体中文输入法，承袭经典 KeyKey 的流畅体验。",
+                    "Cantonese-first Traditional Chinese IME suite, carrying forward classic KeyKey."),
                 ForeColor = Color.FromArgb(71, 85, 105),
                 AutoSize = true,
                 UseMnemonic = false,
@@ -5728,6 +5728,13 @@ namespace KeyKeyPreferences
 
         public bool TestAuthorCreditLinksForTest()
         {
+            if (_cmbUiLang == null || _cmbUiLang.Items.Count < 1 ||
+                !(_cmbUiLang.Items[0] is KeyValuePair<string, string>) ||
+                !string.Equals(((KeyValuePair<string, string>)_cmbUiLang.Items[0]).Key, "zh-HK", StringComparison.Ordinal) ||
+                !string.Equals(((KeyValuePair<string, string>)_cmbUiLang.Items[0]).Value, "繁體中文", StringComparison.Ordinal))
+            {
+                return false;
+            }
             return _lnkAuthorCredit != null &&
                    _lnkAuthorCredit.Text.IndexOf("Keith Li", StringComparison.Ordinal) >= 0 &&
                    _lnkAuthorCredit.Text.IndexOf("linkedin.com", StringComparison.OrdinalIgnoreCase) < 0 &&
