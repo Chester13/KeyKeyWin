@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="500" viewBox="0 0 1120 500" role="img" aria-label="KeyKeyWin Systems Architecture">
+  <title>KeyKeyWin Reproducible Lexicon Pipeline and Windows 11 Zero-Copy In-Process Architecture</title>
+  <defs>
+    <linearGradient id="outer-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
+    </linearGradient>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2563EB"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Studio Card -->
+  <rect x="8" y="8" width="1104" height="484" rx="16" fill="url(#outer-bg)" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- TOP LANE: Build-Time Reproducible Corpus Pipeline -->
+  <rect x="28" y="24" width="1064" height="124" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <text x="46" y="45" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="#475569" letter-spacing="0.6">BUILD-TIME REPRODUCIBLE CORPUS PIPELINE (SUPPORTS AIR-GAPPED --from-source-only)</text>
+
+  <!-- Box A: 19 SHA-256 Datasets -->
+  <rect x="46" y="58" width="316" height="74" rx="10" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.4"/>
+  <text x="204" y="80" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#78350F">19 SHA-256-Pinned Plain-Text Datasets</text>
+  <text x="204" y="99" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#92400E">7 Permissive Repos: MIT · CC0 · CC-BY · Apache-2.0</text>
+  <text x="204" y="117" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#B45309">Zero BSD-3-Clause · Zero GPL/LGPL · Zero NC</text>
+
+  <!-- Arrow A -> B -->
+  <line x1="362" y1="95" x2="399" y2="95" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+
+  <!-- Box B: BuildDatabase.py + Cooker -->
+  <rect x="404" y="58" width="312" height="74" rx="10" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.4"/>
+  <text x="560" y="80" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#134E4A">BuildDatabase.py + KeyKeyDbCooker.exe</text>
+  <text x="560" y="99" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#115E59">Pure Rust · Curated-Base NFC Deduplication</text>
+  <text x="560" y="117" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#0F766E">HK Standard Glyphs · PUA Tofu Stripping</text>
+
+  <!-- Arrow B -> C -->
+  <line x1="716" y1="95" x2="753" y2="95" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+
+  <!-- Box C: KeyKeyLexicon.klm -->
+  <rect x="758" y="58" width="316" height="74" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+  <text x="916" y="80" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#4C1D95">KeyKeyLexicon.klm ("KKLM2026" v2)</text>
+  <text x="916" y="99" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#5B21B6">~35 MB · 11 Binary Sections · FNV-1a Verified</text>
+  <text x="916" y="117" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#6D28D9">Zero-Copy Layout (+ SQLite KeyKey.db Fallback)</text>
+
+  <!-- BOTTOM LANE: Windows 11 In-Process Runtime Architecture -->
+  <rect x="28" y="168" width="1064" height="306" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
+  <text x="46" y="190" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="#475569" letter-spacing="0.6">WINDOWS 11 IN-PROCESS RUNTIME ARCHITECTURE (100% OFFLINE · ZERO BACKGROUND DAEMON)</text>
+
+  <!-- Vertical Pipeline -> Shared RAM Arrow -->
+  <line x1="916" y1="132" x2="916" y2="202" stroke="#7C3AED" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow-purple)"/>
+  <rect x="855" y="149" width="122" height="17" rx="4" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1"/>
+  <text x="916" y="161" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10" font-weight="600" fill="#5B21B6">Ships in ~14 MiB Setup</text>
+
+  <!-- Left Column: Host Apps -->
+  <rect x="46" y="208" width="234" height="114" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.4"/>
+  <text x="163" y="232" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">64-bit Windows 11 Hosts</text>
+  <text x="163" y="253" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#1D4ED8">WinUI 3 · Edge · Chrome · Office</text>
+  <text x="163" y="271" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#1D4ED8">Windows Terminal · New Notepad</text>
+  <rect x="74" y="284" width="178" height="24" rx="6" fill="#DBEAFE"/>
+  <text x="163" y="300" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="#1E40AF">Loads KeyKeyTSF64.dll</text>
+
+  <rect x="46" y="340" width="234" height="114" rx="10" fill="#EFF6FF" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="163" y="364" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">32-bit WOW64 Hosts</text>
+  <text x="163" y="385" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#1D4ED8">Legacy Win32 Apps &amp; 32-bit Games</text>
+  <text x="163" y="403" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#1D4ED8">Fullscreen UILess &amp; AppContainer</text>
+  <rect x="74" y="416" width="178" height="24" rx="6" fill="#DBEAFE"/>
+  <text x="163" y="432" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="#1E40AF">Loads KeyKeyTSF32.dll</text>
+
+  <!-- Host -> TSF Arrows -->
+  <line x1="280" y1="265" x2="313" y2="265" stroke="#2563EB" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <line x1="280" y1="397" x2="313" y2="397" stroke="#2563EB" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <!-- Center Column: In-Process TSF COM + EngineRust -->
+  <rect x="318" y="208" width="384" height="246" rx="12" fill="#FAF5FF" stroke="#9333EA" stroke-width="1.6"/>
+  <text x="510" y="230" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#581C87">In-Process TSF COM Server (KeyKeyTSF64 / KeyKeyTSF32)</text>
+
+  <!-- Direct2D UI Sub-box -->
+  <rect x="334" y="242" width="352" height="88" rx="8" fill="#FFFFFF" stroke="#D8B4FE" stroke-width="1.2"/>
+  <text x="510" y="263" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#1E293B">Native Direct2D + DirectWrite Per-Monitor DPI UI</text>
+  <text x="510" y="282" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#475569">zh-HK Shaping · HKSCS Plane-2 · FloatingBuffer Fallback</text>
+  <text x="510" y="299" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#64748B">FloatingBar · Candidate · Symbol Picker · Punctuation Keypad</text>
+  <text x="510" y="317" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="600" fill="#7E22CE">IMMERSIVESUPPORT · UILess · Live Hot-Swap Upgrades</text>
+
+  <!-- C ABI Connector -->
+  <line x1="510" y1="331" x2="510" y2="346" stroke="#7C3AED" stroke-width="1.8" marker-start="url(#arrow-purple)" marker-end="url(#arrow-purple)"/>
+  <text x="564" y="342" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="9.5" font-weight="600" fill="#6B21A8">Clean C ABI</text>
+
+  <!-- EngineRust Sub-box -->
+  <rect x="334" y="349" width="352" height="92" rx="8" fill="#F0FDFA" stroke="#14B8A6" stroke-width="1.4"/>
+  <text x="510" y="370" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#134E4A">EngineRust Static Core (keykey_engine.lib)</text>
+  <text x="510" y="389" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#0F766E">Zero External Crates · Static CRT (+crt-static /MT)</text>
+  <text x="510" y="407" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#115E59">SmartCantonese Viterbi · Cangjie/Quick 5 &amp; 3 · 5-Stroke</text>
+  <text x="510" y="424" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#115E59">Custom .cin Tables · OpenCC TC→SC · Smart Mandarin</text>
+
+  <!-- Center -> Right Arrows -->
+  <line x1="702" y1="265" x2="745" y2="265" stroke="#7C3AED" stroke-width="2" marker-end="url(#arrow-purple)"/>
+  <text x="724" y="257" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="9.5" font-weight="600" fill="#5B21B6">mmap</text>
+
+  <line x1="706" y1="397" x2="745" y2="397" stroke="#059669" stroke-width="2" marker-start="url(#arrow-emerald)" marker-end="url(#arrow-emerald)"/>
+  <text x="726" y="389" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="9.5" font-weight="600" fill="#047857">WAL</text>
+
+  <!-- Right Column: Shared Physical RAM & User State -->
+  <rect x="750" y="208" width="324" height="114" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+  <text x="912" y="232" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#4C1D95">Shared Physical RAM (MapViewOfFile)</text>
+  <text x="912" y="253" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#5B21B6">Single OS-Shared Read-Only Page Mapping</text>
+  <text x="912" y="271" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#6D28D9">Shared Across All x64 &amp; WOW64 Processes</text>
+  <rect x="786" y="284" width="252" height="24" rx="6" fill="#EDE9FE"/>
+  <text x="912" y="300" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="#4C1D95">Bounds-Checked Reads · &lt; 1 ms Startup</text>
+
+  <rect x="750" y="340" width="324" height="114" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.4"/>
+  <text x="912" y="363" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#064E3B">Inbox winsqlite3.dll (WAL + Epoch Sync)</text>
+  <text x="912" y="383" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#047857">user_db_meta.data_version Live Coherency</text>
+  <text x="912" y="401" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#065F46">%APPDATA%\KeyKey (SID-Backed Low/Medium IL)</text>
+  <rect x="758" y="414" width="308" height="26" rx="6" fill="#D1FAE5"/>
+  <text x="912" y="431" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.8" font-weight="700" fill="#064E3B">↔ KeyKeyPreferences.exe (.NET 4.8 + PhraseHelper)</text>
+</svg>

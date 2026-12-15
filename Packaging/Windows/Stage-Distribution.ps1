@@ -1,0 +1,223 @@
+<#
+.SYNOPSIS
+    Assembles the self-contained Windows 11 portable bundle (dist\KeyKeyWin), single-file GUI
+    installer (dist\KeyKeyWin-Setup-1.0.0.exe), portable zip, and SHA256SUMS.txt.
+#>
+[CmdletBinding()]
+param(
+    [string]$RepoRoot = "",
+    [string]$BuildX64 = "",
+    [string]$BuildX86 = "",
+    [string]$DataDir = "",
+    [string]$OutDir = "",
+    [string]$ReleaseVersion = "1.0.0"
+)
+
+$ErrorActionPreference = "Stop"
+
+$scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $RepoRoot) { $RepoRoot = (Resolve-Path (Join-Path $scriptDir "..\..")).Path }
+
+if (-not $BuildX64) { $BuildX64 = Join-Path $RepoRoot "build-x64" }
+if (-not $BuildX86) { $BuildX86 = Join-Path $RepoRoot "build-x86" }
+if (-not $DataDir)  { $DataDir  = Join-Path $RepoRoot "build\data" }
+if (-not $OutDir)   { $OutDir   = Join-Path $RepoRoot "dist\KeyKeyWin" }
+if (-not [System.IO.Path]::IsPathRooted($OutDir)) {
+    $OutDir = Join-Path (Get-Location).Path $OutDir
+}
+$OutDir = [System.IO.Path]::GetFullPath($OutDir).TrimEnd('\', '/')
+
+$distRoot = Split-Path -Parent $OutDir
+
+$requiredFiles = @(
+    (Join-Path $BuildX64 "KeyKeyTSF64.dll"),
+    (Join-Path $BuildX86 "KeyKeyTSF32.dll"),
+    (Join-Path $BuildX64 "KeyKeyPhraseHelper.dll"),
+    (Join-Path $BuildX64 "KeyKeyPreferences.exe"),
+    (Join-Path $BuildX64 "KeyKeyUninstall.exe"),
+    (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm"),
+    (Join-Path $scriptDir "Install-KeyKeyWin.cmd"),
+    (Join-Path $scriptDir "Install-KeyKeyWin.ps1"),
+    (Join-Path $scriptDir "Uninstall-KeyKeyWin.ps1"),
+    (Join-Path $RepoRoot "LICENSE.txt"),
+    (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md")
+)
+
+foreach ($f in $requiredFiles) {
+    if (-not (Test-Path $f) -or ((Get-Item $f).Length -le 0)) {
+        throw "Required build or attribution artifact missing or empty: $f"
+    }
+}
+
+# SSOT version consistency gate: fail staging if any primary version owner or public mirror drifts from $ReleaseVersion.
+$verEsc = [regex]::Escape($ReleaseVersion)
+$verChecks = @(
+    @{ Path = "CMakeLists.txt";                               Pattern = "project\(KeyKeyWin VERSION $verEsc " },
+    @{ Path = "EngineRust\Cargo.toml";                        Pattern = "(?m)^version\s*=\s*""$verEsc""" },
+    @{ Path = "Packaging\Windows\Install-KeyKeyWin.ps1";      Pattern = """DisplayVersion""\s+-Value\s+""$verEsc""" },
+    @{ Path = "WindowsModern\Installer\KeyKeySetup.cs";       Pattern = "AssemblyFileVersion\(""$verEsc\.0""\)" },
+    @{ Path = "WindowsModern\Installer\KeyKeyUninstall.cs";   Pattern = "AssemblyFileVersion\(""$verEsc\.0""\)" },
+    @{ Path = "WindowsModern\Preferences\PreferencesForm.cs"; Pattern = "Text\s*=\s*""KeyKey  $verEsc""" },
+    @{ Path = "README.md";                                    Pattern = "KeyKeyWin-Setup-$verEsc\.exe" },
+    @{ Path = "README.zh-HK.md";                              Pattern = "KeyKeyWin-Setup-$verEsc\.exe" },
+    @{ Path = "docs\assets\badge-release.svg";                Pattern = "v$verEsc" }
+)
+foreach ($vc in $verChecks) {
+    $fp = Join-Path $RepoRoot $vc.Path
+    $txt = Get-Content -LiteralPath $fp -Raw -Encoding UTF8
+    if ($txt -notmatch $vc.Pattern) {
+        throw "SSOT version mismatch in '$($vc.Path)': expected ReleaseVersion '$ReleaseVersion' matching /$($vc.Pattern)/"
+    }
+}
+
+function Invoke-OptionalCodeSign {
+    param([string]$TargetPath)
+    $pfx = $env:KEYKEY_SIGN_PFX
+    $thumb = $env:KEYKEY_SIGN_THUMBPRINT
+    if ([string]::IsNullOrWhiteSpace($pfx) -and [string]::IsNullOrWhiteSpace($thumb)) {
+        return
+    }
+    $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+    if (-not $signtool) {
+        $sdkTool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\signtool.exe" } | Select-Object -Last 1
+        if ($sdkTool) { $signtool = $sdkTool.FullName }
+    }
+    if (-not $signtool) {
+        throw "Signing requested via KEYKEY_SIGN_* but signtool.exe was not found."
+    }
+    $tsUrl = if (-not [string]::IsNullOrWhiteSpace($env:KEYKEY_SIGN_TIMESTAMP)) { $env:KEYKEY_SIGN_TIMESTAMP } else { "http://timestamp.digicert.com" }
+    $signArgs = @("sign", "/fd", "SHA256", "/tr", $tsUrl, "/td", "SHA256")
+    if (-not [string]::IsNullOrWhiteSpace($pfx)) {
+        $signArgs += @("/f", $pfx)
+        if (-not [string]::IsNullOrWhiteSpace($env:KEYKEY_SIGN_PASSWORD)) {
+            $signArgs += @("/p", $env:KEYKEY_SIGN_PASSWORD)
+        }
+    } else {
+        $signArgs += @("/sha1", $thumb)
+    }
+    $signArgs += $TargetPath
+    & $signtool @signArgs | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool.exe failed signing '$TargetPath' (exit code $LASTEXITCODE)"
+    }
+}
+
+if (Test-Path $OutDir) {
+    Remove-Item -Path $OutDir -Recurse -Force
+}
+
+New-Item -ItemType Directory -Path (Join-Path $OutDir "Databases") -Force | Out-Null
+
+Copy-Item (Join-Path $BuildX64 "KeyKeyTSF64.dll") -Destination $OutDir -Force
+Copy-Item (Join-Path $BuildX86 "KeyKeyTSF32.dll") -Destination $OutDir -Force
+Copy-Item (Join-Path $BuildX64 "KeyKeyPhraseHelper.dll") -Destination $OutDir -Force
+Copy-Item (Join-Path $BuildX64 "KeyKeyPreferences.exe") -Destination $OutDir -Force
+Copy-Item (Join-Path $BuildX64 "KeyKeyUninstall.exe") -Destination $OutDir -Force
+Copy-Item (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm") -Destination (Join-Path $OutDir "Databases\KeyKeyLexicon.klm") -Force
+
+Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.cmd") -Destination $OutDir -Force
+Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.ps1") -Destination $OutDir -Force
+Copy-Item (Join-Path $scriptDir "Uninstall-KeyKeyWin.ps1") -Destination $OutDir -Force
+Copy-Item (Join-Path $RepoRoot "LICENSE.txt") -Destination $OutDir -Force
+Copy-Item (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") -Destination $OutDir -Force
+
+foreach ($binName in @("KeyKeyTSF64.dll", "KeyKeyTSF32.dll", "KeyKeyPhraseHelper.dll", "KeyKeyPreferences.exe", "KeyKeyUninstall.exe")) {
+    Invoke-OptionalCodeSign -TargetPath (Join-Path $OutDir $binName)
+}
+
+# Build compressed embedded payload archive for the single-file GUI installer.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$payloadZip = Join-Path $BuildX64 "KeyKeyPayload.zip"
+if (Test-Path $payloadZip) { Remove-Item -Path $payloadZip -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+# Locate C# compiler (.NET Framework 4.8 Roslyn / inbox csc.exe)
+$cscCandidates = @(
+    "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Program Files (x86)\Microsoft Visual Studio\2019\Enterprise\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Program Files (x86)\Microsoft Visual Studio\2019\Professional\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+)
+$cscExe = $cscCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $cscExe) {
+    throw "csc.exe not found; cannot build single-file KeyKeyWin-Setup-$ReleaseVersion.exe"
+}
+
+# Remove any older staged Setup/Portable version files so dist\ stays single-version SSOT.
+Get-ChildItem -LiteralPath $distRoot -Filter "KeyKeyWin-Setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $distRoot -Filter "KeyKeyWin-Portable-*-win11.zip" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+$setupOut = Join-Path $distRoot "KeyKeyWin-Setup-$ReleaseVersion.exe"
+if (Test-Path $setupOut) { Remove-Item -Path $setupOut -Force }
+
+$instSrc = Join-Path $RepoRoot "WindowsModern\Installer"
+$prefSrc = Join-Path $RepoRoot "WindowsModern\Preferences"
+$iconPath = Join-Path $RepoRoot "WindowsModern\Resources\KeyKey.ico"
+
+& $cscExe `
+    /nologo `
+    /target:winexe `
+    /platform:x64 `
+    /optimize+ `
+    /utf8output `
+    "/win32manifest:$instSrc\app.manifest" `
+    "/win32icon:$iconPath" `
+    "/resource:$iconPath,KeyKey.ico" `
+    "/resource:$payloadZip,KeyKeyPayload.zip" `
+    "/out:$setupOut" `
+    /r:System.dll `
+    /r:System.Drawing.dll `
+    /r:System.Windows.Forms.dll `
+    /r:System.Xml.dll `
+    /r:System.IO.Compression.dll `
+    /r:System.IO.Compression.FileSystem.dll `
+    "$instSrc\KeyKeySetup.cs" `
+    "$prefSrc\PlistStore.cs" `
+    "$prefSrc\CinHelper.cs" `
+    "$prefSrc\WinFormsDpiHelper.cs"
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to compile single-file setup executable: $setupOut (exit code $LASTEXITCODE)"
+}
+
+# Build-time self-test gate: verify embedded payload, localization, .cin validation, and multi-DPI zero-clip layout.
+$setupSelfTestDir = Join-Path $env:TEMP ("KeyKeySetupStageTest_" + [Guid]::NewGuid().ToString("N"))
+$setupStdOut = Join-Path $env:TEMP ("KeyKeySetupStageOut_" + [Guid]::NewGuid().ToString("N") + ".txt")
+$setupStdErr = Join-Path $env:TEMP ("KeyKeySetupStageErr_" + [Guid]::NewGuid().ToString("N") + ".txt")
+try {
+    $stProc = Start-Process -FilePath $setupOut -ArgumentList "--self-test `"$setupSelfTestDir`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $setupStdOut -RedirectStandardError $setupStdErr
+    if ($stProc.ExitCode -ne 0) {
+        $errMsg = "$(Get-Content -LiteralPath $setupStdErr -Raw -ErrorAction SilentlyContinue)".Trim()
+        if (-not $errMsg) {
+            $errMsg = "$(Get-Content -LiteralPath $setupStdOut -Raw -ErrorAction SilentlyContinue)".Trim()
+        }
+        throw "Setup self-test gate FAILED (exit $($stProc.ExitCode)): $errMsg"
+    }
+} finally {
+    Remove-Item -LiteralPath $setupSelfTestDir, $setupStdOut, $setupStdErr -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Invoke-OptionalCodeSign -TargetPath $setupOut
+
+# Package portable zip archive & SHA256SUMS.txt for GitHub Releases
+$portableZip = Join-Path $distRoot "KeyKeyWin-Portable-$ReleaseVersion-win11.zip"
+if (Test-Path $portableZip) { Remove-Item -Path $portableZip -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $portableZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+
+$shaPath = Join-Path $distRoot "SHA256SUMS.txt"
+$shaLines = @()
+foreach ($artifact in @($setupOut, $portableZip)) {
+    $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+    $shaLines += "$hash  $(Split-Path -Leaf $artifact)"
+}
+[System.IO.File]::WriteAllLines($shaPath, $shaLines, (New-Object System.Text.UTF8Encoding($false)))
+
+Write-Host "[Stage-Distribution] Staged Windows 11 bundle at: $OutDir"
+Write-Host "[Stage-Distribution] Built single-file GUI installer: $setupOut ($([math]::Round((Get-Item $setupOut).Length / 1MB, 2)) MiB)"
+Write-Host "[Stage-Distribution] Built portable release archive:  $portableZip ($([math]::Round((Get-Item $portableZip).Length / 1MB, 2)) MiB)"
+Get-ChildItem $OutDir -Recurse | Where-Object { -not $_.PSIsContainer } | Select-Object FullName, Length | Format-Table -AutoSize

@@ -1,0 +1,116 @@
+name: CI & Windows 11 Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchains (x64 & x86 MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,i686-pc-windows-msvc
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Rust unit tests (x64 & x86)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path EngineRust/Cargo.toml --target x86_64-pc-windows-msvc
+          cargo test --manifest-path EngineRust/Cargo.toml --target i686-pc-windows-msvc
+
+      - name: Build x64 (Rust core, TSF64, PhraseHelper, Preferences, Uninstall, Cooker)
+        shell: cmd
+        run: Tools\Build-KeyKeyWin.bat x64
+
+      - name: Cook 2026 KeyKeyLexicon.klm & stage test data
+        shell: pwsh
+        run: |
+          python Tools\BuildDatabase.py --cooker build-x64\KeyKeyDbCooker.exe --repo-root . --output build\data\Databases\KeyKey.db
+
+      - name: Run x64 CTest suite
+        shell: pwsh
+        run: ctest --test-dir build-x64 --output-on-failure
+
+      - name: Build & test x86 (Win32 WOW64 support)
+        shell: cmd
+        run: |
+          Tools\Build-KeyKeyWin.bat x86
+          ctest --test-dir build-x86 --output-on-failure
+
+      - name: Stage Windows 11 single-file Setup, portable ZIP & SHA256SUMS
+        shell: pwsh
+        run: |
+          $ver = "1.0.0"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
+            $ver = $Matches[1]
+          }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1 -ReleaseVersion $ver
+
+      - name: Run headless Setup, Uninstaller, and Preferences self-tests on staged outputs
+        shell: pwsh
+        run: |
+          $setupExe = Get-ChildItem dist\KeyKeyWin-Setup-*.exe | Select-Object -First 1
+          if (-not $setupExe) { throw "KeyKeyWin-Setup executable not found in dist/" }
+
+          $tmpSetup = Join-Path $env:RUNNER_TEMP "kk_setup_selftest"
+          $p1 = Start-Process -FilePath $setupExe.FullName -ArgumentList @("--self-test", $tmpSetup) -Wait -PassThru -NoNewWindow
+          if ($p1.ExitCode -ne 0) { throw "Setup --self-test failed: $($p1.ExitCode)" }
+
+          $tmpUninst = Join-Path $env:RUNNER_TEMP "kk_uninst_selftest"
+          $p2 = Start-Process -FilePath "dist\KeyKeyWin\KeyKeyUninstall.exe" -ArgumentList @("--self-test", $tmpUninst) -Wait -PassThru -NoNewWindow
+          if ($p2.ExitCode -ne 0) { throw "Uninstaller --self-test failed: $($p2.ExitCode)" }
+
+          $tmpPref = Join-Path $env:RUNNER_TEMP "kk_pref_selftest"
+          $env:KEYKEYWIN_DATA_DIR = (Resolve-Path "dist\KeyKeyWin").Path
+          $p3 = Start-Process -FilePath "dist\KeyKeyWin\KeyKeyPreferences.exe" -ArgumentList @("--self-test", $tmpPref) -Wait -PassThru -NoNewWindow
+          if ($p3.ExitCode -ne 0) { throw "Staged Preferences --self-test failed: $($p3.ExitCode)" }
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyKeyWin-Windows11-Artifacts
+          path: |
+            dist/KeyKeyWin-Setup-*.exe
+            dist/KeyKeyWin-Portable-*-win11.zip
+            dist/SHA256SUMS.txt
+
+  publish-release:
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: KeyKeyWin-Windows11-Artifacts
+          path: dist
+
+      - name: Publish GitHub Release on version tag
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/KeyKeyWin-Setup-*.exe
+            dist/KeyKeyWin-Portable-*-win11.zip
+            dist/SHA256SUMS.txt

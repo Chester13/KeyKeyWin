@@ -1,0 +1,307 @@
+<div align="center">
+  <img src="docs/assets/keykey-logo.png" alt="KeyKey for Windows 11 標誌" width="108" height="108" />
+  <h1>KeyKey for Windows 11</h1>
+  <p>
+    <strong>經典 KeyKey 打字靈魂，為 Windows 11 原生重鑄。</strong><br />
+    專為香港及繁體中文用家打造：內建連續整句<strong>智慧粵語</strong>、原汁原味香港<strong>速成／倉頡（5代與3代）</strong>、檔案總管雙擊即用 <strong><code>.cin</code> 自訂碼表</strong>，以及零外部依賴、完全離線的<strong>純 Rust 引擎</strong>。<br />
+    <sub>The classic KeyKey typing soul, reborn natively for Windows 11 — built Hong Kong-first.</sub>
+  </p>
+
+  <p>
+    <sub>KeyKeyWin 由 <strong>Keith Li</strong> 創作，歡迎於 <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> 或 <a href="https://keithli.com">keithli.com</a> 追蹤我</sub>
+  </p>
+
+  <p>
+    <a href="README.md"><strong>English</strong></a> &nbsp;|&nbsp; <strong>繁體中文（香港）</strong>
+  </p>
+
+  <p>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.0" height="24" /></a>
+    <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 與 WOW64 x86" height="24" /></a>
+    <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="香港優先：粵、速、倉、.cin" height="24" /></a>
+    <a href="#核心系統架構"><img src="docs/assets/badge-rust.svg" alt="純 Rust 核心：零外部套件" height="24" /></a>
+    <a href="#私隱保障與開源詞庫授權"><img src="docs/assets/badge-privacy.svg" alt="100% 離線、零追蹤" height="24" /></a>
+    <a href="LICENSE.txt"><img src="docs/assets/badge-license.svg" alt="MIT 開源授權" height="24" /></a>
+    <a href="README.md"><img src="docs/assets/badge-lang-en.svg" alt="English README" height="24" /></a>
+  </p>
+
+  <p>
+    <a href="#下載及安裝"><strong>下載及安裝</strong></a> &nbsp;·&nbsp;
+    <a href="#介面預覽">介面預覽</a> &nbsp;·&nbsp;
+    <a href="#內建輸入法與常用快捷鍵">輸入法與快捷鍵</a> &nbsp;·&nbsp;
+    <a href="#為何選擇-keykeywin">為何選擇 KeyKeyWin</a> &nbsp;·&nbsp;
+    <a href="#核心系統架構">系統架構</a> &nbsp;·&nbsp;
+    <a href="#作者">作者</a> &nbsp;·&nbsp;
+    <a href="#私隱保障與開源詞庫授權">開源授權</a> &nbsp;·&nbsp;
+    <a href="#從原始碼編譯與測試">從原始碼編譯</a>
+  </p>
+
+  <br />
+  <img src="docs/assets/hero-showcase.png" alt="KeyKeyWin 原生 Direct2D 介面預覽：浮動語言列、Windows 11 淺色與經典紫黑 10 鍵候選窗、18 分類符號表及耶魯反查提示" width="100%" />
+</div>
+
+<br />
+
+## 熟悉手感，地道香港體驗
+
+如果你曾經非常喜歡經典 KeyKey 爽快直接的打字節奏、輕巧浮動語言列與零臃腫介面，又希望它在現代 Windows 11 順暢運作並提供一流的香港粵語體驗，**KeyKeyWin** 正是為你而設。
+
+- **貼近香港日常口語的智慧粵語：** 支援連續多字詞整句輸入，內建**耶魯粵語（Yale，預設）**、**香港粵拼（LSHK Jyutping）**、**劉錫祥（Sidney Lau）**及**教院拼音（EduHK）**。提供香港**懶音容錯**（`n/l`、`ng/∅`、`gw/g`、`-n/-ng`、`-t/-k`）、2 至 4 字**首字母簡拼**（`mgs → 唔該晒`、`gdw → 廣東話`）、可自訂空白鍵翻頁或送出候選字，加上自動記住常用詞頻，越打越順手。
+- **齊備所有香港與經典 KeyKey 輸入法：** 隨時一鍵切換**速成五代（香港）**、**倉頡五代（香港）**、經典 **速成三代**、**倉頡三代**、**五筆畫**、**好打注音**與**傳統注音**——完整保留香港繁體標準字形（`裏`、`着`、`羣`、`啓`、`峯`、`污`、`衞`、`綫`、`邨`、`滙`、`恒`、`麪`、`菓`、`鈎`）及香港增補字符集第二平面字元（如 `𨋢`），絕不出現私用區（PUA）亂碼豆腐方格。
+- **雙擊即匯入自訂 `.cin` 碼表：** 手上有慣用的 `.cin` 表格（例如 `HK.cin`、粵語形碼或個人速記碼表）？只需於檔案總管直接雙擊檔案（自動支援 UTF-8、UTF-16 及 Big5/CP950），即可立即啟用並自動依最近使用頻率排序候選字。
+- **全面原生支援 Windows 11 — 100% 完全離線：** 支援每螢幕獨立 DPI 高清繪製，提供 *Windows 11 自動深淺色（Fluent）* 與懷舊 *經典 KeyKey 紫黑主題*，在 Chrome、Edge、新版記事本、Windows Terminal、WinUI 3、Office、開始功能表以至全螢幕遊戲同樣流暢——**零聯網請求、零遙測追蹤、無廣告、無需另裝任何執行階段元件**。
+
+---
+
+## 下載及安裝
+
+**Windows 11（`x64` 及 `x86`）** — 所有元件打包於單一約 `14 MiB` 安裝程式，無需另外下載 VC++ Redistributable 或 `.NET`。
+
+| 安裝檔案 | 說明 | 檔案大小 |
+| :--- | :--- | ---: |
+| **[`KeyKeyWin-Setup-1.0.0.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Setup-1.0.0.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文（香港）` / `English` / `简体中文`） | `13.81 MiB` |
+| [`KeyKeyWin-Portable-1.0.0-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Portable-1.0.0-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `13.47 MiB` |
+| [所有版本（`v1.0.0`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/SHA256SUMS.txt) 校驗雜湊值 | — |
+
+### 3 步圖形介面安裝（60 秒完成，無需重新開機）
+
+1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.0.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Setup-1.0.0.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
+2. **一頁完成個人化設定：** 點按「**下一步 &gt;**」，選擇介面語言（`繁體中文（香港）`、`简体中文` 或 `English`）、預設主要輸入法（*智慧粵語 — 耶魯／粵拼*、*速成五代（香港）*、*倉頡五代（香港）*、*速成三代*、*倉頡三代*、*五筆畫* 或 *好打注音*）及配色風格（*Windows 11 自動深淺色* 或 *經典 KeyKey 紫黑主題*），亦可在精靈內直接預先匯入自訂 `.cin` 檔案，然後按「**立即安裝**」。
+3. **在 Windows 11 任何位置按 `Win + Space`** 切換至 **KeyKey** 即可開始打字——無需登出或重啟電腦（完成頁更內建即時試打區）。
+
+<details>
+<summary><strong>免安裝 ZIP、靜默命令列部署與零殘留完整解除安裝</strong></summary>
+
+<br />
+
+- **靜默圖形安裝程式：**
+  ```powershell
+  .\KeyKeyWin-Setup-1.0.0.exe --quiet
+  ```
+- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.0-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.0/KeyKeyWin-Portable-1.0.0-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
+  ```
+- **乾淨解除安裝：** 隨時前往 **Windows 11 設定 → 應用程式 → 已安裝的應用程式 → KeyKey for Windows 11**（會開啟 `KeyKeyUninstall.exe`，預設將 `%APPDATA%\KeyKey` 個人詞庫與自訂 `.cin` 表格安全保留於 Medium 完整性層級，亦可勾選一併徹底刪除），或以指令靜默解除安裝：
+  ```powershell
+  & "$env:ProgramFiles\KeyKeyWin\KeyKeyUninstall.exe" --quiet
+  ```
+
+</details>
+
+---
+
+## 介面預覽
+
+以下所有截圖均直接擷取自 KeyKeyWin 正式編譯的 **Direct2D / DirectWrite** 輸入法介面與 **Per-Monitor DPI V2** 偏好設定程式（`150%`–`200%` 高解析度縮放）。
+
+### 原生螢幕輔助工具與 Windows 11 工作列狀態圖示
+
+<p align="center">
+  <img src="docs/assets/tsf-tools-showcase.png" alt="KeyKeyWin 46 鍵螢幕標點符號鍵盤、深色 Fluent 符號表、橫式經典候選窗與 Windows 11 深淺色高 DPI 工作列模式圖示" width="100%" />
+</p>
+
+<p align="center">
+  <sub><strong>上排：</strong>46 鍵 QWERTY 螢幕標點符號鍵盤（<code>Ctrl + Alt + ,</code>）與深色 Fluent 18 分類符號表（<code>Ctrl + Alt + .</code>） · <strong>中排：</strong>橫式經典候選字列 · <strong>下排：</strong>清晰銳利的 <code>100% / 150% / 200%</code> 深淺色工作列模式徽章（<code>粵 速 倉 筆 注 A 全 簡</code>）。</sub>
+</p>
+
+### 偏好設定與個人化調整（`KeyKeyPreferences.exe`）
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cantonese.png" alt="KeyKeyPreferences 智慧粵語設定分頁" width="100%" /><br />
+      <sub><strong>智慧粵語（<code>粵語</code>）：</strong>切換耶魯／粵拼／劉錫祥／教院拼音、香港懶音容錯、<code>mgs → 唔該晒</code> 首字母簡拼與空白鍵功能設定。</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cangjie.png" alt="KeyKeyPreferences 倉頡與速成五代及三代設定分頁" width="100%" /><br />
+      <sub><strong>倉頡與速成（<code>5代 / 3代</code>）：</strong>獨立管理香港五代與經典三代設定、萬用字元（<code>*</code> / <code>?</code>）、標點樣式及非 Big5 香港字集輸出。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-generic-cin.png" alt="KeyKeyPreferences 通用形碼與自訂 .cin 碼表管理分頁" width="100%" /><br />
+      <sub><strong>通用與自訂 <code>.cin</code> 管理（<code>通用</code>）：</strong>統一管理內建香港形碼模組及一鍵匯入自訂 <code>.cin</code> 表格，支援即時組字與動態字頻調整。</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-appearance.png" alt="KeyKeyPreferences 外觀主題與即時候選字預覽分頁" width="100%" /><br />
+      <sub><strong>外觀與即時預覽（<code>外觀</code>）：</strong>自由切換 Windows 11 系統主題與經典 KeyKey 紫黑配色、直／橫式候選窗、自訂色彩與浮動語言列半透明效果。</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 內建輸入法與常用快捷鍵
+
+### 8 種內建輸入法 + 無限擴充自訂 `.cin` 碼表
+
+| 輸入法 | 狀態徽章 | 特色與核心能力 |
+| :--- | :---: | :--- |
+| **智慧粵語（`SmartCantonese`）** | `粵` | 連續多音節 Viterbi 引擎，支援**耶魯粵語**（預設，原生支援低調 `-h` 如 `yaht → 日`、`mh → 唔`、`haih → 係`，以及字母標調 `v/x/q` 與可選數字聲調 `1–6`）、**香港粵拼（LSHK Jyutping）**、**劉錫祥**及**教院拼音**；內建懶音容錯、2–4 字首字母簡拼（`mgs → 唔該晒`、`gdw → 廣東話`）、每鍵即時 `1–9, 0` 選字、由左至右漸進選詞，以及耶魯／粵拼反查。 |
+| **速成五代（香港）** | `速` | 正宗香港五代速成，預設開啟常用字置頂動態排序，完整覆蓋香港標準字形與 HKSCS 字元。 |
+| **倉頡五代（香港）** | `倉` | 香港倉頡五代碼表，保留香港標準寫法（`裏`、`着`、`羣`、`啓`、`邨`、`滙`、`恒`、`麪`），並支援 `<首碼>*<尾碼>` 配對萬用字元優先排序。 |
+| **速成三代** | `速` | 經典 KeyKey 速成三代，經精選字表 NFC 正規化去重，徹底清除 PUA 亂碼豆腐字，並具備獨立的 `3代` 偏好設定。 |
+| **倉頡三代** | `倉` | 經典 KeyKey 倉頡三代，保留傳統首選次序（`hi → 么/鬼`、`oinr → 含`、`rmhqo → 跌`），零 PUA 亂碼字。 |
+| **五筆畫** | `筆` | 同時支援標準 `hspnz` 及香港粵語順手鍵位 `wsadz`。 |
+| **好打注音（`SmartMandarin`）** | `注` | 連續整句繁體注音 Viterbi 引擎，採用 2026 McBopomofo + OpenFormosa 語料並內建 `BopomofoCorrection` 簡拼糾錯。 |
+| **傳統注音（`TraditionalMandarin`）** | `注` | 經典逐字注音模式，提供獨立鍵盤排列與可選 Big5 字集篩選。 |
+| **自訂 `.cin` 碼表** | `泛` | 檔案總管雙擊或拖放匯入 UTF-8、UTF-16 或 Big5/CP950 `.cin` 表格（如 `HK.cin`），支援即時組字、`1–9, 0` 選字鍵回退、`%keep_key_case`、HKSCS 第二平面字元（`𨋢`）與累積詞頻排序。 |
+
+### 日常常用快捷鍵
+
+| 快捷鍵 | 功能說明 |
+| :--- | :--- |
+| `Win + Space` | 將 Windows 輸入語言切換至 **KeyKey** |
+| `Shift` *（單擊）* 或 `Caps Lock` | 切換中文／英文模式 *（可於「偏好設定 → 一般」二選一）* |
+| `Ctrl + \` | 循環切換已啟用的 KeyKey 輸入法模組 |
+| `1–9, 0` | 每次按鍵即時以 10 鍵數字直接選取候選字詞 |
+| `Space` | 翻到下一頁候選字 *（預設）* 或直接送出反白候選字 *（可於「偏好設定 → 粵語」自訂）* |
+| `Ctrl + 2..6` 或 `Shift + ←/→` + `Enter` | 打字途中即時儲存個人粵語自訂詞彙 |
+| `Tab` | 粵語輸入時手動斷詞分節 |
+| `Ctrl + Alt + .` | 開啟 18 分類 **符號與常用文字選擇器** |
+| `Ctrl + Alt + ,` | 開啟 46 鍵 **螢幕標點符號鍵盤** |
+| `Ctrl + Alt + S` | 切換繁體／簡體中文輸出（`OpenCC` 繁轉簡） |
+| `Ctrl + Alt + G` | 重複輸出上一次送出的文字 |
+| `Ctrl + 9` | 呼叫即時 **數學運算器（Evaluator）** |
+| `` ` `` *（選用）* | 選用 **一點通（One-Key）** 選單 *（預設停用，確保反引號絕不干擾寫程式或 Markdown）* |
+
+---
+
+## 為何選擇 KeyKeyWin
+
+**KeyKeyWin** 並非簡單封裝 2008 年舊版 C++98 程式碼，亦不因遷就跨平台抽象層而犧牲桌面體驗，而是專門針對 **Windows 11** 與 **香港／繁體中文打字流程**由零重構的原生輸入法。
+
+| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.0`，2026） |
+| :--- | :--- | :--- |
+| **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static` — **免裝 VC++ 執行階段**） |
+| **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（`13.81 MiB` 安裝包） |
+| **個人詞庫同步** | 跨處理程序 `BaseIMEServer.exe` RPC（於 AppContainer / UIPI 失效） | 直接連結 Windows 11 內建 **`winsqlite3.dll`（WAL 模式）**，以 `data_version` 版本號實現跨程式無鎖即時同步 |
+| **粵語與香港支援** | 僅支援簡單 `.cin` 查表或偏重台灣注音 | **連續智慧粵語 Viterbi 引擎**（耶魯／粵拼／劉錫祥／教院）+ 精修香港 **速成／倉頡 `5代` 與 `3代`** + HKSCS 第二平面 |
+| **Windows 11 原生體驗** | 舊式 IMM32 `.ime` 與 `.NET 2.0` 視窗 | 原生處理程序內 `x64` + `x86` **TSF（`IMMERSIVESUPPORT`）**、每螢幕 DPI **Direct2D/DirectWrite** 與全螢幕 UILess 支援 |
+| **授權與詞庫來源** | 難以稽核的舊式二進位資料庫或混合 Copyleft／非商用語料 | **MIT 開源授權**；**19 個經 SHA-256 校驗的純文字寬鬆授權資料集**（`MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0`；零 `BSD-3-Clause`、零 `GPL`/`LGPL`/`NC`） |
+
+<details>
+<summary><strong>為何 2009 年原版 KeyKey 無法在 Windows 11 正常運作？</strong></summary>
+
+<br />
+
+1. **過時的 IMM32 `.ime` 載入器：** 現代 Windows 11 應用程式（WinUI 3、UWP、新版記事本、Windows Terminal、Edge/WebView2、開始功能表、搜尋列與設定）一律要求具備 `IMMERSIVESUPPORT` 與 `SYSTRAYSUPPORT` 的 TSF（`ITfTextInputProcessorEx`）輸入法。
+2. **失效的跨程序 MS-RPC 與混合 `.NET 2.0` 伺服器（`BaseIMEServer.exe`）：** 舊式 `ncalrpc` 缺乏 AppContainer／Low-IL 存取權限設定，Windows 11 預設不再附帶 `.NET 2.0/3.5`，而 `SendInput` 模擬按鍵亦無法跨越 UIPI 權限邊界。
+3. **二十年前的舊核心與靜態詞庫：** 內嵌 2009 年 SQLite `3.6.11`、2007 年 Expat `2.0.1`、C++98 舊模組以及 2008–2009 靜態詞典，無法滿足現代 Windows 11 安全性與當代香港粵語及繁體中文詞彙需求。
+
+</details>
+
+---
+
+## 核心系統架構
+
+<p align="center">
+  <img src="docs/assets/architecture-overview.svg" alt="KeyKeyWin 系統架構圖：編譯期 19 個寬鬆授權語料建置流程與 Windows 11 零拷貝處理程序內 TSF + Rust 執行架構" width="100%" />
+</p>
+
+### 1. 零外部套件純 Rust 語言核心（`EngineRust/`）
+以全新編寫的記憶體安全純 Rust 引擎（`keykey_engine.lib`）取代舊式 C++98 語言引擎、SQLite `3.6.11` 與 Expat `2.0.1`，[`EngineRust/Cargo.toml`](EngineRust/Cargo.toml) 宣告**零個外部 crate 依賴**。編譯期採用靜態 MSVC CRT（`+crt-static` / `/MT`），杜絕供應鏈膨脹並確保在全新 Windows 11 系統上零 `VC++ Redistributable` 依賴，透過精簡 C ABI 與原生 C++17 TSF COM 介面層銜接。
+
+### 2. 跨程式共享實體記憶體詞庫（`KeyKeyLexicon.klm`，`"KKLM2026"` v2）
+`KeyKeyLexicon.klm`（`"KKLM2026"` v2，約 `35 MB`）是從零設計的 **2026 原創 11 區段二進位格式**（`EngineRust/src/klm.rs`），透過 Win32 `CreateFileMappingW` / `MapViewOfFile` 以唯讀方式映射至記憶體，配合邊界檢查小端序切片讀取與 FNV-1a 完整性校驗。Windows 11 會自動將唯讀映射頁在所有已開啟的 64 位元與 32 位元 WOW64 程式之間共享**同一份實體 RAM**，實現低於 1 毫秒冷啟動（同時保留唯讀 `KeyKey.db` SQLite 兼容回退機制）。
+
+### 3. Windows 11 內建 SQLite WAL 與跨程式即時同步
+個人詞庫學習與動態候選字頻率直接連結 Windows 11 系統內建並由 OS 維護的 `winsqlite3.dll`，採用 `PRAGMA journal_mode=WAL` 及 `user_db_meta.data_version` 版本協調機制。在 `KeyKeyPreferences.exe`（`KeyKeyPhraseHelper.dll`）編輯詞庫或在任何視窗習得的常用詞，都會即時同步至其他進行中的應用程式，無需重啟或擔心檔案鎖定；資料存放於經 SID 解析的 Roaming `%APPDATA%\KeyKey`，妥善隔離 Desktop 與 AppContainer 權限（Low-IL / Medium-IL）。
+
+### 4. 原生 Windows 11 TSF COM 伺服器與免重啟熱更新
+- **雙架構處理程序內 COM（`KeyKeyTSF64.dll` 與 `KeyKeyTSF32.dll`）：** 註冊主語言 `0x0C04`（`zh-HK`）及相容 `0x0404`（`zh-TW`）設定檔，完整實作 `IMMERSIVESUPPORT`、`SYSTRAYSUPPORT`、`UIELEMENTENABLED`、`INPUTMODECOMPARTMENT`、`COMLESS` 與 `DISPLAYATTRIBUTEPROVIDER`。
+- **Direct2D + DirectWrite 每螢幕 DPI 介面：** 採用 `zh-HK` 地區字形塑形並支援 HKSCS 第二平面字元回退，涵蓋 `FloatingBarWindow`、`InputBufferWindow`（當宿主程式拒絕內嵌組字 `StartComposition` 時自動接管）、`CandidateWindow`、`PunctuationKeyboardWindow`、`SymbolWindow`、`NotifyWindow` 以及專為全螢幕 UILess 應用程式設計的 `ITfCandidateListUIElement`。
+- **Chromium 零 `SetText` 翻頁與熱更新切換：** 空白鍵純翻頁絕不在 Chromium `TSFTextStore` 內重複寫入 `ITfRange::SetText`；升級安裝時自動透過 `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` 熱替換執行中引擎。
+
+---
+
+## 私隱保障與開源詞庫授權
+
+### 私隱承諾
+- **執行期 100% 完全離線：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll`、`KeyKeyPhraseHelper.dll` 與 `KeyKeyPreferences.exe` 均不建立任何網路連線，絕不上傳你的任何打字內容。
+- **零遙測、無常駐背景服務：** 沒有統計追蹤、沒有自動回報程式、也沒有常駐背景 Daemon；所有個人設定皆以清晰可讀的原子 XML `.plist` 與本機 SQLite WAL 儲存於 `%APPDATA%\KeyKey`。
+
+### 可重現的 19 個寬鬆授權語料建置流程（`Tools/BuildDatabase.py`）
+每次建置詞庫都會下載並以 SHA-256 校驗來自 **7 個寬鬆開源專案的 19 個純文字資料檔**（同時於 `KeyKeyDbCooker.exe` 內建支援 `--from-source-only` 離線無網建置模式）：
+
+| 上游資料來源 | 檔案數 | 授權條款 | 於 `KeyKeyLexicon.klm` 之用途 |
+| :--- | :---: | :---: | :--- |
+| `openvanilla/OpenVanilla` | 6 | `MIT` | 經典倉頡三代、速成三代、注音與標點 `.cin` 碼表 |
+| `rime/rime-cantonese`（CanCLID） | 2 | `CC-BY-4.0` | 現代香港粵語單字與多字詞彙表 |
+| `yuetyam/jyutping` | 2 | `CC0-1.0` | 粵語字頻統計與五筆畫碼表 |
+| `Jackchows/Cangjie5` | 1 | `MIT` | 倉頡五代香港字形碼表（`Cangjie5_HK.txt`） |
+| `openvanilla/McBopomofo` | 4 | `MIT` | 2026 繁體中文注音詞庫與字頻語料 |
+| `chiakich/ChiaKey-Lexicon`（OpenFormosa CV25） | 1 | `CC0-1.0` | 繁體中文雙詞（Bigram）語言模型資料 |
+| `BYVoid/OpenCC` | 3 | `Apache-2.0` | 繁體轉簡體字元與詞彙轉換表 |
+
+**嚴格授權防火牆：** 專案**嚴格排除** Copyleft（`GPL` / `LGPL`）、`ODbL-1.0`（`jyut6ping3.maps.dict.yaml`）、`CC-BY-SA`、非商業條款（`words.hk` / `wordshk.txt`）以及舊式 `BSD-3-Clause` 二進位資料庫。完整 Git Commit SHA 鎖定版本、SHA-256 雜湊值與第三方授權聲明請參閱 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+---
+
+## 從原始碼編譯與測試
+
+### 開發環境需求
+- Windows 11（或 Windows 10），並已安裝 **Rust**（`x86_64-pc-windows-msvc` 與 `i686-pc-windows-msvc` 目標）、**MSVC 2019+ BuildTools**、**CMake**、**Ninja** 與 **Python 3**（Windows 11 已內建 `.NET Framework 4.8`）。
+
+### 編譯、建置詞庫、測試與打包
+
+```powershell
+# 0. 安裝 64 位元與 32 位元 MSVC Rust 編譯目標
+rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
+
+# 1. 執行純 Rust 語言引擎單元測試
+cargo test --manifest-path EngineRust\Cargo.toml
+
+# 2. 設定並編譯 x64 TSF DLL、Rust KeyKeyDbCooker.exe、偏好設定與解除安裝程式
+Tools\Build-KeyKeyWin.bat x64
+
+# 3. 下載、以 SHA-256 校驗並建置 KeyKey.db + KeyKeyLexicon.klm 至 build\data
+#    （如處於離線環境，可加上 --from-source-only 使用內建 MIT 表格建置）
+python Tools\BuildDatabase.py --cooker build-x64\KeyKeyDbCooker.exe --repo-root . --output build\data\Databases\KeyKey.db
+
+# 4. 執行 x64 CTest 完整測試套件（Core、TSF COM/Direct2D、Preferences DPI 自我檢測、解除安裝測試）
+ctest --test-dir build-x64 --output-on-failure
+
+# 5. 編譯並測試 x86（Win32 WOW64 支援）
+Tools\Build-KeyKeyWin.bat x86
+ctest --test-dir build-x86 --output-on-failure
+
+# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.0.exe）、免安裝 ZIP 與 SHA256SUMS.txt
+powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
+```
+
+<details>
+<summary><strong>專案目錄結構</strong></summary>
+
+```text
+KeyKeyWin/
+├── EngineRust/        # 純 Rust 輸入法核心（零外部套件）與 KeyKeyDbCooker 詞庫建置器
+├── WindowsModern/
+│   ├── Core/          # C++17 靜態封裝與 PhraseBridge 輔助 DLL
+│   ├── TSF/           # 處理程序內 x64/x86 TSF COM 伺服器與 Direct2D/DirectWrite 介面
+│   ├── Preferences/   # .NET 4.8 Per-Monitor DPI V2 偏好設定與個人詞庫編輯器
+│   ├── Installer/     # 單檔圖形安裝精靈與零殘留解除安裝程式
+│   └── Resources/     # 高 DPI KeyKey.ico 圖示與資訊清單
+├── Tools/             # Build-KeyKeyWin.bat、BuildDatabase.py、GenerateKeyKeyIcon.cs
+├── Packaging/         # Windows 安裝包組裝與 PowerShell 安裝／移除腳本
+├── Tests/             # KeyKeyCoreTests 與 KeyKeyTsfTests（含 Direct2D WIC 畫面稽核）
+└── docs/assets/       # README 截圖、向量徽章與系統架構圖
+```
+
+</details>
+
+---
+
+## 作者
+
+KeyKeyWin 由 **Keith Li** 創作，歡迎於 [LinkedIn](https://www.linkedin.com/in/keithlihk/) 或 [keithli.com](https://keithli.com) 追蹤我。  
+<sub>KeyKeyWin created by Keith Li, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a>.</sub>
+
+---
+
+## 授權條款
+
+本專案採用 **MIT 授權條款（MIT License）**——詳見 [`LICENSE.txt`](LICENSE.txt)。所有 KeyKeyWin 原始碼均以 MIT 授權釋出，所有編譯詞庫均嚴格採用相容的寬鬆授權純文字資料集（`MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0`；零 `BSD-3-Clause`）；完整上游出處與 SHA-256 校驗紀錄請參閱 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+<sub>KeyKeyWin 為獨立開發的開源專案，與 Yahoo 並無任何隸屬、認可或贊助關係。</sub>

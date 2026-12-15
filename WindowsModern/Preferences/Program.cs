@@ -1,0 +1,799 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("KeyKey Preferences")]
+[assembly: AssemblyDescription("KeyKey Preferences and User Phrase Editor for Windows 11")]
+[assembly: AssemblyCompany("KeyKeyWin")]
+[assembly: AssemblyProduct("KeyKey for Windows 11")]
+[assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyInformationalVersion("1.0.0-win11-2026")]
+
+namespace KeyKeyPreferences
+{
+    internal static class Program
+    {
+        internal const int WM_COPYDATA = 0x004A;
+        internal const int WM_KEYDOWN = 0x0100;
+        internal const int SW_RESTORE = 9;
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
+        internal static readonly IntPtr IpcMagic = new IntPtr(0x4B4B5052); // 'KKPR'
+        internal const string WindowPropTag = "KeyKeyWin.Preferences.WindowTag";
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct COPYDATASTRUCT
+        {
+            public IntPtr dwData;
+            public int cbData;
+            public IntPtr lpData;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        internal static extern IntPtr GetPropW(IntPtr hWnd, string lpString);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        internal static extern bool SetPropW(IntPtr hWnd, string lpString, IntPtr hData);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        internal static extern IntPtr RemovePropW(IntPtr hWnd, string lpString);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr SendMessageTimeoutW(
+            IntPtr hWnd,
+            int msg,
+            IntPtr wParam,
+            ref COPYDATASTRUCT lParam,
+            uint fuFlags,
+            uint uTimeout,
+            out IntPtr lpdwResult);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessageW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        internal static void SendKeyDownForTest(IntPtr hWnd, Keys key)
+        {
+            SendMessageW(hWnd, WM_KEYDOWN, new IntPtr((int)key), IntPtr.Zero);
+        }
+
+        private static IntPtr FindExistingPreferencesWindow()
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumWindows((hWnd, lParam) =>
+            {
+                if (GetPropW(hWnd, WindowPropTag) == new IntPtr(1))
+                {
+                    found = hWnd;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        private static bool TryAcquireMutex(Mutex mutex, int timeoutMs)
+        {
+            try
+            {
+                return mutex.WaitOne(timeoutMs, false);
+            }
+            catch (AbandonedMutexException)
+            {
+                // Previous owner terminated abnormally; this process now owns the mutex.
+                return true;
+            }
+        }
+
+        private static bool TryForwardToExistingInstance(string command)
+        {
+            IntPtr existing = FindExistingPreferencesWindow();
+            if (existing == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            byte[] payload = Encoding.UTF8.GetBytes(command ?? "OPEN:GENERAL");
+            IntPtr unmanaged = Marshal.AllocHGlobal(payload.Length);
+            bool accepted = false;
+            try
+            {
+                Marshal.Copy(payload, 0, unmanaged, payload.Length);
+                var cds = new COPYDATASTRUCT
+                {
+                    dwData = IpcMagic,
+                    cbData = payload.Length,
+                    lpData = unmanaged
+                };
+                IntPtr ack = IntPtr.Zero;
+                IntPtr sent = SendMessageTimeoutW(existing, WM_COPYDATA, IntPtr.Zero, ref cds, SMTO_ABORTIFHUNG, 3000, out ack);
+                accepted = (sent != IntPtr.Zero && ack != IntPtr.Zero);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(unmanaged);
+            }
+
+            if (accepted)
+            {
+                if (IsIconic(existing))
+                {
+                    ShowWindow(existing, SW_RESTORE);
+                }
+                SetForegroundWindow(existing);
+            }
+            return accepted;
+        }
+
+        private static string GetUserMutexName()
+        {
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    if (id != null && id.User != null)
+                    {
+                        return "Local\\KeyKeyWin.Preferences.SingleInstance." + id.User.Value;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return "Local\\KeyKeyWin.Preferences.SingleInstance";
+        }
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            bool openPhrases = false;
+            bool openGeneric = false;
+            bool openSnippets = false;
+            string installCinHeadlessPath = null;
+            string installCinUiPath = null;
+            string selfTestDir = null;
+            string dumpPngDir = null;
+
+            for (int i = 0; i < args.Length; ++i)
+            {
+                string arg = args[i];
+                if (string.Equals(arg, "/phrases", StringComparison.OrdinalIgnoreCase))
+                {
+                    openPhrases = true;
+                }
+                else if (string.Equals(arg, "/generic", StringComparison.OrdinalIgnoreCase))
+                {
+                    openGeneric = true;
+                }
+                else if (string.Equals(arg, "/snippets", StringComparison.OrdinalIgnoreCase))
+                {
+                    openSnippets = true;
+                }
+                else if (string.Equals(arg, "/install-cin", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    installCinHeadlessPath = args[++i];
+                }
+                else if (string.Equals(arg, "/install-cin-ui", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    installCinUiPath = args[++i];
+                }
+                else if (string.Equals(arg, "--self-test", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    selfTestDir = args[++i];
+                }
+                else if (string.Equals(arg, "--dump-ui-pngs", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    dumpPngDir = args[++i];
+                }
+                else if (!arg.StartsWith("/", StringComparison.Ordinal) &&
+                         !arg.StartsWith("-", StringComparison.Ordinal) &&
+                         string.Equals(Path.GetExtension(arg), ".cin", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Explorer double-click association: KeyKeyPreferences.exe "%1"
+                    installCinUiPath = arg;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(selfTestDir))
+            {
+                return RunSelfTest(selfTestDir);
+            }
+            if (!string.IsNullOrEmpty(dumpPngDir))
+            {
+                return RunDumpUiPngs(dumpPngDir);
+            }
+
+            string userDir = PlistStore.ResolveUserConfigDir();
+            string systemDbPath = PlistStore.ResolveSystemDbPath();
+
+            if (!string.IsNullOrEmpty(installCinHeadlessPath))
+            {
+                CinTableInfo installed;
+                string err;
+                if (CinHelper.InstallCinHeadless(userDir, installCinHeadlessPath, out installed, out err))
+                {
+                    return 0;
+                }
+                Console.Error.WriteLine("Failed to install .cin table: " + err);
+                return 1;
+            }
+
+            bool ownsMutex = false;
+            using (var singleInstanceMutex = new Mutex(false, GetUserMutexName()))
+            {
+                try
+                {
+                    ownsMutex = TryAcquireMutex(singleInstanceMutex, 0);
+                    if (!ownsMutex)
+                    {
+                        string ipcCmd = !string.IsNullOrEmpty(installCinUiPath)
+                            ? "IMPORT_CIN:" + Path.GetFullPath(installCinUiPath)
+                            : (openSnippets ? "OPEN:SNIPPETS" : (openGeneric ? "OPEN:GENERIC" : (openPhrases ? "OPEN:PHRASES" : "OPEN:GENERAL")));
+
+                        var sw = Stopwatch.StartNew();
+                        while (sw.ElapsedMilliseconds < 5000)
+                        {
+                            if (TryForwardToExistingInstance(ipcCmd))
+                            {
+                                return 0;
+                            }
+                            ownsMutex = TryAcquireMutex(singleInstanceMutex, 50);
+                            if (ownsMutex)
+                            {
+                                break;
+                            }
+                        }
+
+                        if (!ownsMutex)
+                        {
+                            if (TryForwardToExistingInstance(ipcCmd))
+                            {
+                                return 0;
+                            }
+                            Console.Error.WriteLine("[KeyKeyPreferences] Another KeyKey Preferences instance owns the session and did not acknowledge IPC handoff.");
+                            return 1;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(installCinUiPath))
+                    {
+                        PlistDocument generalDoc = PlistStore.Load(PlistStore.PathForModule(userDir));
+                        string uiLang = generalDoc.GetString("UiLanguage", "zh-HK");
+                        CinTableInfo installed;
+                        bool ok = CinHelper.InstallCinInteractive(null, userDir, installCinUiPath, uiLang, true, out installed);
+                        return ok ? 0 : 1;
+                    }
+
+                    using (var form = new PreferencesForm(userDir, systemDbPath, openPhrases, null, openGeneric, null, openSnippets))
+                    {
+                        Application.Run(form);
+                    }
+                    return 0;
+                }
+                finally
+                {
+                    if (ownsMutex)
+                    {
+                        try { singleInstanceMutex.ReleaseMutex(); } catch { }
+                    }
+                }
+            }
+        }
+
+        private static int RunSelfTest(string isolatedDir)
+        {
+            try
+            {
+                if (Directory.Exists(isolatedDir))
+                    Directory.Delete(isolatedDir, true);
+                Directory.CreateDirectory(isolatedDir);
+
+                string systemDb = PlistStore.ResolveSystemDbPath();
+                string userDb = Path.Combine(isolatedDir, "OVIMMandarinPackage", "SmartMandarinUserData.db");
+
+                // 1. Verify Hong Kong primary, legacy zh-TW normalization, zh-CN, and en locales round-trip cleanly.
+                string[] locales = new[] { "zh-HK", "zh-TW", "zh-CN", "en" };
+                foreach (string loc in locales)
+                {
+                    using (var form = new PreferencesForm(isolatedDir, systemDb, false, loc, false))
+                    {
+                        if (form.Icon == null)
+                            throw new Exception("PreferencesForm did not load embedded application Icon.");
+                        using (var smIco = new System.Drawing.Icon(form.Icon, SystemInformation.SmallIconSize))
+                        {
+                            if (smIco.Handle == IntPtr.Zero)
+                                throw new Exception("Embedded application Icon returned a null SmallIconSize handle.");
+                        }
+                        using (var ico16 = new System.Drawing.Icon(form.Icon, new System.Drawing.Size(16, 16)))
+                        {
+                            if (ico16.Handle == IntPtr.Zero || ico16.Width != 16 || ico16.Height != 16)
+                                throw new Exception("Embedded multi-resolution KeyKey.ico did not resolve 16x16 frame cleanly: " + ico16.Size);
+                        }
+                        if (form.IsApplyEnabledForTest())
+                            throw new Exception("Apply button should start disabled on clean load.");
+                        for (int p = 0; p < 9; ++p)
+                        {
+                            if (!form.SelectPageByIndexForTest(p))
+                                throw new Exception("Toolbar failed to switch to page index " + p);
+                        }
+                        if (!form.TestToolbarArrowNavigationForTest())
+                            throw new Exception("Toolbar Left/Right arrow-key navigation failed (IsInputKey / WM_KEYDOWN).");
+                        if (!form.TestSnippetDirtyStateForTest())
+                            throw new Exception("Snippet Add/Reorder/Delete dirty-state tracking failed.");
+                        if (!form.TestSandboxAndPreviewForTest())
+                            throw new Exception("Live Typing Sandbox Multiline/AcceptsReturn or CandidatePreviewPanel render check failed.");
+                        if (!form.TestInlineEnterSafetyForTest())
+                            throw new Exception("Inline Enter-key safety failed.");
+                        if (!form.TestKeyKeySoulAndHkFidelityUiForTest())
+                            throw new Exception("KeyKey Soul & HK Fidelity UI checks failed (toolbar order, HK v5 Cangjie/Quick binding, built-in symbols, Yale phrase editor).");
+                        if (!form.TestAuthorCreditLinksForTest())
+                            throw new Exception("About tab Keith Li author credit LinkLabel check failed.");
+                        if (!form.SelectGenericModuleForTest("Generic-cj5-hk-cin") ||
+                            !form.SelectGenericModuleForTest("Generic-simplex5-hk-cin") ||
+                            !form.SelectGenericModuleForTest("Generic-cj-cin") ||
+                            !form.SelectGenericModuleForTest("Generic-simplex-cin") ||
+                            !form.SelectGenericModuleForTest("Generic-stroke5-cin"))
+                            throw new Exception("Generic tab did not expose built-in HK and classic Gen 3 shape modules.");
+                        form.SaveSettings();
+                        if (form.IsApplyEnabledForTest())
+                            throw new Exception("Apply button should reset to disabled after SaveSettings.");
+                    }
+                }
+
+                string generalPlist = PlistStore.PathForModule(isolatedDir);
+                if (!File.Exists(generalPlist))
+                    throw new Exception("com.keykeywin.KeyKey.plist was not created.");
+                if (!string.Equals(Path.GetFileName(generalPlist), "com.keykeywin.KeyKey.plist", StringComparison.Ordinal))
+                    throw new Exception("Unexpected general plist filename: " + Path.GetFileName(generalPlist));
+
+                var reloaded = PlistStore.Load(generalPlist);
+                if (reloaded.GetString("PrimaryInputMethod") != PlistStore.DefaultPrimaryInputMethod)
+                    throw new Exception("Unexpected PrimaryInputMethod after round-trip: " + reloaded.GetString("PrimaryInputMethod"));
+                if (reloaded.GetString("OneKeyTriggerKey", "BAD") != "")
+                    throw new Exception("OneKeyTriggerKey should default to empty string (disabled), got: " + reloaded.GetString("OneKeyTriggerKey", "BAD"));
+                if (reloaded.GetBool("ShouldUseNotifyWindow", true))
+                    throw new Exception("ShouldUseNotifyWindow should default to false (quiet mode switches).");
+                if (!reloaded.GetBool("ShouldShowFloatingBar", false))
+                    throw new Exception("ShouldShowFloatingBar should default to true.");
+                var cantoDefaults = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "SmartCantonese"));
+                if (!cantoDefaults.GetBool("UseDynamicFrequency", false) ||
+                    cantoDefaults.GetBool("AllowNumericToneInput", true) ||
+                    cantoDefaults.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) ||
+                    cantoDefaults.GetString("CandidateSelectionKeys", "") != "1234567890")
+                    throw new Exception("SmartCantonese defaults should have UseDynamicFrequency=true, AllowNumericToneInput=false, UseSpaceAsFirstCandidateSelectionKey=false, and CandidateSelectionKeys=1234567890.");
+
+                // 1b. Verify live UI language hot-swap on Apply, disabled ChineseConverterToggleKey, and auto-filled phrase reading.
+                using (var langForm = new PreferencesForm(isolatedDir, systemDb, false, "zh-HK", false))
+                {
+                    if (!langForm.SelectPageByIndexForTest(5))
+                        throw new Exception("Failed to select Phrases tab before language hot-swap.");
+                    if (!langForm.TestAutoPhraseReadingAndAddForTest())
+                        throw new Exception("Automatic human phrase reading pre-fill & live filter check failed.");
+                    langForm.SetChineseConverterToggleKeyForTest("");
+                    langForm.SetUiLanguageForTest("en");
+                    langForm.SaveSettings();
+                    if (langForm.Text != "Preferences")
+                        throw new Exception("Live UI language Apply did not update window title to Preferences: " + langForm.Text);
+                    if (langForm.GetActivePageIndexForTest() != 5)
+                        throw new Exception("Live UI language Apply did not preserve active tab index 5.");
+                    if (langForm.IsApplyEnabledForTest())
+                        throw new Exception("Apply button should remain disabled after live language rebuild.");
+                }
+                var afterLangSwap = PlistStore.Load(generalPlist);
+                if (afterLangSwap.GetString("ChineseConverterToggleKey", "s") != "")
+                    throw new Exception("Disabled ChineseConverterToggleKey=\"\" did not persist cleanly.");
+
+                // 1c. Verify zero clipped/hidden controls across all 9 tabs + ExcludedPhrasesDialog
+                //     for zh-HK, zh-CN, en across live host DPI and simulated 100%..200% scales.
+                float?[] dpiScales = new float?[] { null, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
+                foreach (string loc in new[] { "zh-HK", "zh-CN", "en" })
+                {
+                    for (int si = 0; si < dpiScales.Length; ++si)
+                    {
+                        using (var dpiForm = new PreferencesForm(isolatedDir, systemDb, false, loc, false, dpiScales[si]))
+                        {
+                            dpiForm.VerifyAllTabsAndDialogsLayoutForTest();
+                        }
+                    }
+                }
+
+                string cjPlist = PlistStore.PathForModule(isolatedDir, "Generic-cj-cin");
+                var cjDoc = PlistStore.Load(cjPlist);
+                if (!cjDoc.Strings.ContainsKey("ComposeWhileTyping") ||
+                    !cjDoc.Strings.ContainsKey("UseDynamicFrequency") ||
+                    !cjDoc.Strings.ContainsKey("ShouldCommitAtMaximumRadicalLength") ||
+                    !cjDoc.Strings.ContainsKey("MatchOneChar") ||
+                    !cjDoc.Strings.ContainsKey("MatchZeroOrMoreChar") ||
+                    cjDoc.Strings.ContainsKey("AutoCompose") ||
+                    cjDoc.Strings.ContainsKey("MatchZeroOrMoreWildcardCharacter"))
+                {
+                    throw new Exception("Generic-cj-cin plist did not write canonical OVIMGeneric keys.");
+                }
+
+                // 2. Verify invalid .cin without %chardef is rejected cleanly.
+                string invalidCin = Path.Combine(isolatedDir, "empty_bad.cin");
+                File.WriteAllText(invalidCin, "%gen_inp\n%ename EmptyBad\n", new UTF8Encoding(false));
+                if (PreferencesForm.InstallCinFile(isolatedDir, invalidCin))
+                    throw new Exception("InstallCinFile unexpectedly accepted .cin with zero %chardef entries.");
+
+                // 3. Verify valid UTF-8 and CP950 Big5 .cin import (including multi-word values with spaces).
+                string hkCinSrc = Path.Combine(isolatedDir, "HK.cin");
+                File.WriteAllText(
+                    hkCinSrc,
+                    "%gen_inp\n%ename HK\n%cname HK\n%selkey 123456789\n%keyname begin\nh h\nk k\n%keyname end\n%chardef begin\nhk 香港\nhk Hong Kong\nhk 許可\n%chardef end\n",
+                    new UTF8Encoding(false));
+                if (!PreferencesForm.InstallCinFile(isolatedDir, hkCinSrc))
+                    throw new Exception("InstallCinFile returned false for HK.cin.");
+                string installedHk = Path.Combine(isolatedDir, "DataTables", "Generic", "HK.cin");
+                if (!File.Exists(installedHk))
+                    throw new Exception("InstallCinFile did not install HK.cin into DataTables\\Generic\\.");
+                var seededHkPlist = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "Generic-HK-cin"));
+                if (!seededHkPlist.GetBool("UseDynamicFrequency", false) ||
+                    !seededHkPlist.GetBool("ComposeWhileTyping", false) ||
+                    seededHkPlist.GetInt("MaximumRadicalLength", 0) != 20)
+                    throw new Exception("Newly imported custom .cin did not default UseDynamicFrequency=true, ComposeWhileTyping=true, MaximumRadicalLength=20.");
+
+                // Verify %auto_compose false & %max_keystroke 7 header directives are honored
+                string headerCinSrc = Path.Combine(isolatedDir, "HeaderOverride.cin");
+                File.WriteAllText(
+                    headerCinSrc,
+                    "%gen_inp\n%ename HeaderOverride\n%auto_compose false\n%max_keystroke 7\n%keyname begin\na a\n%keyname end\n%chardef begin\na 測\n%chardef end\n",
+                    new UTF8Encoding(false));
+                if (!PreferencesForm.InstallCinFile(isolatedDir, headerCinSrc))
+                    throw new Exception("InstallCinFile failed for HeaderOverride.cin.");
+                var headerOverridePlist = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "Generic-HeaderOverride-cin"));
+                if (headerOverridePlist.GetBool("ComposeWhileTyping", true) ||
+                    headerOverridePlist.GetInt("MaximumRadicalLength", 0) != 7)
+                    throw new Exception("HeaderOverride.cin did not honor %auto_compose false and %max_keystroke 7.");
+                CinHelper.RemoveInstalledCin(isolatedDir, "Generic-HeaderOverride-cin");
+
+                // CP950 Big5 .cin test (`香港` = 0xAD 0xBB 0xB4 0xE4)
+                string big5CinSrc = Path.Combine(isolatedDir, "legacy_big5.cin");
+                var big5Bytes = new List<byte>();
+                big5Bytes.AddRange(Encoding.ASCII.GetBytes("%gen_inp\n%ename LegacyBig5\n%keyname begin\na a\n%keyname end\n%chardef begin\na "));
+                big5Bytes.AddRange(new byte[] { 0xAD, 0xBB, 0xB4, 0xE4 });
+                big5Bytes.AddRange(Encoding.ASCII.GetBytes("\n%chardef end\n"));
+                File.WriteAllBytes(big5CinSrc, big5Bytes.ToArray());
+                if (!PreferencesForm.InstallCinFile(isolatedDir, big5CinSrc))
+                    throw new Exception("InstallCinFile failed on valid CP950 Big5 .cin.");
+                string normalizedBig5 = File.ReadAllText(Path.Combine(isolatedDir, "DataTables", "Generic", "legacy_big5.cin"), new UTF8Encoding(false));
+                if (!normalizedBig5.Contains("\u9999\u6E2F"))
+                    throw new Exception("CP950 Big5 .cin was not decoded to UTF-8 香港.");
+
+                // 4. Verify Screenshot 1 (Module Management) & Screenshot 2 (Generic tab settings) end-to-end,
+                //    including preserving unsaved Module Management edits when importing another .cin in the same session!
+                string extraCinSrc = Path.Combine(isolatedDir, "ExtraTmp.cin");
+                File.WriteAllText(
+                    extraCinSrc,
+                    "%gen_inp\n%ename ExtraTmp\n%keyname begin\nz z\n%keyname end\n%chardef begin\nz 測試\n%chardef end\n",
+                    new UTF8Encoding(false));
+
+                using (var customForm = new PreferencesForm(isolatedDir, systemDb, false, "en", true))
+                {
+                    if (!customForm.SetModuleEnabledForTest("SmartCantonese", false) ||
+                        !customForm.SetModuleEnabledForTest("SmartMandarin", false) ||
+                        !customForm.SetModuleEnabledForTest("TraditionalMandarin", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-cj5-hk-cin", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-simplex5-hk-cin", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-cj-cin", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-simplex-cin", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-stroke5-cin", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-legacy_big5-cin", false))
+                    {
+                        throw new Exception("Failed to uncheck built-in/other modules in Module Management.");
+                    }
+                    // Attempting to uncheck the very last module (HK) must be blocked!
+                    if (customForm.SetModuleEnabledForTest("Generic-HK-cin", false))
+                    {
+                        throw new Exception("Module Management allowed unchecking the final remaining module.");
+                    }
+
+                    // Importing a new .cin before clicking Apply/OK must preserve the unsaved unchecked built-ins
+                    // AND preserve an active Gen 3 binding in the Cangjie/Quick tab!
+                    customForm.SelectCangjieGenerationForTest("3");
+                    if (!customForm.InstallCinAndRefreshForTest(extraCinSrc))
+                    {
+                        throw new Exception("InstallCinAndRefreshForTest failed for ExtraTmp.cin.");
+                    }
+                    if (!customForm.IsCangjieGenerationBoundToForTest("3"))
+                    {
+                        throw new Exception("RefreshAfterCinInventoryChanged silently reset _cjDoc/_simplexDoc away from Gen 3.");
+                    }
+                    customForm.SelectCangjieGenerationForTest("5");
+                    if (customForm.IsModuleEnabledForTest("SmartCantonese") ||
+                        customForm.IsModuleEnabledForTest("SmartMandarin") ||
+                        customForm.IsModuleEnabledForTest("TraditionalMandarin") ||
+                        customForm.IsModuleEnabledForTest("Generic-cj5-hk-cin") ||
+                        customForm.IsModuleEnabledForTest("Generic-simplex5-hk-cin") ||
+                        customForm.IsModuleEnabledForTest("Generic-cj-cin") ||
+                        customForm.IsModuleEnabledForTest("Generic-simplex-cin") ||
+                        customForm.IsModuleEnabledForTest("Generic-stroke5-cin") ||
+                        customForm.IsModuleEnabledForTest("Generic-legacy_big5-cin") ||
+                        !customForm.IsModuleEnabledForTest("Generic-HK-cin") ||
+                        !customForm.IsModuleEnabledForTest("Generic-ExtraTmp-cin"))
+                    {
+                        throw new Exception("RefreshAfterCinInventoryChanged discarded unsaved Module Management edits.");
+                    }
+                    if (!customForm.SetModuleEnabledForTest("Generic-ExtraTmp-cin", false))
+                    {
+                        throw new Exception("Failed to uncheck ExtraTmp after live import refresh.");
+                    }
+
+                    customForm.SetCtrlBackslashToggleForTest(false);
+                    customForm.SetShiftUppercaseForTest(true);
+                    customForm.SetOneKeyTriggerForTest("~");
+                    customForm.SetRepeatCommitKeyForTest("r");
+                    customForm.SetChineseConverterToggleKeyForTest("k");
+                    customForm.SetPlayErrorSoundForTest(false);
+                    customForm.SetShowFloatingBarForTest(false);
+                    if (!customForm.IsApplyEnabledForTest())
+                        throw new Exception("Apply button did not enable after modifying settings.");
+                    customForm.SetCantoneseOptionsForTest("Yale", true, true);
+                    customForm.SetCantoneseAdvancedForTest(true, true);
+                    customForm.SetCantoneseSpaceModeForTest(true);
+                    customForm.SetReverseLookupForTest("ReverseLookup-Cantonese-Yale");
+                    customForm.AddUserCannedSnippetForTest("\u81EA\u8A02\u7F50\u982D", false, "user@example.com");
+
+                    if (!customForm.SelectGenericModuleForTest("Generic-HK-cin"))
+                        throw new Exception("Generic tab did not list Generic-HK-cin.");
+                    customForm.SetSelectedGenericOptionsForTest(20, false, true, false, true, false, "", "");
+                    if (!customForm.TestCoreKeyKeyParityUiForTest())
+                        throw new Exception("CoreKeyKeyParity UI checks failed (Shift/CapsLock exclusion, Cangjie punctuation/Big5, TraditionalMandarin independence, Appearance controls).");
+                    customForm.SaveSettings();
+                }
+
+                var afterCustomSave = PlistStore.Load(generalPlist);
+                if (afterCustomSave.GetString("PrimaryInputMethod") != "Generic-HK-cin")
+                    throw new Exception("Unchecking built-in modules did not auto-switch PrimaryInputMethod to Generic-HK-cin: " + afterCustomSave.GetString("PrimaryInputMethod"));
+                if (afterCustomSave.GetBool("ToggleInputMethodWithControlBackslash", true))
+                    throw new Exception("ToggleInputMethodWithControlBackslash did not persist as false.");
+                if (afterCustomSave.GetString("OneKeyTriggerKey", "`") != "~")
+                    throw new Exception("OneKeyTriggerKey did not persist as ~.");
+                if (afterCustomSave.GetString("RepeatLastCommitTextKey", "g") != "r")
+                    throw new Exception("RepeatLastCommitTextKey did not persist as r.");
+                if (afterCustomSave.GetString("ChineseConverterToggleKey", "s") != "k")
+                    throw new Exception("ChineseConverterToggleKey did not persist as k.");
+                if (afterCustomSave.GetBool("ShouldPlaySoundOnTypingError", true))
+                    throw new Exception("ShouldPlaySoundOnTypingError did not persist as false.");
+                if (afterCustomSave.GetBool("ShouldShowFloatingBar", true))
+                    throw new Exception("ShouldShowFloatingBar did not persist as false.");
+                if (!afterCustomSave.GetBool("ShouldUseTransparentStatusBar", false) ||
+                    !afterCustomSave.GetBool("ShouldUseFloatingInputBuffer", false) ||
+                    afterCustomSave.GetBool("KeyboardFormShouldFollowCursor", true) ||
+                    afterCustomSave.GetString("HighlightColor", "") != "Blue" ||
+                    afterCustomSave.GetString("CandidateWindowBackgroundColor", "") != "Black" ||
+                    afterCustomSave.GetString("CandidateWindowTextColor", "") != "White" ||
+                    !afterCustomSave.GetArray("ActivatedAroundFilters").Contains("BopomofoCorrection"))
+                    throw new Exception("CoreKeyKeyParity general/appearance/filter settings did not round-trip cleanly.");
+                var smartDocCheck = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "SmartMandarin"));
+                if (!smartDocCheck.GetBool("ShiftKeyAlwaysCommitUppercaseCharacters", false) ||
+                    smartDocCheck.GetString("KeyboardLayout", "") != "ETen")
+                    throw new Exception("SmartMandarin ShiftUppercase/KeyboardLayout did not persist.");
+                var tradDocCheck = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "TraditionalMandarin"));
+                if (tradDocCheck.GetString("KeyboardLayout", "") != "Hsu" ||
+                    tradDocCheck.GetString("UseCharactersSupportedByEncoding", "") != "BIG-5")
+                    throw new Exception("TraditionalMandarin independent KeyboardLayout=Hsu / BIG-5 did not persist.");
+                var cantoDocCheck = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "SmartCantonese"));
+                if (cantoDocCheck.GetString("RomanizationScheme", "") != "Yale" ||
+                    !cantoDocCheck.GetBool("FuzzyLazySounds", false) ||
+                    !cantoDocCheck.GetBool("EnableInitialAbbreviations", false) ||
+                    !cantoDocCheck.GetBool("UseDynamicFrequency", false) ||
+                    !cantoDocCheck.GetBool("AllowNumericToneInput", false) ||
+                    !cantoDocCheck.GetBool("UseSpaceAsFirstCandidateSelectionKey", false))
+                    throw new Exception("SmartCantonese plist did not round-trip Yale/frequency/numeric-tone/space-mode settings cleanly.");
+                if (!afterCustomSave.GetArray("ActivatedAroundFilters").Contains("ReverseLookup-Cantonese-Yale"))
+                    throw new Exception("ReverseLookup-Cantonese-Yale did not persist in ActivatedAroundFilters.");
+                var cannedCats = PlistStore.LoadUserCannedCategories(isolatedDir);
+                if (cannedCats.Count != 1 || cannedCats[0].Name != "\u81EA\u8A02\u7F50\u982D" || !cannedCats[0].Items.Contains("user@example.com"))
+                    throw new Exception("UserCannedMessages.plist did not round-trip custom snippets.");
+                var supArr = afterCustomSave.GetArray("ModulesSuppressedFromUI");
+                if (!supArr.Contains("SmartCantonese") || !supArr.Contains("SmartMandarin") ||
+                    !supArr.Contains("TraditionalMandarin") || !supArr.Contains("Generic-cj5-hk-cin") ||
+                    !supArr.Contains("Generic-simplex5-hk-cin") || !supArr.Contains("Generic-cj-cin") ||
+                    !supArr.Contains("Generic-simplex-cin") || !supArr.Contains("Generic-stroke5-cin") ||
+                    supArr.Contains("Generic-HK-cin"))
+                {
+                    throw new Exception("ModulesSuppressedFromUI did not match Screenshot 1 state.");
+                }
+
+                var hkPlistDoc = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "Generic-HK-cin"));
+                if (hkPlistDoc.GetInt("MaximumRadicalLength", 0) != 20 ||
+                    !hkPlistDoc.GetBool("UseDynamicFrequency", false) ||
+                    !hkPlistDoc.GetBool("ComposeWhileTyping", false) ||
+                    hkPlistDoc.GetBool("ShouldCommitAtMaximumRadicalLength", true) ||
+                    hkPlistDoc.GetBool("ClearReadingBufferAtCompositionError", true) ||
+                    hkPlistDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) ||
+                    hkPlistDoc.GetString("MatchOneChar", "?") != "" ||
+                    hkPlistDoc.GetString("MatchZeroOrMoreChar", "*") != "")
+                {
+                    throw new Exception("Generic-HK-cin plist did not round-trip Screenshot 2 Generic settings.");
+                }
+
+                // 5. Verify removing custom .cin restores PrimaryInputMethod cleanly.
+                if (!CinHelper.RemoveInstalledCin(isolatedDir, "Generic-HK-cin"))
+                    throw new Exception("RemoveInstalledCin returned false for Generic-HK-cin.");
+                if (File.Exists(installedHk))
+                    throw new Exception("HK.cin still exists after RemoveInstalledCin.");
+                var afterRemove = PlistStore.Load(generalPlist);
+                if (afterRemove.GetString("PrimaryInputMethod") != PlistStore.DefaultPrimaryInputMethod)
+                    throw new Exception("PrimaryInputMethod did not fall back to SmartCantonese after removing sole enabled .cin.");
+
+                // 6. Verify native KeyKeyPhraseHelper.dll CRUD, syllable validation, key-based deletion & export/import.
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(userDb, "\u4F60\u597D", "\u310B\u3127\u02C7") != 0)
+                    throw new Exception("KeyKeyPhrase_AddOrUpdate accepted mismatched syllable count.");
+
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(userDb, "\u6E2C\u8A66\u8A5E\u5F59", "\u3118\u311C\u02CB,\u3115\u02CB,\u3118\u02CA,\u310F\u3128\u311F\u02CB") == 0)
+                    throw new Exception("KeyKeyPhrase_AddOrUpdate failed.");
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(userDb, "\u4F60\u597D", "\u310B\u3127\u02C7,\u310F\u3120\u02C7") == 0)
+                    throw new Exception("KeyKeyPhrase_AddOrUpdate failed for second phrase.");
+
+                int count = PhraseNative.KeyKeyPhrase_GetCount(userDb);
+                if (count != 2)
+                    throw new Exception("Expected 2 user phrases, got " + count);
+
+                var pBuf = new StringBuilder(128);
+                var rBuf = new StringBuilder(256);
+                if (PhraseNative.KeyKeyPhrase_GetRow(userDb, 0, pBuf, pBuf.Capacity, rBuf, rBuf.Capacity) == 0)
+                    throw new Exception("KeyKeyPhrase_GetRow failed.");
+                if (pBuf.ToString() != "\u6E2C\u8A66\u8A5E\u5F59")
+                    throw new Exception("Phrase mismatch: " + pBuf);
+
+                if (PhraseNative.KeyKeyPhrase_DeleteRow(userDb, 0) == 0)
+                    throw new Exception("KeyKeyPhrase_DeleteRow failed.");
+                if (PhraseNative.KeyKeyPhrase_DeletePhrase(userDb, "\u4F60\u597D", "\u310B\u3127\u02C7,\u310F\u3120\u02C7") == 0)
+                    throw new Exception("KeyKeyPhrase_DeletePhrase failed.");
+                if (PhraseNative.KeyKeyPhrase_GetCount(userDb) != 0)
+                    throw new Exception("Expected 0 user phrases after key-based delete.");
+
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(userDb, "\u6E2C\u8A66\u8A5E\u5F59", "\u3118\u311C\u02CB,\u3115\u02CB,\u3118\u02CA,\u310F\u3128\u311F\u02CB") == 0)
+                    throw new Exception("KeyKeyPhrase_AddOrUpdate re-insert failed.");
+
+                string exportFile = Path.Combine(isolatedDir, "exported.txt");
+                if (PhraseNative.KeyKeyPhrase_ExportFile(userDb, exportFile) == 0 || !File.Exists(exportFile))
+                    throw new Exception("KeyKeyPhrase_ExportFile failed.");
+
+                if (PhraseNative.KeyKeyPhrase_DeletePhrase(userDb, "\u6E2C\u8A66\u8A5E\u5F59", "\u3118\u311C\u02CB,\u3115\u02CB,\u3118\u02CA,\u310F\u3128\u311F\u02CB") == 0)
+                    throw new Exception("KeyKeyPhrase_DeletePhrase failed on 4-char phrase.");
+                if (PhraseNative.KeyKeyPhrase_GetCount(userDb) != 0)
+                    throw new Exception("Expected 0 user phrases after delete.");
+
+                if (PhraseNative.KeyKeyPhrase_ImportFile(userDb, exportFile) == 0)
+                    throw new Exception("KeyKeyPhrase_ImportFile failed.");
+                if (PhraseNative.KeyKeyPhrase_GetCount(userDb) != 1)
+                    throw new Exception("Expected 1 user phrase after import.");
+
+                // 7. Verify McBopomofo/vChewing universal phrase import & Exclusion C-ABI CRUD
+                string mcFile = Path.Combine(isolatedDir, "mcbopomofo_import.txt");
+                File.WriteAllText(
+                    mcFile,
+                    "# format org.openvanilla.mcbopomofo.sorted\n" +
+                    "\u5C0F\u9EA5\u6CE8\u97F3 \u3112\u3127\u3120\u02C7-\u3107\u311E\u02CB-\u3113\u3128\u02CB-\u3127\u3123\n",
+                    new UTF8Encoding(false));
+                if (PhraseNative.KeyKeyPhrase_ImportFile(userDb, mcFile) == 0)
+                    throw new Exception("KeyKeyPhrase_ImportFile failed on McBopomofo data.txt format.");
+                if (PhraseNative.KeyKeyPhrase_GetCount(userDb) != 2)
+                    throw new Exception("Expected 2 user phrases after McBopomofo import.");
+
+                if (PhraseNative.KeyKeyPhrase_AddExclusion(userDb, "\u4F60\u597D", "\u310B\u3127\u02C7,\u310F\u3120\u02C7") == 0)
+                    throw new Exception("KeyKeyPhrase_AddExclusion failed.");
+                if (PhraseNative.KeyKeyPhrase_GetExclusionCount(userDb) != 1)
+                    throw new Exception("Expected 1 exclusion row.");
+                pBuf.Clear();
+                rBuf.Clear();
+                if (PhraseNative.KeyKeyPhrase_GetExclusionRow(userDb, 0, pBuf, pBuf.Capacity, rBuf, rBuf.Capacity) == 0 ||
+                    pBuf.ToString() != "\u4F60\u597D")
+                    throw new Exception("KeyKeyPhrase_GetExclusionRow mismatch.");
+                if (PhraseNative.KeyKeyPhrase_RemoveExclusion(userDb, "\u4F60\u597D", "\u310B\u3127\u02C7,\u310F\u3120\u02C7") == 0 ||
+                    PhraseNative.KeyKeyPhrase_GetExclusionCount(userDb) != 0)
+                    throw new Exception("KeyKeyPhrase_RemoveExclusion failed.");
+
+                // 8. Verify Cantonese phrase CRUD via PhraseBridge ("粵:m,goi,saai" and Yale "heung,gong")
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(userDb, "\u5514\u8A72\u6652", "\u7CB5:m,goi,saai") == 0)
+                    throw new Exception("KeyKeyPhrase_AddOrUpdate failed for Cantonese phrase.");
+                if (PhraseNative.KeyKeyPhrase_DeletePhrase(userDb, "\u5514\u8A72\u6652", "\u7CB5:m,goi,saai") == 0)
+                    throw new Exception("KeyKeyPhrase_DeletePhrase failed for Cantonese phrase.");
+
+                if (File.Exists(systemDb))
+                {
+                    string[] readings = PhraseNative.LookupReadingsForChar(systemDb, "\u597D");
+                    if (readings.Length == 0)
+                        throw new Exception("LookupReadingsForChar returned 0 readings for 好.");
+                    string[] cantoReadings = PhraseNative.LookupReadingsForChar(systemDb, "@CANTO:\u5514");
+                    if (cantoReadings.Length == 0 || !Array.Exists(cantoReadings, r => r == "\u7CB5:m"))
+                        throw new Exception("LookupReadingsForChar(@CANTO:唔) did not return 粵:m from system lexicon.");
+                    string[] yaleZan = PhraseNative.LookupReadingsForChar(systemDb, "@CANTO_SCHEME:Yale:\u771F");
+                    if (yaleZan.Length == 0 || !Array.Exists(yaleZan, r => r == "jan"))
+                        throw new Exception("LookupReadingsForChar(@CANTO_SCHEME:Yale:真) did not return 'jan'.");
+                    string cannedRaw = PhraseNative.LookupRawData(systemDb, "@CANNED:zh-HK", 32768);
+                    if (string.IsNullOrEmpty(cannedRaw) || cannedRaw.IndexOf('\x1F') < 0)
+                        throw new Exception("LookupRawData(@CANNED:zh-HK) did not return structured built-in symbol categories.");
+                }
+
+                // 9. Verify ResolveCanonicalRoamingAppData remains immune to transient USERPROFILE overrides
+                //    and WinFormsDpiHelper.NormalizeUiLanguage unifies locale tag parsing.
+                if (WinFormsDpiHelper.NormalizeUiLanguage("en-HK") != "en" ||
+                    WinFormsDpiHelper.NormalizeUiLanguage("en-GB") != "en" ||
+                    WinFormsDpiHelper.NormalizeUiLanguage("zh-SG") != "zh-CN" ||
+                    WinFormsDpiHelper.NormalizeUiLanguage("zh-Hans-CN") != "zh-CN" ||
+                    WinFormsDpiHelper.NormalizeUiLanguage("zh-Hant-HK") != "zh-HK")
+                {
+                    throw new Exception("WinFormsDpiHelper.NormalizeUiLanguage failed locale normalization assertions.");
+                }
+                string prevUserProf = Environment.GetEnvironmentVariable("USERPROFILE");
+                try
+                {
+                    Environment.SetEnvironmentVariable("USERPROFILE", isolatedDir);
+                    string canonicalRoaming = WinFormsDpiHelper.ResolveCanonicalRoamingAppData();
+                    if (string.IsNullOrWhiteSpace(canonicalRoaming) ||
+                        !Directory.Exists(canonicalRoaming) ||
+                        canonicalRoaming.StartsWith(isolatedDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new Exception("ResolveCanonicalRoamingAppData did not resolve canonical ProfileList Roaming directory: " + canonicalRoaming);
+                    }
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable("USERPROFILE", prevUserProf);
+                }
+
+                Console.WriteLine("KeyKeyPreferences self-test PASSED (3 locales x 6 DPI scales zero-clip layout, Module Management, Generic tab, UTF-8/Big5 .cin import/remove, PhraseBridge CRUD/import/export).");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("KeyKeyPreferences self-test FAILED: " + ex);
+                return 1;
+            }
+        }
+
+        private static int RunDumpUiPngs(string outDir)
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "KeyKeyPrefsPngDump_" + Process.GetCurrentProcess().Id);
+            try
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+                Directory.CreateDirectory(tempDir);
+                string systemDb = PlistStore.ResolveSystemDbPath();
+                using (var form = new PreferencesForm(tempDir, systemDb, false, "zh-HK", false, 1.5f))
+                {
+                    form.DumpUiAuditPngsForTest(outDir);
+                }
+                Console.WriteLine("Dumped Preferences 150%-DPI PNGs to: " + outDir);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("KeyKeyPreferences --dump-ui-pngs FAILED: " + ex);
+                return 1;
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+    }
+}

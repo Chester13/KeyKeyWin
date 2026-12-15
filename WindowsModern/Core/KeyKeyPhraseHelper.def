@@ -1,0 +1,14 @@
+LIBRARY KeyKeyPhraseHelper
+EXPORTS
+    KeyKeyPhrase_GetCount
+    KeyKeyPhrase_GetRow
+    KeyKeyPhrase_GetReadingsForChar
+    KeyKeyPhrase_AddOrUpdate
+    KeyKeyPhrase_DeleteRow
+    KeyKeyPhrase_DeletePhrase
+    KeyKeyPhrase_ImportFile
+    KeyKeyPhrase_ExportFile
+    KeyKeyPhrase_GetExclusionCount
+    KeyKeyPhrase_GetExclusionRow
+    KeyKeyPhrase_AddExclusion
+    KeyKeyPhrase_RemoveExclusion

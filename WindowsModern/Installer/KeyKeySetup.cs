@@ -1,0 +1,1902 @@
+//
+// KeyKeySetup.cs
+// Self-contained single-file Per-Monitor-DPI-V2 Windows 11 GUI Installer for KeyKeyWin.
+// - Launches asInvoker in the real desktop user's session so personalization writes to the user's
+//   own %APPDATA%\KeyKey and Win+Space activation takes effect live without sign-out.
+// - Spawns itself elevated (--elevated-worker) to extract its own embedded KeyKeyPayload.zip
+//   directly into Admin-protected <InstallDir>\.staging-<guid> (zero %TEMP% TOCTOU / CWE-377)
+//   with strict Zip-Slip path canonicalization (CWE-22), delegating canonical COM/TSF/ACL
+//   registration to Install-KeyKeyWin.ps1 with CreateNoWindow=true (zero console windows).
+//
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using KeyKeyPreferences;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("KeyKey for Windows 11 Setup")]
+[assembly: AssemblyDescription("KeyKey for Windows 11 Installer (x64 + x86 TSF + Cantonese & HK Suite)")]
+[assembly: AssemblyCompany("KeyKeyWin")]
+[assembly: AssemblyProduct("KeyKey for Windows 11")]
+[assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyInformationalVersion("1.0.0-win11-2026")]
+
+namespace KeyKeyInstaller
+{
+    internal static class KeyKeySetupProgram
+    {
+        private const string PayloadResourceName = "KeyKeyPayload.zip";
+        private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
+        private const string TipIdHk = "0C04:{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}";
+        private const string TipIdTw = "0404:{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}";
+
+        private static readonly Guid ClsidTfInputProcessorProfiles = new Guid("33C53A50-F456-4884-B049-85FD643ECFED");
+        private static readonly Guid ClsidKeyKeyTextService = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C101");
+        private static readonly Guid GuidKeyKeyProfile = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C102");
+        private static readonly Guid GuidTfcatTipKeyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31");
+
+        private const uint TfProfileTypeInputProcessor = 0x0001;
+        private const uint TfRipFlagFreeUnusedLibraries = 0x00000001;
+        private const uint TfIppmfForSession = 0x20000000;
+        private const uint TfIppmfEnableProfile = 0x00000001;
+        private const uint IlotUninstall = 0x00000001;
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct TF_INPUTPROCESSORPROFILE
+        {
+            public uint dwProfileType;
+            public ushort langid;
+            public Guid clsid;
+            public Guid guidProfile;
+            public Guid catid;
+            public IntPtr hklSubstitute;
+            public uint dwCaps;
+            public IntPtr hkl;
+            public uint dwFlags;
+        }
+
+        [ComImport]
+        [Guid("71C6E74C-0F28-11D8-A82A-00065B84435C")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface ITfInputProcessorProfileMgr
+        {
+            [PreserveSig]
+            int ActivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
+
+            [PreserveSig]
+            int DeactivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
+
+            [PreserveSig]
+            int GetProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, out TF_INPUTPROCESSORPROFILE pProfile);
+
+            [PreserveSig]
+            int EnumProfiles(ushort langid, out IntPtr ppEnum);
+
+            [PreserveSig]
+            int ReleaseInputProcessor(ref Guid rclsid, uint dwFlags);
+
+            [PreserveSig]
+            int RegisterProfile(
+                ref Guid rclsid,
+                ushort langid,
+                ref Guid guidProfile,
+                [MarshalAs(UnmanagedType.LPWStr)] string pchDesc,
+                uint cchDesc,
+                [MarshalAs(UnmanagedType.LPWStr)] string pchIconFile,
+                uint cchFile,
+                uint uIconIndex,
+                IntPtr hklsubstitute,
+                uint dwPreferredLayout,
+                int bEnabledByDefault,
+                uint dwFlags);
+
+            [PreserveSig]
+            int UnregisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, uint dwFlags);
+
+            [PreserveSig]
+            int GetActiveProfile(ref Guid catid, out TF_INPUTPROCESSORPROFILE pProfile);
+        }
+
+        [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            bool elevatedWorker = false;
+            bool quiet = false;
+            string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "KeyKeyWin");
+            string targetSid = "";
+            string targetAppData = "";
+            string errLogFile = "";
+            string selfTestDir = null;
+
+            for (int i = 0; i < args.Length; ++i)
+            {
+                string a = args[i];
+                if (string.Equals(a, "--elevated-worker", StringComparison.OrdinalIgnoreCase))
+                    elevatedWorker = true;
+                else if (string.Equals(a, "--quiet", StringComparison.OrdinalIgnoreCase) || string.Equals(a, "/S", StringComparison.OrdinalIgnoreCase))
+                    quiet = true;
+                else if (string.Equals(a, "--install-dir", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    installDir = args[++i];
+                else if (string.Equals(a, "--target-sid", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    targetSid = args[++i];
+                else if (string.Equals(a, "--target-appdata", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    targetAppData = args[++i];
+                else if (string.Equals(a, "--error-log", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    errLogFile = args[++i];
+                else if (string.Equals(a, "--self-test", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    selfTestDir = args[++i];
+            }
+
+            if (!string.IsNullOrEmpty(selfTestDir))
+            {
+                return RunSelfTest(selfTestDir);
+            }
+
+            if (elevatedWorker)
+            {
+                return RunElevatedWorker(installDir, targetSid, targetAppData, errLogFile);
+            }
+
+            string callerSid = "";
+            try { callerSid = WindowsIdentity.GetCurrent().User.Value; } catch { }
+            string callerAppData = WinFormsDpiHelper.ResolveCanonicalRoamingAppData();
+
+            if (quiet)
+            {
+                string errText;
+                int rc = LaunchElevatedInstall(installDir, callerSid, callerAppData, out errText);
+                if (rc == 0)
+                {
+                    if (!string.IsNullOrWhiteSpace(callerAppData))
+                    {
+                        try
+                        {
+                            EnsureSmartCantoneseDefaults(Path.Combine(callerAppData, "KeyKey"), null);
+                            PlistStore.SignalConfigReload();
+                        }
+                        catch
+                        {
+                        }
+                    }
+                    EnableUserTipInLiveSession();
+                }
+                else if (!string.IsNullOrWhiteSpace(errText))
+                {
+                    Console.Error.WriteLine(errText);
+                }
+                return rc;
+            }
+
+            using (var wizard = new SetupWizardForm(installDir, callerSid, callerAppData))
+            {
+                Application.Run(wizard);
+                return wizard.CompletedSuccessfully ? 0 : 1602;
+            }
+        }
+
+        private static bool IsAdministrator()
+        {
+            try
+            {
+                using (var id = WindowsIdentity.GetCurrent())
+                {
+                    return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static void ExtractEmbeddedPayloadSafe(string destinationDir)
+        {
+            string fullDest = Path.GetFullPath(destinationDir);
+            Directory.CreateDirectory(fullDest);
+            string fullDestPrefix = fullDest.EndsWith("\\", StringComparison.Ordinal) ? fullDest : (fullDest + "\\");
+
+            using (Stream resStream = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResourceName))
+            {
+                if (resStream == null)
+                {
+                    throw new InvalidOperationException("Embedded installer payload '" + PayloadResourceName + "' is missing.");
+                }
+                using (var archive = new ZipArchive(resStream, ZipArchiveMode.Read))
+                {
+                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.FullName)) continue;
+                        string normalized = entry.FullName.Replace('/', '\\');
+                        string targetPath = Path.GetFullPath(Path.Combine(fullDest, normalized));
+                        if (!targetPath.StartsWith(fullDestPrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidOperationException("Blocked unsafe zip entry path: " + entry.FullName);
+                        }
+                        if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                        {
+                            Directory.CreateDirectory(targetPath);
+                            continue;
+                        }
+                        string parent = Path.GetDirectoryName(targetPath);
+                        if (!string.IsNullOrEmpty(parent))
+                        {
+                            Directory.CreateDirectory(parent);
+                        }
+                        using (Stream src = entry.Open())
+                        using (var dst = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        {
+                            src.CopyTo(dst);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static int RunElevatedWorker(string installDir, string targetSid, string targetAppData, string errLogFile)
+        {
+            if (!IsAdministrator())
+            {
+                WriteErrLog(errLogFile, "Administrator privileges are required to register KeyKey TSF services.");
+                return 5;
+            }
+
+            string cleanInstallDir = Path.GetFullPath(installDir);
+            string stagingDir = Path.Combine(cleanInstallDir, ".staging-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(cleanInstallDir);
+                ExtractEmbeddedPayloadSafe(stagingDir);
+
+                string psScript = Path.Combine(stagingDir, "Install-KeyKeyWin.ps1");
+                if (!File.Exists(psScript))
+                {
+                    WriteErrLog(errLogFile, "Install-KeyKeyWin.ps1 was missing from embedded payload.");
+                    return 2;
+                }
+
+                var psArgs = new StringBuilder();
+                psArgs.Append("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ").Append(QuoteArg(psScript));
+                psArgs.Append(" -InstallDir ").Append(QuoteArg(cleanInstallDir));
+                psArgs.Append(" -NoElevate -SkipLanguageListUpdate");
+                if (!string.IsNullOrWhiteSpace(targetSid))
+                    psArgs.Append(" -TargetUserSid ").Append(QuoteArg(targetSid));
+                if (!string.IsNullOrWhiteSpace(targetAppData))
+                    psArgs.Append(" -TargetUserAppData ").Append(QuoteArg(targetAppData));
+
+                string psStdout;
+                string psStderr;
+                int rc = RunHiddenPowerShell(psArgs.ToString(), out psStdout, out psStderr);
+                if (rc != 0)
+                {
+                    string psMsg = !string.IsNullOrWhiteSpace(psStderr) ? psStderr : psStdout;
+                    WriteErrLog(errLogFile, string.IsNullOrWhiteSpace(psMsg) ? ("Install-KeyKeyWin.ps1 exited with code " + rc) : psMsg);
+                }
+                return rc;
+            }
+            catch (Exception ex)
+            {
+                WriteErrLog(errLogFile, ex.Message);
+                return 1;
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(stagingDir))
+                    {
+                        Directory.Delete(stagingDir, true);
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static void WriteErrLog(string path, string message)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            try { File.WriteAllText(path, message ?? "", new UTF8Encoding(false)); } catch { }
+        }
+
+        internal static int LaunchElevatedInstall(string installDir, string callerSid, string callerAppData, out string errorText)
+        {
+            errorText = "";
+            string selfExe = Assembly.GetExecutingAssembly().Location;
+            string errFile = Path.Combine(Path.GetTempPath(), "KeyKeySetup-err-" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                var sb = new StringBuilder();
+                sb.Append("--elevated-worker --install-dir ").Append(QuoteArg(installDir));
+                if (!string.IsNullOrWhiteSpace(callerSid)) sb.Append(" --target-sid ").Append(QuoteArg(callerSid));
+                if (!string.IsNullOrWhiteSpace(callerAppData)) sb.Append(" --target-appdata ").Append(QuoteArg(callerAppData));
+                sb.Append(" --error-log ").Append(QuoteArg(errFile));
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = selfExe,
+                    Arguments = sb.ToString(),
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null)
+                    {
+                        errorText = "Failed to start elevated setup worker.";
+                        return 1;
+                    }
+                    p.WaitForExit();
+                    if (p.ExitCode != 0 && File.Exists(errFile))
+                    {
+                        errorText = File.ReadAllText(errFile, Encoding.UTF8).Trim();
+                    }
+                    return p.ExitCode;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (ex.NativeErrorCode == 1223)
+                {
+                    errorText = "CANCELLED";
+                    return 1223;
+                }
+                errorText = ex.Message;
+                return 1;
+            }
+            finally
+            {
+                try { if (File.Exists(errFile)) File.Delete(errFile); } catch { }
+            }
+        }
+
+        private static void RunOnStaThread(Action action)
+        {
+            var t = new Thread(() =>
+            {
+                try { action(); } catch { }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            t.Join(5000);
+        }
+
+        internal static void EnableUserTipInLiveSession()
+        {
+            // Hot-swap KeyKey live in the non-elevated desktop user's session:
+            // 1. Query whether KeyKey is currently active, then deactivate + ILOT_UNINSTALL +
+            //    ITfInputProcessorProfileMgr::ReleaseInputProcessor(TF_RIP_FLAG_FREEUNUSEDLIBRARIES)
+            //    so already-open apps (Chrome, Edge, Notepad) unload the prior runtime's KeyKeyTSF DLL.
+            // 2. Re-register in WinUserLanguageList + input.dll and reactivate if KeyKey was active.
+            int activeLang = 0;
+            EventWaitHandle evictEvent = null;
+            try
+            {
+                try
+                {
+                    var evSec = new EventWaitHandleSecurity();
+                    var curUser = WindowsIdentity.GetCurrent().User;
+                    if (curUser != null)
+                    {
+                        evSec.AddAccessRule(new EventWaitHandleAccessRule(
+                            curUser, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+                    }
+                    evSec.AddAccessRule(new EventWaitHandleAccessRule(
+                        new SecurityIdentifier("S-1-15-2-1"), EventWaitHandleRights.Synchronize, AccessControlType.Allow));
+                    bool createdNew;
+                    evictEvent = new EventWaitHandle(
+                        true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent", out createdNew, evSec);
+                    evictEvent.Set();
+                }
+                catch
+                {
+                    try
+                    {
+                        evictEvent = new EventWaitHandle(
+                            true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent");
+                        evictEvent.Set();
+                    }
+                    catch { }
+                }
+
+                object hotSwapGate = new object();
+                int fallbackClaimed = 0;
+                int tipHkUninstalled = 0;
+                int tipTwUninstalled = 0;
+                RunOnStaThread(() =>
+                {
+                    object rawMgr = null;
+                    ITfInputProcessorProfileMgr profMgr = null;
+                    try
+                    {
+                        try
+                        {
+                            Type comType = Type.GetTypeFromCLSID(ClsidTfInputProcessorProfiles, false);
+                            if (comType != null)
+                            {
+                                rawMgr = Activator.CreateInstance(comType);
+                                profMgr = rawMgr as ITfInputProcessorProfileMgr;
+                            }
+                        }
+                        catch
+                        {
+                        }
+
+                        if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
+                        {
+                            return;
+                        }
+
+                        bool workerGateTaken = false;
+                        try
+                        {
+                            Monitor.TryEnter(hotSwapGate, 1000, ref workerGateTaken);
+                            if (!workerGateTaken || Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
+                            {
+                                return;
+                            }
+
+                            Guid clsid = ClsidKeyKeyTextService;
+                            Guid guidProfile = GuidKeyKeyProfile;
+                            if (profMgr != null)
+                            {
+                                Guid catKeyboard = GuidTfcatTipKeyboard;
+                                TF_INPUTPROCESSORPROFILE activeProf;
+                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                                if (profMgr.GetActiveProfile(ref catKeyboard, out activeProf) == 0 &&
+                                    activeProf.clsid == ClsidKeyKeyTextService &&
+                                    Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
+                                {
+                                    int detectedLang = (activeProf.langid == 0x0404 || activeProf.langid == 0x0C04)
+                                        ? (int)activeProf.langid
+                                        : 0x0C04;
+                                    Interlocked.Exchange(ref activeLang, detectedLang);
+                                }
+
+                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0C04, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
+                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0404, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
+                            }
+
+                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                            if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
+                            {
+                                try { InstallLayoutOrTip(TipIdHk, IlotUninstall); } catch { }
+                            }
+
+                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                            if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
+                            {
+                                try { InstallLayoutOrTip(TipIdTw, IlotUninstall); } catch { }
+                            }
+
+                            if (profMgr != null && Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
+                            {
+                                try { profMgr.ReleaseInputProcessor(ref clsid, TfRipFlagFreeUnusedLibraries); } catch { }
+                            }
+                        }
+                        finally
+                        {
+                            if (workerGateTaken)
+                            {
+                                Monitor.Exit(hotSwapGate);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        if (rawMgr != null)
+                        {
+                            try { Marshal.ReleaseComObject(rawMgr); } catch { }
+                        }
+                    }
+                });
+                Interlocked.Exchange(ref fallbackClaimed, 1);
+                bool fallbackGateTaken = false;
+                try
+                {
+                    Monitor.TryEnter(hotSwapGate, 1000, ref fallbackGateTaken);
+                    if (fallbackGateTaken)
+                    {
+                        if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
+                        {
+                            try { InstallLayoutOrTip(TipIdHk, IlotUninstall); } catch { }
+                        }
+                        if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
+                        {
+                            try { InstallLayoutOrTip(TipIdTw, IlotUninstall); } catch { }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (fallbackGateTaken)
+                    {
+                        Monitor.Exit(hotSwapGate);
+                    }
+                }
+
+                Thread.Sleep(120);
+            }
+            finally
+            {
+                if (evictEvent != null)
+                {
+                    try { evictEvent.Reset(); } catch { }
+                    try { evictEvent.Dispose(); } catch { }
+                }
+            }
+
+            string script =
+                "$ErrorActionPreference='SilentlyContinue';" +
+                "$tipHk='" + TipIdHk + "';$tipTw='" + TipIdTw + "';" +
+                "$stateKey='HKCU:\\Software\\KeyKeyWin';" +
+                "$existingMarker=$null;if(Test-Path $stateKey){$p=Get-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -EA SilentlyContinue;if($p -and $null -ne $p.AddedZhHkLanguageEntry){$existingMarker=[int]$p.AddedZhHkLanguageEntry}};" +
+                "$list=Get-WinUserLanguageList;$target=$tipHk;" +
+                "if($list){" +
+                "$zhHk=$list|Where-Object{$_.LanguageTag -match '^zh-(Hant-)?(HK|MO)$'}|Select-Object -First 1;" +
+                "$zhTw=$list|Where-Object{$_.LanguageTag -match '^zh-(Hant-)?TW$'}|Select-Object -First 1;" +
+                "if($zhHk){$target=$tipHk;if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhHk.InputMethodTips -contains $tipHk)){$zhHk.InputMethodTips.Add($tipHk)}}" +
+                "elseif($zhTw){$target=$tipTw;if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhTw.InputMethodTips -contains $tipTw)){$zhTw.InputMethodTips.Add($tipTw)}}" +
+                "else{$target=$tipHk;if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 1};$n=(New-WinUserLanguageList -Language 'zh-HK')[0];$n.InputMethodTips.Clear();$n.InputMethodTips.Add($tipHk);$list.Add($n)};" +
+                "Set-WinUserLanguageList -LanguageList $list -Force -WarningAction SilentlyContinue;" +
+                "};Write-Output $target";
+
+            string psStdout;
+            string psStderr;
+            RunHiddenPowerShell("-NoProfile -NonInteractive -Command " + QuoteArg(script), out psStdout, out psStderr);
+            string chosenTip = (!string.IsNullOrWhiteSpace(psStdout) && psStdout.Contains(TipIdTw)) ? TipIdTw : TipIdHk;
+            ushort chosenLangId = (chosenTip == TipIdTw) ? (ushort)0x0404 : (ushort)0x0C04;
+            try
+            {
+                InstallLayoutOrTip(chosenTip, 0);
+            }
+            catch
+            {
+            }
+
+            int detectedActiveLang = Interlocked.CompareExchange(ref activeLang, 0, 0);
+            if (detectedActiveLang != 0)
+            {
+                ushort targetLang = (detectedActiveLang == 0x0404 || detectedActiveLang == 0x0C04)
+                    ? (ushort)detectedActiveLang
+                    : chosenLangId;
+                RunOnStaThread(() =>
+                {
+                    object rawMgr = null;
+                    try
+                    {
+                        Type comType = Type.GetTypeFromCLSID(ClsidTfInputProcessorProfiles, false);
+                        if (comType != null)
+                        {
+                            rawMgr = Activator.CreateInstance(comType);
+                            var profMgr = rawMgr as ITfInputProcessorProfileMgr;
+                            if (profMgr != null)
+                            {
+                                Guid clsid = ClsidKeyKeyTextService;
+                                Guid guidProfile = GuidKeyKeyProfile;
+                                profMgr.ActivateProfile(
+                                    TfProfileTypeInputProcessor,
+                                    targetLang,
+                                    ref clsid,
+                                    ref guidProfile,
+                                    IntPtr.Zero,
+                                    TfIppmfForSession | TfIppmfEnableProfile);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                    finally
+                    {
+                        if (rawMgr != null)
+                        {
+                            try { Marshal.ReleaseComObject(rawMgr); } catch { }
+                        }
+                    }
+                });
+            }
+
+            try { PlistStore.SignalConfigReload(); } catch { }
+        }
+
+        internal static void EnsureSmartCantoneseDefaults(string userConfigDir, string optionalScheme)
+        {
+            if (string.IsNullOrWhiteSpace(userConfigDir))
+            {
+                return;
+            }
+            Directory.CreateDirectory(userConfigDir);
+            string cantoPath = PlistStore.PathForModule(userConfigDir, "SmartCantonese");
+            PlistDocument cantoDoc = PlistStore.Load(cantoPath);
+            if (!string.IsNullOrEmpty(optionalScheme))
+            {
+                cantoDoc.SetString("RomanizationScheme", optionalScheme);
+            }
+            // Strip legacy ShowCandidateListWithSpace residue and explicitly seed Space=next-page
+            // when unset (preserving any explicit user-saved true/false choice).
+            cantoDoc.Strings.Remove("ShowCandidateListWithSpace");
+            if (!cantoDoc.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey"))
+            {
+                cantoDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey", false);
+            }
+            PlistStore.SaveAtomic(cantoPath, cantoDoc);
+        }
+
+        internal static bool ValidateCinFile(string cinPath, out string errorMessage)
+        {
+            errorMessage = "";
+            if (string.IsNullOrWhiteSpace(cinPath))
+            {
+                return true;
+            }
+            if (!File.Exists(cinPath))
+            {
+                errorMessage = "Selected .cin file does not exist: " + cinPath;
+                return false;
+            }
+            CinTableInfo info;
+            string normalized;
+            if (!CinHelper.TryParseAndNormalize(cinPath, out info, out normalized, out errorMessage) || info == null)
+            {
+                if (string.IsNullOrWhiteSpace(errorMessage))
+                {
+                    errorMessage = "Invalid .cin input method table.";
+                }
+                return false;
+            }
+            return true;
+        }
+
+        internal static void ApplyUserPersonalization(
+            string userConfigDir,
+            string uiLanguage,
+            string primaryIm,
+            string cantoScheme,
+            string themeMode,
+            string customCinPath,
+            out string importedCinModuleId)
+        {
+            importedCinModuleId = null;
+            Directory.CreateDirectory(userConfigDir);
+
+            string generalPath = PlistStore.PathForModule(userConfigDir);
+            PlistDocument generalDoc = PlistStore.Load(generalPath);
+
+            if (!string.IsNullOrWhiteSpace(customCinPath))
+            {
+                if (!File.Exists(customCinPath))
+                {
+                    throw new FileNotFoundException("Selected custom .cin file was not found.", customCinPath);
+                }
+                CinTableInfo imported;
+                string err;
+                if (!CinHelper.InstallCinHeadless(userConfigDir, customCinPath, out imported, out err) || imported == null)
+                {
+                    throw new InvalidOperationException("Failed to import custom .cin table: " + (string.IsNullOrWhiteSpace(err) ? "Invalid .cin format." : err));
+                }
+                importedCinModuleId = imported.ModuleId;
+                generalDoc = PlistStore.Load(generalPath);
+            }
+
+            string effectivePrimary = !string.IsNullOrEmpty(importedCinModuleId) ? importedCinModuleId : primaryIm;
+            generalDoc.SetString("UiLanguage", uiLanguage);
+            generalDoc.SetString("PrimaryInputMethod", effectivePrimary);
+            generalDoc.SetString("Win11ThemeMode", themeMode);
+            if (!generalDoc.Strings.ContainsKey("ShouldUseNotifyWindow"))
+                generalDoc.SetBool("ShouldUseNotifyWindow", false);
+            if (!generalDoc.Strings.ContainsKey("ShouldPlaySoundOnTypingError"))
+                generalDoc.SetBool("ShouldPlaySoundOnTypingError", true);
+            if (!generalDoc.Strings.ContainsKey("OneKeyTriggerKey"))
+                generalDoc.SetString("OneKeyTriggerKey", "");
+
+            // Ensure chosen primary IM is never suppressed
+            var sup = generalDoc.GetArray("ModulesSuppressedFromUI");
+            sup.RemoveAll(x => string.Equals(x, effectivePrimary, StringComparison.Ordinal));
+            generalDoc.SetArray("ModulesSuppressedFromUI", sup);
+
+            PlistStore.SaveAtomic(generalPath, generalDoc);
+
+            EnsureSmartCantoneseDefaults(userConfigDir, cantoScheme);
+
+            PlistStore.SignalConfigReload();
+        }
+
+        internal static bool HasExistingInstallation()
+        {
+            try
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey k = baseKey.OpenSubKey(UninstallRegPath, false))
+                {
+                    if (k != null)
+                    {
+                        string activeRt = k.GetValue("ActiveRuntimeDir") as string;
+                        return !string.IsNullOrWhiteSpace(activeRt);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        internal static string ResolveInstalledPreferencesExe(string fallbackInstallDir)
+        {
+            try
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey k = baseKey.OpenSubKey(UninstallRegPath, false))
+                {
+                    if (k != null)
+                    {
+                        string activeRt = k.GetValue("ActiveRuntimeDir") as string;
+                        if (!string.IsNullOrWhiteSpace(activeRt))
+                        {
+                            string candidate = Path.Combine(activeRt, "KeyKeyPreferences.exe");
+                            if (File.Exists(candidate)) return candidate;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            if (!string.IsNullOrWhiteSpace(fallbackInstallDir) && Directory.Exists(fallbackInstallDir))
+            {
+                string[] dirs = Directory.GetDirectories(fallbackInstallDir, "runtime-*");
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                for (int i = dirs.Length - 1; i >= 0; --i)
+                {
+                    string candidate = Path.Combine(dirs[i], "KeyKeyPreferences.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            return null;
+        }
+
+        private static int RunHiddenPowerShell(string arguments, out string stdoutOut, out string stderrOut)
+        {
+            stdoutOut = "";
+            stderrOut = "";
+            string psExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+            if (!File.Exists(psExe)) psExe = "powershell.exe";
+            var psi = new ProcessStartInfo
+            {
+                FileName = psExe,
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
+            };
+            using (Process p = Process.Start(psi))
+            {
+                if (p == null) return 1;
+                Task<string> stderrTask = p.StandardError.ReadToEndAsync();
+                string stdout = p.StandardOutput.ReadToEnd();
+                p.WaitForExit();
+                string stderr = stderrTask.GetAwaiter().GetResult();
+                stdoutOut = (stdout ?? "").Trim();
+                stderrOut = (stderr ?? "").Trim();
+                return p.ExitCode;
+            }
+        }
+
+        internal static string QuoteArg(string val)
+        {
+            if (string.IsNullOrEmpty(val)) return "\"\"";
+            var sb = new StringBuilder();
+            sb.Append('"');
+            int backslashes = 0;
+            for (int i = 0; i < val.Length; ++i)
+            {
+                char ch = val[i];
+                if (ch == '\\')
+                {
+                    backslashes++;
+                }
+                else if (ch == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(ch);
+                }
+            }
+            if (backslashes > 0)
+            {
+                sb.Append('\\', backslashes * 2);
+            }
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        private static int RunSelfTest(string isolatedDir)
+        {
+            try
+            {
+                if (Directory.Exists(isolatedDir)) Directory.Delete(isolatedDir, true);
+                Directory.CreateDirectory(isolatedDir);
+
+                // 1. Verify embedded KeyKeyPayload.zip extraction & required bundle files
+                string extractDir = Path.Combine(isolatedDir, "payload");
+                ExtractEmbeddedPayloadSafe(extractDir);
+                string[] required = new[]
+                {
+                    "KeyKeyTSF64.dll",
+                    "KeyKeyTSF32.dll",
+                    "KeyKeyPhraseHelper.dll",
+                    "KeyKeyPreferences.exe",
+                    "KeyKeyUninstall.exe",
+                    @"Databases\KeyKeyLexicon.klm",
+                    "Install-KeyKeyWin.ps1",
+                    "Uninstall-KeyKeyWin.ps1",
+                    "LICENSE.txt",
+                    "THIRD_PARTY_NOTICES.md"
+                };
+                foreach (string rel in required)
+                {
+                    string fp = Path.Combine(extractDir, rel);
+                    if (!File.Exists(fp) || new FileInfo(fp).Length <= 0)
+                        throw new Exception("Embedded payload missing required file: " + rel);
+                }
+                if (File.Exists(Path.Combine(extractDir, @"Databases\KeyKey.db")))
+                    throw new Exception("Embedded payload should be slim .klm-only (found KeyKey.db).");
+
+                // 2. Verify trilingual wizard instantiation across zh-HK, zh-CN, en + sandbox Enter safety
+                //    + recursive zero-clip layout verification across live DPI and simulated 100%..200% scales.
+                float?[] dpiScales = new float?[] { null, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
+                foreach (string loc in new[] { "zh-HK", "zh-CN", "en" })
+                {
+                    for (int si = 0; si < dpiScales.Length; ++si)
+                    {
+                        using (var wiz = new SetupWizardForm(isolatedDir, "S-1-5-21-0", isolatedDir, loc, dpiScales[si]))
+                        {
+                            if (wiz.Text.Length == 0) throw new Exception("Empty setup wizard title for " + loc);
+                            if (!wiz.IsSandboxMultilineAcceptsReturnForTest())
+                                throw new Exception("Setup sandbox TextBox must be Multiline + AcceptsReturn (" + loc + ").");
+                            wiz.VerifyAllStepsLayoutForTest();
+                        }
+                    }
+                }
+
+                // 2b. Verify Win32 QuoteArg escapes trailing backslashes cleanly
+                if (QuoteArg(@"C:\Program Files\KeyKeyWin\") != "\"C:\\Program Files\\KeyKeyWin\\\\\"")
+                    throw new Exception("Setup QuoteArg failed to escape trailing backslash: " + QuoteArg(@"C:\Program Files\KeyKeyWin\"));
+
+                // 3. Verify personalization + custom .cin pre-import into isolated user dir (and strict rejection on invalid .cin)
+                string userCfgDir = Path.Combine(isolatedDir, "user_keykey");
+                string badCin = Path.Combine(isolatedDir, "Broken.cin");
+                File.WriteAllText(badCin, "%gen_inp\n%ename Broken\n", new UTF8Encoding(false));
+                string badCinErr;
+                if (ValidateCinFile(badCin, out badCinErr))
+                    throw new Exception("ValidateCinFile unexpectedly accepted .cin with zero %chardef entries.");
+                bool badCinThrew = false;
+                try
+                {
+                    string unusedId;
+                    ApplyUserPersonalization(userCfgDir, "zh-HK", "SmartCantonese", "Yale", "Classic", badCin, out unusedId);
+                }
+                catch (InvalidOperationException)
+                {
+                    badCinThrew = true;
+                }
+                if (!badCinThrew)
+                    throw new Exception("ApplyUserPersonalization silently swallowed invalid .cin error instead of throwing.");
+                string sampleCin = Path.Combine(isolatedDir, "MyHK.cin");
+                File.WriteAllText(
+                    sampleCin,
+                    "%gen_inp\n%ename MyHK\n%cname \u9999\u6E2F\u81EA\u8A02\n%selkey 123456789\n%keyname begin\na \u65E5\n%keyname end\n%chardef begin\na \u65E5\n%chardef end\n",
+                    new UTF8Encoding(false));
+
+                string importedId;
+                ApplyUserPersonalization(userCfgDir, "zh-HK", "SmartCantonese", "Yale", "Classic", sampleCin, out importedId);
+                if (importedId != "Generic-MyHK-cin")
+                    throw new Exception("Setup personalization failed to import custom .cin: " + importedId);
+
+                PlistDocument genDoc = PlistStore.Load(PlistStore.PathForModule(userCfgDir));
+                if (genDoc.GetString("PrimaryInputMethod") != "Generic-MyHK-cin" ||
+                    genDoc.GetString("Win11ThemeMode") != "Classic" ||
+                    genDoc.GetString("UiLanguage") != "zh-HK" ||
+                    genDoc.GetString("OneKeyTriggerKey", "BAD") != "")
+                    throw new Exception("Personalization plist values mismatch.");
+
+                PlistDocument myHkDoc = PlistStore.Load(PlistStore.PathForModule(userCfgDir, "Generic-MyHK-cin"));
+                if (!myHkDoc.GetBool("ComposeWhileTyping", false) ||
+                    myHkDoc.GetInt("MaximumRadicalLength", 0) != 20)
+                    throw new Exception("Imported custom .cin plist did not default ComposeWhileTyping=true and MaximumRadicalLength=20.");
+
+                PlistDocument cantoDoc = PlistStore.Load(PlistStore.PathForModule(userCfgDir, "SmartCantonese"));
+                if (cantoDoc.GetString("RomanizationScheme") != "Yale" ||
+                    cantoDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false)
+                    throw new Exception("SmartCantonese personalization did not persist Yale and UseSpaceAsFirstCandidateSelectionKey=false.");
+
+                // 3b. Verify TF_INPUTPROCESSORPROFILE struct marshaling size matches Windows SDK msctf.h
+                int expectedProfileSize = (IntPtr.Size == 8) ? 88 : 68;
+                int actualProfileSize = Marshal.SizeOf(typeof(TF_INPUTPROCESSORPROFILE));
+                if (actualProfileSize != expectedProfileSize)
+                    throw new Exception("TF_INPUTPROCESSORPROFILE size mismatch: expected " + expectedProfileSize + ", got " + actualProfileSize);
+
+                // 3c. Verify EnsureSmartCantoneseDefaults strips legacy ShowCandidateListWithSpace, seeds false when absent
+                //     even for non-Cantonese primary IMs, and preserves an explicit user-saved true value.
+                string legacyDir = Path.Combine(isolatedDir, "user_legacy_canto");
+                Directory.CreateDirectory(legacyDir);
+                string legacyCantoPath = PlistStore.PathForModule(legacyDir, "SmartCantonese");
+                PlistDocument legacySeed = new PlistDocument();
+                legacySeed.SetBool("ShowCandidateListWithSpace", true);
+                PlistStore.SaveAtomic(legacyCantoPath, legacySeed);
+                string unusedLegacy;
+                ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
+                PlistDocument legacyAfter = PlistStore.Load(legacyCantoPath);
+                if (legacyAfter.Strings.ContainsKey("ShowCandidateListWithSpace") ||
+                    !legacyAfter.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey") ||
+                    legacyAfter.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false)
+                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed UseSpaceAsFirstCandidateSelectionKey=false.");
+
+                legacyAfter.SetBool("UseSpaceAsFirstCandidateSelectionKey", true);
+                PlistStore.SaveAtomic(legacyCantoPath, legacyAfter);
+                ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
+                PlistDocument legacyPreserved = PlistStore.Load(legacyCantoPath);
+                if (!legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", false))
+                    throw new Exception("EnsureSmartCantoneseDefaults overwrote explicit user UseSpaceAsFirstCandidateSelectionKey=true.");
+
+                // 4. Verify Quick 3 & Cangjie 3 primary-IM personalization
+                string q3Dir = Path.Combine(isolatedDir, "user_quick3");
+                string unusedQ3;
+                ApplyUserPersonalization(q3Dir, "zh-HK", "Generic-simplex-cin", "", "Auto", "", out unusedQ3);
+                if (PlistStore.Load(PlistStore.PathForModule(q3Dir)).GetString("PrimaryInputMethod") != "Generic-simplex-cin")
+                    throw new Exception("Quick 3 personalization did not set PrimaryInputMethod=Generic-simplex-cin.");
+
+                string cj3Dir = Path.Combine(isolatedDir, "user_cj3");
+                string unusedCj3;
+                ApplyUserPersonalization(cj3Dir, "zh-HK", "Generic-cj-cin", "", "Auto", "", out unusedCj3);
+                if (PlistStore.Load(PlistStore.PathForModule(cj3Dir)).GetString("PrimaryInputMethod") != "Generic-cj-cin")
+                    throw new Exception("Cangjie 3 personalization did not set PrimaryInputMethod=Generic-cj-cin.");
+
+                Directory.Delete(isolatedDir, true);
+                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip layout, HK personalization & .cin pre-import).");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("KeyKeyWin-Setup self-test FAILED: " + ex);
+                return 1;
+            }
+        }
+
+        private sealed class GradientBannerTablePanel : TableLayoutPanel
+        {
+            public GradientBannerTablePanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                Rectangle r = ClientRectangle;
+                if (r.Width <= 0 || r.Height <= 0)
+                {
+                    base.OnPaintBackground(e);
+                    return;
+                }
+                using (var br = new LinearGradientBrush(new Point(0, 0), new Point(r.Width, r.Height),
+                    Color.FromArgb(91, 33, 148), Color.FromArgb(59, 17, 102)))
+                {
+                    e.Graphics.FillRectangle(br, r);
+                }
+            }
+        }
+
+        private sealed class SetupWizardForm : SimulatedTestAwareForm
+        {
+            private readonly string _installDir;
+            private readonly string _callerSid;
+            private readonly string _callerAppData;
+            private readonly float? _testDpiScale;
+            private readonly WinFormsDpiHelper.DpiFontBag _fonts = new WinFormsDpiHelper.DpiFontBag();
+            private float _scale;
+            private string _lang;
+            private int _step;
+            private bool _installing;
+            private bool _wasUpgrade;
+
+            private Icon _appIcon;
+            private Bitmap _heroEmblem;
+            private PictureBox _picEmblem;
+
+            private Label _lblBannerTitle;
+            private Label _lblBannerSub;
+            private ComboBox _cmbLang;
+            private Panel _contentHost;
+            private Button _btnBack;
+            private Button _btnNext;
+            private Button _btnCancel;
+
+            // Step 1
+            private Panel _stepWelcome;
+            private Label _lblWelcomeLead;
+            private TextBox _txtLicense;
+            private LinkLabel _lnkWelcomeCredit;
+
+            // Step 2
+            private Panel _stepPersonalize;
+            private GroupBox _grpIm;
+            private RadioButton _rbYale;
+            private RadioButton _rbJyutping;
+            private RadioButton _rbQuick5;
+            private RadioButton _rbCj5;
+            private RadioButton _rbQuick3;
+            private RadioButton _rbCj3;
+            private RadioButton _rbStroke5;
+            private RadioButton _rbBpmf;
+            private GroupBox _grpTheme;
+            private RadioButton _rbThemeAuto;
+            private RadioButton _rbThemeClassic;
+            private GroupBox _grpCin;
+            private TextBox _txtCinPath;
+            private Button _btnBrowseCin;
+
+            // Step 3
+            private Panel _stepProgress;
+            private Label _lblProgressMsg;
+            private ProgressBar _progressBar;
+
+            // Step 4
+            private Panel _stepFinish;
+            private Label _lblFinishTitle;
+            private Label _lblFinishGuide;
+            private GroupBox _grpSandbox;
+            private TextBox _txtSandbox;
+            private CheckBox _chkOpenPrefs;
+            private LinkLabel _lnkFinishCredit;
+
+            public bool CompletedSuccessfully { get; private set; }
+
+            public SetupWizardForm(string installDir, string callerSid, string callerAppData, string forceLang = null, float? testDpiScale = null)
+                : base(testDpiScale.HasValue)
+            {
+                _installDir = installDir;
+                _callerSid = callerSid;
+                _callerAppData = callerAppData;
+                _testDpiScale = testDpiScale;
+                _lang = !string.IsNullOrEmpty(forceLang) ? forceLang : DetectInitialLanguage();
+
+                InitializeUi();
+                ApplyLocalization();
+                ShowStep(0);
+            }
+
+            private int S(int px96) { return WinFormsDpiHelper.Scale(px96, _scale); }
+            private Size SSize(int w96, int h96) { return WinFormsDpiHelper.ScaleSize(w96, h96, _scale); }
+            private Padding SPad(int l, int t, int r, int b) { return WinFormsDpiHelper.ScalePadding(l, t, r, b, _scale); }
+            private Font F(float sizePt, FontStyle style = FontStyle.Regular) { return _fonts.Create("Microsoft JhengHei UI", sizePt, _scale, style); }
+
+            private void RefreshBannerEmblem()
+            {
+                if (_picEmblem == null) return;
+                Bitmap next = RenderEmblem(Math.Max(32, S(52)));
+                Bitmap prev = _heroEmblem;
+                _heroEmblem = next;
+                _picEmblem.Size = SSize(52, 52);
+                _picEmblem.Image = next;
+                if (prev != null) prev.Dispose();
+            }
+
+            protected override void OnDpiChanged(DpiChangedEventArgs e)
+            {
+                base.OnDpiChanged(e);
+                if (_testDpiScale.HasValue) return;
+                WinFormsDpiHelper.HandleFormDpiChanged(this, e, ref _scale, _fonts, 0, 0, () =>
+                {
+                    RefreshBannerEmblem();
+                    WinFormsDpiHelper.FitComboBoxWidth(_cmbLang, _scale, 148, 260, Font);
+                });
+            }
+
+            private static string DetectInitialLanguage()
+            {
+                string ui = CultureInfo.CurrentUICulture.Name;
+                if (ui.StartsWith("zh-CN", StringComparison.OrdinalIgnoreCase) || ui.StartsWith("zh-SG", StringComparison.OrdinalIgnoreCase) || ui.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase))
+                    return "zh-CN";
+                if (ui.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                    return "zh-HK";
+                return "zh-HK"; // Hong Kong spiritual successor default
+            }
+
+            private string T(string hk, string cn, string en)
+            {
+                if (_lang == "en") return en;
+                if (_lang == "zh-CN") return cn;
+                return hk;
+            }
+
+            private static Bitmap RenderEmblem(int px)
+            {
+                var bmp = new Bitmap(px, px, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(Color.Transparent);
+                    float s = px;
+                    var outer = new RectangleF(s * 0.04f, s * 0.04f, s * 0.92f, s * 0.92f);
+                    using (var p = Rounded(outer, s * 0.22f))
+                    using (var br = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
+                        g.FillPath(br, p);
+                    using (var font = new Font("Segoe UI", s * 0.56f, FontStyle.Bold, GraphicsUnit.Pixel))
+                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    using (var fg = new SolidBrush(Color.FromArgb(88, 28, 135)))
+                        g.DrawString("K", font, fg, new RectangleF(0, s * 0.02f, s, s), sf);
+                }
+                return bmp;
+            }
+
+            private static GraphicsPath Rounded(RectangleF r, float radius)
+            {
+                float d = Math.Min(radius * 2f, Math.Min(r.Width, r.Height));
+                var p = new GraphicsPath();
+                p.AddArc(r.Left, r.Top, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
+            }
+
+            private void InitializeUi()
+            {
+                AutoScaleMode = AutoScaleMode.None;
+                _scale = WinFormsDpiHelper.GetDpiScale(this, _testDpiScale);
+                Font = F(9.5f);
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                MaximizeBox = false;
+                StartPosition = FormStartPosition.CenterScreen;
+                ClientSize = WinFormsDpiHelper.ClampClientSizeToWorkingArea(this, SSize(700, 568), _scale, _testDpiScale.HasValue);
+                BackColor = Color.FromArgb(248, 250, 252);
+
+                _appIcon = WinFormsDpiHelper.LoadAppIcon(typeof(WinFormsDpiHelper).Assembly);
+                if (_appIcon != null) Icon = _appIcon;
+
+                var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0), Padding = new Padding(0) };
+                root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+                root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+                // Royal-plum hero banner (intrinsic AutoSize — never clips title or subtitle at any DPI)
+                var bannerGrid = new GradientBannerTablePanel
+                {
+                    Dock = DockStyle.Fill,
+                    AutoSize = true,
+                    ColumnCount = 3,
+                    RowCount = 1,
+                    Margin = new Padding(0),
+                    Padding = SPad(18, 14, 18, 14)
+                };
+                bannerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                bannerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                bannerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                bannerGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+                _heroEmblem = RenderEmblem(Math.Max(32, S(52)));
+                _picEmblem = new PictureBox
+                {
+                    Image = _heroEmblem,
+                    Size = SSize(52, 52),
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    BackColor = Color.Transparent,
+                    Anchor = AnchorStyles.Left,
+                    Margin = SPad(0, 2, 14, 2)
+                };
+                bannerGrid.Controls.Add(_picEmblem, 0, 0);
+
+                var titleStack = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    AutoSize = true,
+                    ColumnCount = 1,
+                    RowCount = 2,
+                    BackColor = Color.Transparent,
+                    Margin = new Padding(0),
+                    Padding = new Padding(0)
+                };
+                titleStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                titleStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _lblBannerTitle = new Label
+                {
+                    Font = F(13.5f, FontStyle.Bold),
+                    ForeColor = Color.White,
+                    AutoSize = true,
+                    UseMnemonic = false,
+                    Dock = DockStyle.Fill,
+                    BackColor = Color.Transparent,
+                    Margin = SPad(0, 0, 10, 3)
+                };
+                _lblBannerSub = new Label
+                {
+                    Font = F(9.25f),
+                    ForeColor = Color.FromArgb(228, 214, 245),
+                    AutoSize = true,
+                    UseMnemonic = false,
+                    Dock = DockStyle.Fill,
+                    BackColor = Color.Transparent,
+                    Margin = SPad(0, 0, 10, 0)
+                };
+                titleStack.Controls.Add(_lblBannerTitle, 0, 0);
+                titleStack.Controls.Add(_lblBannerSub, 0, 1);
+                bannerGrid.Controls.Add(titleStack, 1, 0);
+
+                _cmbLang = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Anchor = AnchorStyles.Right,
+                    Margin = SPad(8, 0, 0, 0)
+                };
+                _cmbLang.Items.AddRange(new object[]
+                {
+                    new KeyValuePair<string, string>("zh-HK", "繁體中文 (香港)"),
+                    new KeyValuePair<string, string>("zh-CN", "简体中文"),
+                    new KeyValuePair<string, string>("en", "English")
+                });
+                _cmbLang.DisplayMember = "Value";
+                SelectLangCombo(_lang);
+                _cmbLang.SelectedIndexChanged += (s, e) =>
+                {
+                    if (_cmbLang.SelectedItem is KeyValuePair<string, string>)
+                    {
+                        _lang = ((KeyValuePair<string, string>)_cmbLang.SelectedItem).Key;
+                        ApplyLocalization();
+                    }
+                };
+                bannerGrid.Controls.Add(_cmbLang, 2, 0);
+                root.Controls.Add(bannerGrid, 0, 0);
+
+                // Content host
+                _contentHost = new Panel { Dock = DockStyle.Fill, Padding = SPad(20, 14, 20, 10), BackColor = Color.FromArgb(248, 250, 252) };
+                BuildSteps();
+                root.Controls.Add(_contentHost, 0, 1);
+
+                // Footer bar
+                var footer = new Panel { Dock = DockStyle.Fill, AutoSize = true, BackColor = Color.FromArgb(241, 245, 249), Padding = SPad(18, 10, 18, 12) };
+                footer.Paint += (s, e) =>
+                {
+                    using (var pen = new Pen(Color.FromArgb(216, 222, 232)))
+                        e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+                };
+                var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false };
+                _btnCancel = new Button { AutoSize = true, MinimumSize = SSize(96, 34), Padding = SPad(10, 2, 10, 2), Margin = SPad(6, 0, 0, 0) };
+                _btnNext = new Button { AutoSize = true, MinimumSize = SSize(116, 34), Padding = SPad(12, 2, 12, 2), Margin = SPad(6, 0, 0, 0) };
+                _btnBack = new Button { AutoSize = true, MinimumSize = SSize(96, 34), Padding = SPad(10, 2, 10, 2), Margin = new Padding(0) };
+
+                _btnCancel.Click += (s, e) => { if (!_installing) Close(); };
+                _btnBack.Click += (s, e) => { if (_step > 0 && !_installing) ShowStep(_step - 1); };
+                _btnNext.Click += OnNextClicked;
+
+                btnBar.Controls.Add(_btnCancel);
+                btnBar.Controls.Add(_btnNext);
+                btnBar.Controls.Add(_btnBack);
+                footer.Controls.Add(btnBar);
+                root.Controls.Add(footer, 0, 2);
+
+                AcceptButton = _btnNext;
+                CancelButton = _btnCancel;
+                Controls.Add(root);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbLang, _scale, 148, 260, Font);
+            }
+
+            private void SelectLangCombo(string key)
+            {
+                for (int i = 0; i < _cmbLang.Items.Count; ++i)
+                {
+                    if (_cmbLang.Items[i] is KeyValuePair<string, string> && ((KeyValuePair<string, string>)_cmbLang.Items[i]).Key == key)
+                    {
+                        _cmbLang.SelectedIndex = i;
+                        return;
+                    }
+                }
+            }
+
+            private LinkLabel CreateAuthorCreditLink(Padding margin)
+            {
+                var lnk = new LinkLabel
+                {
+                    LinkColor = Color.FromArgb(109, 40, 217),
+                    ActiveLinkColor = Color.FromArgb(88, 28, 135),
+                    VisitedLinkColor = Color.FromArgb(109, 40, 217),
+                    ForeColor = Color.FromArgb(71, 85, 105),
+                    AutoSize = true,
+                    UseMnemonic = false,
+                    Dock = DockStyle.Fill,
+                    Margin = margin
+                };
+                lnk.LinkClicked += (s, e) =>
+                {
+                    string url = e.Link != null ? (e.Link.LinkData as string) : null;
+                    if (!string.IsNullOrEmpty(url))
+                    {
+                        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                        catch { }
+                    }
+                };
+                return lnk;
+            }
+
+            private void UpdateAuthorCreditLink(LinkLabel lnk)
+            {
+                if (lnk == null) return;
+                string prefix = T(
+                    "KeyKeyWin 由 Keith Li 創作，歡迎於 ",
+                    "KeyKeyWin 由 Keith Li 创作，欢迎在 ",
+                    "KeyKeyWin created by Keith Li, follow me on ");
+                string linkedInDisplay = "LinkedIn";
+                string mid = T(" 或 ", " 或 ", " or ");
+                string siteDisplay = "keithli.com";
+                string suffix = T(" 追蹤我", " 关注我", "");
+                lnk.Text = prefix + linkedInDisplay + mid + siteDisplay + suffix;
+                lnk.Links.Clear();
+                lnk.Links.Add(prefix.Length, linkedInDisplay.Length, "https://www.linkedin.com/in/keithlihk/");
+                lnk.Links.Add(prefix.Length + linkedInDisplay.Length + mid.Length, siteDisplay.Length, "https://keithli.com/");
+            }
+
+            private void BuildSteps()
+            {
+                // Step 0: Welcome & License
+                _stepWelcome = new Panel { Dock = DockStyle.Fill };
+                var wGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+                wGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                wGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                wGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+                wGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _lblWelcomeLead = new Label { AutoSize = true, UseMnemonic = false, Dock = DockStyle.Fill, Margin = SPad(0, 0, 0, 10) };
+                _txtLicense = new TextBox
+                {
+                    Dock = DockStyle.Fill,
+                    Multiline = true,
+                    ReadOnly = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    BackColor = Color.White,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Font = F(9.5f)
+                };
+                _lnkWelcomeCredit = CreateAuthorCreditLink(SPad(0, 8, 0, 0));
+                wGrid.Controls.Add(_lblWelcomeLead, 0, 0);
+                wGrid.Controls.Add(_txtLicense, 0, 1);
+                wGrid.Controls.Add(_lnkWelcomeCredit, 0, 2);
+                _stepWelcome.Controls.Add(wGrid);
+
+                // Step 1: HK Personalize
+                _stepPersonalize = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+                var pStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3 };
+                pStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                pStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                pStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                pStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+                _grpIm = new WinFormsDpiHelper.WidthAwareGroupBox { Dock = DockStyle.Top, AutoSize = true, Padding = SPad(12, 8, 12, 10), Margin = SPad(0, 0, 0, 10) };
+                var imGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 4 };
+                imGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+                imGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+                imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _rbYale = new RadioButton { AutoSize = true, Checked = true, Margin = SPad(4, 3, 8, 3) };
+                _rbJyutping = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                _rbQuick5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                _rbCj5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                _rbQuick3 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                _rbCj3 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                _rbStroke5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                _rbBpmf = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                imGrid.Controls.Add(_rbYale, 0, 0);
+                imGrid.Controls.Add(_rbJyutping, 1, 0);
+                imGrid.Controls.Add(_rbQuick5, 0, 1);
+                imGrid.Controls.Add(_rbCj5, 1, 1);
+                imGrid.Controls.Add(_rbQuick3, 0, 2);
+                imGrid.Controls.Add(_rbCj3, 1, 2);
+                imGrid.Controls.Add(_rbStroke5, 0, 3);
+                imGrid.Controls.Add(_rbBpmf, 1, 3);
+                _grpIm.Controls.Add(imGrid);
+                pStack.Controls.Add(_grpIm, 0, 0);
+
+                _grpTheme = new WinFormsDpiHelper.WidthAwareGroupBox { Dock = DockStyle.Top, AutoSize = true, Padding = SPad(12, 8, 12, 10), Margin = SPad(0, 0, 0, 10) };
+                var thStack = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2 };
+                thStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                thStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                thStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _rbThemeAuto = new RadioButton { AutoSize = true, Checked = true, Margin = SPad(4, 4, 8, 4) };
+                _rbThemeClassic = new RadioButton { AutoSize = true, Margin = SPad(4, 4, 8, 4) };
+                thStack.Controls.Add(_rbThemeAuto, 0, 0);
+                thStack.Controls.Add(_rbThemeClassic, 0, 1);
+                _grpTheme.Controls.Add(thStack);
+                pStack.Controls.Add(_grpTheme, 0, 1);
+
+                _grpCin = new WinFormsDpiHelper.WidthAwareGroupBox { Dock = DockStyle.Top, AutoSize = true, Padding = SPad(12, 8, 12, 12), Margin = SPad(0, 0, 0, 4) };
+                var cinGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1 };
+                cinGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                cinGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                cinGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _txtCinPath = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, Margin = SPad(4, 5, 8, 4) };
+                _btnBrowseCin = new Button { AutoSize = true, MinimumSize = SSize(132, 30), Padding = SPad(8, 2, 8, 2) };
+                _btnBrowseCin.Click += (s, e) =>
+                {
+                    using (var ofd = new OpenFileDialog { Filter = "CIN Input Method Tables (*.cin)|*.cin|All Files (*.*)|*.*" })
+                    {
+                        if (ofd.ShowDialog(this) == DialogResult.OK)
+                        {
+                            _txtCinPath.Text = ofd.FileName;
+                        }
+                    }
+                };
+                cinGrid.Controls.Add(_txtCinPath, 0, 0);
+                cinGrid.Controls.Add(_btnBrowseCin, 1, 0);
+                _grpCin.Controls.Add(cinGrid);
+                pStack.Controls.Add(_grpCin, 0, 2);
+                _stepPersonalize.Controls.Add(pStack);
+
+                // Step 2: Installing Progress
+                _stepProgress = new Panel { Dock = DockStyle.Fill };
+                var progStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, Padding = SPad(0, 56, 0, 0) };
+                progStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                progStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                progStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _lblProgressMsg = new Label { AutoSize = true, UseMnemonic = false, Dock = DockStyle.Fill, Font = F(10.5f), Margin = SPad(0, 0, 0, 16) };
+                _progressBar = new ProgressBar { Dock = DockStyle.Top, Style = ProgressBarStyle.Marquee, Height = S(24) };
+                progStack.Controls.Add(_lblProgressMsg, 0, 0);
+                progStack.Controls.Add(_progressBar, 0, 1);
+                _stepProgress.Controls.Add(progStack);
+
+                // Step 3: Finish & Live Sandbox
+                _stepFinish = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+                var fStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 5 };
+                fStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+                fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _lblFinishTitle = new Label { Font = F(12f, FontStyle.Bold), ForeColor = Color.FromArgb(22, 101, 52), AutoSize = true, UseMnemonic = false, Dock = DockStyle.Fill, Margin = SPad(0, 0, 0, 8) };
+                _lblFinishGuide = new Label { AutoSize = true, UseMnemonic = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(51, 65, 85), Margin = SPad(0, 0, 0, 12) };
+                _grpSandbox = new WinFormsDpiHelper.WidthAwareGroupBox { Dock = DockStyle.Top, AutoSize = true, Padding = SPad(12, 8, 12, 12), Margin = SPad(0, 0, 0, 12) };
+                _txtSandbox = new TextBox
+                {
+                    Dock = DockStyle.Top,
+                    Multiline = true,
+                    AcceptsReturn = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    Height = S(68),
+                    Font = F(12f)
+                };
+                _grpSandbox.Controls.Add(_txtSandbox);
+                _chkOpenPrefs = new CheckBox { AutoSize = true, Checked = true, Margin = SPad(2, 2, 2, 4) };
+                _lnkFinishCredit = CreateAuthorCreditLink(SPad(2, 6, 2, 2));
+                fStack.Controls.Add(_lblFinishTitle, 0, 0);
+                fStack.Controls.Add(_lblFinishGuide, 0, 1);
+                fStack.Controls.Add(_grpSandbox, 0, 2);
+                fStack.Controls.Add(_chkOpenPrefs, 0, 3);
+                fStack.Controls.Add(_lnkFinishCredit, 0, 4);
+                _stepFinish.Controls.Add(fStack);
+
+                _contentHost.Controls.Add(_stepWelcome);
+                _contentHost.Controls.Add(_stepPersonalize);
+                _contentHost.Controls.Add(_stepProgress);
+                _contentHost.Controls.Add(_stepFinish);
+            }
+
+            private void ApplyLocalization()
+            {
+                Text = T("安裝 KeyKey for Windows 11", "安装 KeyKey for Windows 11", "KeyKey for Windows 11 Setup");
+                _lblBannerTitle.Text = "KeyKey for Windows 11  (v1.0.0)";
+                _lblBannerSub.Text = T(
+                    "向經典 KeyKey 致敬 — 為香港及粵語使用者重新打造",
+                    "向经典 KeyKey 致敬 — 为香港及粤语用户重新打造",
+                    "Classic KeyKey reborn for Hong Kong & Windows 11");
+
+                _lblWelcomeLead.Text = T(
+                    "歡迎安裝 KeyKey！安裝完成後按 Win + Space 即可切換使用，無需重新登入。",
+                    "欢迎安装 KeyKey！安装完成后按 Win + Space 即可切换使用，无需重新登录。",
+                    "Welcome to KeyKey! After setup completes, press Win + Space to start typing immediately — no sign-out required.");
+                _txtLicense.Text = T(
+                    "KeyKey for Windows 11（v1.0.0）\r\n" +
+                    "KeyKeyWin 由 Keith Li 創作\r\n" +
+                    "授權條款：MIT 開源軟件（完全離線、零追蹤、無廣告）\r\n\r\n" +
+                    "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
+                    "• 智慧粵語：支援耶魯拼音（預設）、香港粵拼 (Jyutping)、劉錫祥及教院拼音，可自選空白鍵翻頁或送出候選字。\r\n" +
+                    "• 香港速成五代、倉頡五代（香港字形）、經典 KeyKey 速成三代、倉頡三代與五筆畫。\r\n" +
+                    "• 原汁原味 .cin 自訂碼表支援：於檔案總管雙擊任何有效的 .cin 檔案即可匯入。\r\n" +
+                    "• 完整保留關聯詞、反查字根、符號表與好打注音。\r\n\r\n" +
+                    "開源詞庫與資料來源（詳見 THIRD_PARTY_NOTICES.md）：\r\n" +
+                    "• Rime Cantonese / CanCLID 粵語詞庫（CC-BY-4.0）\r\n" +
+                    "• YuetYam 粵語頻率與五筆畫資料集（CC0-1.0）\r\n" +
+                    "• Jackchows 香港倉頡五代碼表（MIT）及 OpenVanilla 倉頡／速成三代與注音碼表（MIT）\r\n" +
+                    "• McBopomofo 繁體中文語料庫（MIT）、OpenFormosa 雙詞語料（CC0-1.0）及 OpenCC 繁簡詞表（Apache-2.0）",
+
+                    "KeyKey for Windows 11（v1.0.0）\r\n" +
+                    "KeyKeyWin 由 Keith Li 创作\r\n" +
+                    "许可协议：MIT 开源软件（完全离线、零追踪、无广告）\r\n\r\n" +
+                    "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
+                    "• 智慧粤语：支持耶鲁拼音（默认）、香港粤拼 (Jyutping)、刘锡祥及教院拼音，可自选空格键翻页或送出候选字。\r\n" +
+                    "• 香港速成五代、仓颉五代（香港字形）、经典 KeyKey 速成三代、仓颉三代与五笔画。\r\n" +
+                    "• 原汁原味 .cin 自定义码表支持：在资源管理器双击任意有效的 .cin 文件即可导入。\r\n" +
+                    "• 完整保留关联词、反查字根、符号表与好打注音。\r\n\r\n" +
+                    "开源词库与数据来源（详见 THIRD_PARTY_NOTICES.md）：\r\n" +
+                    "• Rime Cantonese / CanCLID 粤语词库（CC-BY-4.0）\r\n" +
+                    "• YuetYam 粤语频率与五笔画数据集（CC0-1.0）\r\n" +
+                    "• Jackchows 香港仓颉五代码表（MIT）及 OpenVanilla 仓颉／速成三代与注音码表（MIT）\r\n" +
+                    "• McBopomofo 繁体中文语料库（MIT）、OpenFormosa 双词语料（CC0-1.0）及 OpenCC 繁简词表（Apache-2.0）",
+
+                    "KeyKey for Windows 11 (v1.0.0)\r\n" +
+                    "KeyKeyWin created by Keith Li\r\n" +
+                    "License: MIT Open-Source Software (100% offline, zero telemetry)\r\n\r\n" +
+                    "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
+                    "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (next page or send candidate).\r\n" +
+                    "• Hong Kong Quick 5 & Cangjie 5, classic KeyKey Quick 3 & Cangjie 3, and 5-Stroke.\r\n" +
+                    "• Authentic Generic .cin table support — double-click any valid .cin file in Explorer to import.\r\n" +
+                    "• Classic Associated Phrases, Reverse Lookup, Symbol Picker, and Smart Bopomofo Phonetic.\r\n\r\n" +
+                    "Open-Source Lexicon & Corpus Attributions (see THIRD_PARTY_NOTICES.md):\r\n" +
+                    "• Rime Cantonese / CanCLID (CC-BY-4.0) · YuetYam Cantonese & 5-Stroke (CC0-1.0)\r\n" +
+                    "• Jackchows Cangjie 5 Hong Kong (MIT) · OpenVanilla Cangjie/Quick 3 & BPMF (MIT)\r\n" +
+                    "• McBopomofo (MIT) · OpenFormosa (CC0-1.0) · OpenCC (Apache-2.0)");
+
+                _grpIm.Text = T("選擇您的預設主要輸入法（可隨時在偏好設定新增或切換）", "选择您的默认主要输入法（可随时在偏好设置新增或切换）", "Choose Your Default Primary Input Method");
+                _rbYale.Text = T("智慧粵語 — 耶魯拼音 (Yale，推薦)", "智慧粤语 — 耶鲁拼音 (Yale，推荐)", "Smart Cantonese — Yale (Recommended)");
+                _rbJyutping.Text = T("智慧粵語 — 香港粵拼 (Jyutping)", "智慧粤语 — 香港粤拼 (Jyutping)", "Smart Cantonese — LSHK Jyutping");
+                _rbQuick5.Text = T("速成五代（香港，預設常用字置頂）", "速成五代（香港，默认常用字置顶）", "Quick 5 (HK, MRU enabled)");
+                _rbCj5.Text = T("倉頡五代（香港字形）", "仓颉五代（香港字形）", "Cangjie 5 (HK glyphs)");
+                _rbQuick3.Text = T("速成三代（經典 KeyKey）", "速成三代（经典 KeyKey）", "Quick 3 (Classic KeyKey)");
+                _rbCj3.Text = T("倉頡三代（經典 KeyKey）", "仓颉三代（经典 KeyKey）", "Cangjie 3 (Classic KeyKey)");
+                _rbStroke5.Text = T("五筆畫（hspnz / 粵語 wsadz）", "五笔画（hspnz / 粤语 wsadz）", "5-Stroke (hspnz / Cantonese wsadz)");
+                _rbBpmf.Text = T("好打注音 (Smart Phonetic)", "好打注音 (Smart Phonetic)", "Smart Bopomofo Phonetic");
+
+                _grpTheme.Text = T("候選字視窗配色風格", "候选字窗口配色风格", "Candidate Window Theme");
+                _rbThemeAuto.Text = T("Windows 11 自動深淺色 (Fluent Auto)", "Windows 11 自动深浅色 (Fluent Auto)", "Windows 11 Auto Light/Dark (Fluent)");
+                _rbThemeClassic.Text = T("經典 KeyKey 紫黑主題 (Classic Purple)", "经典 KeyKey 紫黑主题 (Classic Purple)", "Classic KeyKey Purple Dark");
+
+                _grpCin.Text = T("（可選）立即匯入您的自訂 .cin 表格", "（可选）立即导入您的自定义 .cin 码表", "(Optional) Pre-Import Your Custom .cin Table");
+                _btnBrowseCin.Text = T("選擇 .cin 檔案...", "选择 .cin 文件...", "Browse .cin...");
+
+                _lblProgressMsg.Text = T(
+                    "正在安裝 KeyKey，請於系統提示按「是」...",
+                    "正在安装 KeyKey，请在系统提示按“是”...",
+                    "Installing KeyKey (please approve the Windows prompt)...");
+
+                _lblFinishTitle.Text = T("安裝完成！KeyKey 已準備就緒。", "安装完成！KeyKey 已准备就绪。", "Installation Complete! KeyKey is ready.");
+                string upgradeNote = _wasUpgrade
+                    ? T(
+                        "\n• 已自動為開啟中的瀏覽器與應用程式切換至最新 KeyKey 引擎（若個別程式仍未生效，重新啟動該程式即可）",
+                        "\n• 已自动为打开中的浏览器与应用程序切换至最新 KeyKey 引擎（若个别程序仍未生效，重新启动该程序即可）",
+                        "\n• Open browsers and apps are hot-swapped to the updated KeyKey engine automatically (restart an app only if it still holds the previous engine)")
+                    : "";
+                _lblFinishGuide.Text = T(
+                    "快速上手：\n" +
+                    "• 按 Win + Space 切換至「KeyKey」，任務列會顯示輸入模式圖示（粵／速／倉／筆）\n" +
+                    "• 單擊 Shift 快速切換中／英文 · 按 ` 開啟一點通 · 按 Ctrl + \\ 切換輸入法模組\n" +
+                    "• 任何時候在檔案總管雙擊有效的 .cin 檔案即可匯入自訂輸入法表格",
+                    "快速上手：\n" +
+                    "• 按 Win + Space 切换至“KeyKey”，任务栏会显示输入模式图标（粤／速／仓／笔）\n" +
+                    "• 单击 Shift 快速切换中／英文 · 按 ` 开启一点通 · 按 Ctrl + \\ 切换输入法模块\n" +
+                    "• 任何时候在资源管理器双击有效的 .cin 文件即可导入自定义输入法码表",
+                    "Quick Start:\n" +
+                    "• Press Win + Space to select 'KeyKey' (taskbar shows live mode glyph)\n" +
+                    "• Tap Shift for Chinese/English · Press ` for One-Key · Press Ctrl + \\ to cycle modules\n" +
+                    "• Double-click any valid .cin file in Windows Explorer anytime to import custom tables") + upgradeNote;
+                _grpSandbox.Text = T("立即試打（按 Win + Space 切換至 KeyKey 後在此輸入）", "立即试打（按 Win + Space 切换至 KeyKey 后在此输入）", "Try Typing Here Now (Press Win + Space -> KeyKey)");
+                _chkOpenPrefs.Text = T("完成後開啟 KeyKey 偏好設定", "完成后打开 KeyKey 偏好设置", "Open KeyKey Preferences after closing Setup");
+
+                _btnBack.Text = T("上一步", "上一步", "Back");
+                _btnCancel.Text = T("取消", "取消", "Cancel");
+                UpdateAuthorCreditLink(_lnkWelcomeCredit);
+                UpdateAuthorCreditLink(_lnkFinishCredit);
+                UpdateButtonsForStep();
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbLang, _scale, 148, 260, Font);
+                PerformLayout();
+            }
+
+            private void ShowStep(int step)
+            {
+                _step = step;
+                _stepWelcome.Visible = (step == 0);
+                _stepPersonalize.Visible = (step == 1);
+                _stepProgress.Visible = (step == 2);
+                _stepFinish.Visible = (step == 3);
+                _cmbLang.Enabled = (step < 2);
+                UpdateAuthorCreditLink(_lnkWelcomeCredit);
+                UpdateAuthorCreditLink(_lnkFinishCredit);
+                UpdateButtonsForStep();
+                if (step == 3)
+                {
+                    _txtSandbox.Focus();
+                }
+            }
+
+            private void UpdateButtonsForStep()
+            {
+                _btnBack.Visible = (_step == 1);
+                _btnCancel.Visible = (_step < 3);
+                _btnCancel.Enabled = !_installing;
+                _btnNext.Enabled = !_installing;
+                if (_step == 0) _btnNext.Text = T("下一步 >", "下一步 >", "Next >");
+                else if (_step == 1) _btnNext.Text = T("立即安裝", "立即安装", "Install Now");
+                else if (_step == 2) _btnNext.Text = T("安裝中...", "安装中...", "Installing...");
+                else _btnNext.Text = T("完成", "完成", "Finish");
+            }
+
+            private async void OnNextClicked(object sender, EventArgs e)
+            {
+                if (_step == 0)
+                {
+                    ShowStep(1);
+                    return;
+                }
+                if (_step == 1)
+                {
+                    await PerformInstallAsync();
+                    return;
+                }
+                if (_step == 3)
+                {
+                    if (_chkOpenPrefs.Checked)
+                    {
+                        string prefExe = ResolveInstalledPreferencesExe(_installDir);
+                        if (!string.IsNullOrEmpty(prefExe) && File.Exists(prefExe))
+                        {
+                            try
+                            {
+                                Process.Start(new ProcessStartInfo
+                                {
+                                    FileName = prefExe,
+                                    WorkingDirectory = Path.GetDirectoryName(prefExe) ?? _installDir,
+                                    UseShellExecute = true
+                                });
+                            }
+                            catch { }
+                        }
+                    }
+                    Close();
+                }
+            }
+
+            internal void SetUpgradeModeForTest(bool isUpgrade)
+            {
+                _wasUpgrade = isUpgrade;
+                ApplyLocalization();
+            }
+
+            internal bool IsSandboxMultilineAcceptsReturnForTest()
+            {
+                return _txtSandbox != null && _txtSandbox.Multiline && _txtSandbox.AcceptsReturn;
+            }
+
+            internal void VerifyAllStepsLayoutForTest()
+            {
+                Action<string> verifySteps = (tag) =>
+                {
+                    string scaleStr = _scale.ToString("0.00", CultureInfo.InvariantCulture);
+                    for (int step = 0; step <= 3; ++step)
+                    {
+                        _wasUpgrade = false;
+                        ApplyLocalization();
+                        if (_lnkWelcomeCredit == null || _lnkWelcomeCredit.Text.IndexOf("Keith Li", StringComparison.Ordinal) < 0 ||
+                            _lnkWelcomeCredit.Text.IndexOf("linkedin.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            _lnkWelcomeCredit.Links.Count != 2 ||
+                            !string.Equals(_lnkWelcomeCredit.Text.Substring(_lnkWelcomeCredit.Links[0].Start, _lnkWelcomeCredit.Links[0].Length), "LinkedIn", StringComparison.Ordinal) ||
+                            !string.Equals(_lnkWelcomeCredit.Links[0].LinkData as string, "https://www.linkedin.com/in/keithlihk/", StringComparison.Ordinal) ||
+                            !string.Equals(_lnkWelcomeCredit.Text.Substring(_lnkWelcomeCredit.Links[1].Start, _lnkWelcomeCredit.Links[1].Length), "keithli.com", StringComparison.Ordinal) ||
+                            !string.Equals(_lnkWelcomeCredit.Links[1].LinkData as string, "https://keithli.com/", StringComparison.Ordinal) ||
+                            _lnkFinishCredit == null || _lnkFinishCredit.Text.IndexOf("Keith Li", StringComparison.Ordinal) < 0 ||
+                            _lnkFinishCredit.Text.IndexOf("linkedin.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            _lnkFinishCredit.Links.Count != 2)
+                        {
+                            throw new Exception("SetupWizardForm Keith Li author credit LinkLabels missing or misconfigured at lang=" + _lang);
+                        }
+                        ShowStep(step);
+                        PerformLayout();
+                        Application.DoEvents();
+                        WinFormsDpiHelper.VerifyNoClippedControls(
+                            this,
+                            "SetupWizardForm[" + _lang + "," + tag + ",step=" + step + ",scale=" + scaleStr + "]",
+                            _scale);
+                    }
+                    _wasUpgrade = true;
+                    ApplyLocalization();
+                    ShowStep(3);
+                    PerformLayout();
+                    Application.DoEvents();
+                    WinFormsDpiHelper.VerifyNoClippedControls(
+                        this,
+                        "SetupWizardForm[" + _lang + "," + tag + ",step=3-upgrade,scale=" + scaleStr + "]",
+                        _scale);
+                    _wasUpgrade = false;
+                    ApplyLocalization();
+                };
+
+                try
+                {
+                    WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
+                    verifySteps("init");
+
+                    // Regression test for DpiFontBag value-equality collisions:
+                    // _lblProgressMsg (10.5pt @ 2.0x = 28px) == _txtSandbox (12.0pt @ 1.75x = 28px)
+                    if (_testDpiScale.HasValue && Math.Abs(_testDpiScale.Value - 1.75f) < 0.01f)
+                    {
+                        WinFormsDpiHelper.RescaleFormForTest(this, 1.75f, 2.0f, ref _scale, _fonts, 0, 0, () =>
+                        {
+                            RefreshBannerEmblem();
+                            WinFormsDpiHelper.FitComboBoxWidth(_cmbLang, _scale, 148, 260, Font);
+                        });
+                        Application.DoEvents();
+                        if (Math.Abs(_lblProgressMsg.Font.Size - 28.0f) >= 0.05f || Math.Abs(_txtSandbox.Font.Size - 32.0f) >= 0.05f)
+                        {
+                            throw new Exception("SetupWizardForm 1.75x->2.0x font rescale mismatch: progress=" + _lblProgressMsg.Font.Size + "px, sandbox=" + _txtSandbox.Font.Size + "px");
+                        }
+                        verifySteps("rescale200");
+
+                        WinFormsDpiHelper.RescaleFormForTest(this, 2.0f, 1.0f, ref _scale, _fonts, 0, 0, () =>
+                        {
+                            RefreshBannerEmblem();
+                            WinFormsDpiHelper.FitComboBoxWidth(_cmbLang, _scale, 148, 260, Font);
+                        });
+                        Application.DoEvents();
+                        if (Math.Abs(_lblProgressMsg.Font.Size - 14.0f) >= 0.05f || Math.Abs(_txtSandbox.Font.Size - 16.0f) >= 0.05f)
+                        {
+                            throw new Exception("SetupWizardForm 2.0x->1.0x font round-trip mismatch: progress=" + _lblProgressMsg.Font.Size + "px, sandbox=" + _txtSandbox.Font.Size + "px");
+                        }
+                        verifySteps("roundTrip100");
+                    }
+                }
+                finally
+                {
+                    Hide();
+                }
+            }
+
+            protected override void OnFormClosing(FormClosingEventArgs e)
+            {
+                if (_installing && e.CloseReason == CloseReason.UserClosing)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                base.OnFormClosing(e);
+            }
+
+            private async Task PerformInstallAsync()
+            {
+                string customCin = (_txtCinPath.Text ?? "").Trim();
+                if (!string.IsNullOrEmpty(customCin))
+                {
+                    string cinErr;
+                    if (!ValidateCinFile(customCin, out cinErr))
+                    {
+                        MessageBox.Show(
+                            this,
+                            T("自訂 .cin 表格驗證失敗：", "自定义 .cin 码表验证失败：", "Custom .cin table validation failed:") + "\n\n" + cinErr,
+                            Text,
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+
+                _installing = true;
+                _wasUpgrade = HasExistingInstallation();
+                ShowStep(2);
+
+                string primaryIm = "SmartCantonese";
+                string cantoScheme = "Yale";
+                if (_rbJyutping.Checked) { primaryIm = "SmartCantonese"; cantoScheme = "Jyutping"; }
+                else if (_rbQuick5.Checked) { primaryIm = "Generic-simplex5-hk-cin"; cantoScheme = ""; }
+                else if (_rbCj5.Checked) { primaryIm = "Generic-cj5-hk-cin"; cantoScheme = ""; }
+                else if (_rbQuick3.Checked) { primaryIm = "Generic-simplex-cin"; cantoScheme = ""; }
+                else if (_rbCj3.Checked) { primaryIm = "Generic-cj-cin"; cantoScheme = ""; }
+                else if (_rbStroke5.Checked) { primaryIm = "Generic-stroke5-cin"; cantoScheme = ""; }
+                else if (_rbBpmf.Checked) { primaryIm = "SmartMandarin"; cantoScheme = ""; }
+
+                string themeMode = _rbThemeClassic.Checked ? "Classic" : "Auto";
+                string userCfgDir = Path.Combine(_callerAppData, "KeyKey");
+
+                string errDetail = "";
+                int rc = await Task.Run(() =>
+                {
+                    // Run elevated installation FIRST so canceling UAC never mutates %APPDATA%\KeyKey and
+                    // Install-KeyKeyWin.ps1 sets AppContainer ACLs + Low-IL inheritance before creating plists.
+                    int workerRc = LaunchElevatedInstall(_installDir, _callerSid, _callerAppData, out errDetail);
+                    if (workerRc != 0)
+                    {
+                        return workerRc;
+                    }
+
+                    try
+                    {
+                        string importedId;
+                        ApplyUserPersonalization(userCfgDir, _lang, primaryIm, cantoScheme, themeMode, customCin, out importedId);
+                    }
+                    catch (Exception ex)
+                    {
+                        errDetail = ex.Message;
+                        return 1;
+                    }
+
+                    EnableUserTipInLiveSession();
+                    return 0;
+                });
+
+                _installing = false;
+                if (rc == 1223)
+                {
+                    ShowStep(1);
+                    return;
+                }
+                if (rc != 0)
+                {
+                    MessageBox.Show(
+                        this,
+                        T("安裝失敗：", "安装失败：", "Installation failed:") + "\n\n" + errDetail,
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                    ShowStep(1);
+                    return;
+                }
+
+                CompletedSuccessfully = true;
+                ApplyLocalization();
+                ShowStep(3);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing)
+                {
+                    if (_heroEmblem != null) { _heroEmblem.Dispose(); _heroEmblem = null; }
+                    if (_appIcon != null) { _appIcon.Dispose(); _appIcon = null; }
+                    _fonts.Dispose();
+                }
+            }
+        }
+    }
+}
