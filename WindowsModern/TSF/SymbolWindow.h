@@ -7,8 +7,7 @@
 
 #pragma once
 
-#include "ThemeHelper.h"
-#include "UiTypes.h"
+#include "../Core/KeyKeyEngine.h"
 
 #include <windows.h>
 #include <d2d1.h>
@@ -43,7 +42,7 @@ public:
     void setInDropdownMenu(bool inMenu) { m_inDropdownMenu = inMenu; }
     bool isInDropdownMenu() const { return m_inDropdownMenu; }
     void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
-    bool hasRenderTargetForTest() const { return m_presenter.hasTarget(); }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
     UINT layoutDpiForTest() const { return m_layoutDpi; }
     void triggerCategoryDropdownForTest() { showCategoryDropdownMenu(); }
 
@@ -104,18 +103,17 @@ private:
     };
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
-    LRESULT handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    LRESULT handleMessage(UINT msg, WPARAM wp, LPARAM lp);
     void computePreferredSize(UINT dpi, int& outW, int& outH) const;
     void computeLayout(UINT dpi);
     void computeLayoutForSize(int clientW, int clientH, UINT dpi);
     void showCategoryDropdownMenu();
     void emitSelectedSymbol(size_t itemIdx);
-    void render(HDC paintDc = nullptr);
+    void render();
     void ensureD2DResources();
     void discardD2DResources();
 
     HWND m_hwnd = nullptr;
-    bool m_creatingHwnd = false;
     std::vector<KeyKeySymbolCategory> m_categories;
     size_t m_selectedCategory = 0;
     size_t m_itemPageOffset = 0;
@@ -156,7 +154,7 @@ private:
 
     ID2D1Factory* m_d2dFactory = nullptr;
     IDWriteFactory* m_dwriteFactory = nullptr;
-    PopupD2DPresenter m_presenter;
+    ID2D1HwndRenderTarget* m_renderTarget = nullptr;
 };
 
 } // namespace KeyKeyWin

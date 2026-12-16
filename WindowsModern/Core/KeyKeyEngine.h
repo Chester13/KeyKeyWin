@@ -12,8 +12,6 @@
 #define WIN32
 #endif
 
-#include "../TSF/UiTypes.h"
-
 #include <windows.h>
 #include <cstdint>
 #include <memory>
@@ -85,6 +83,19 @@ struct KeyKeyAppearanceSettings {
     int lastSymbolTablePage = 0;
 };
 
+struct KeyKeyInputMethodInfo {
+    std::string identifier;
+    std::wstring localizedName;
+    bool suppressed = false;
+};
+
+struct KeyKeySymbolCategory {
+    std::wstring name;
+    std::vector<std::wstring> items;
+    std::vector<std::wstring> itemLabels;
+    bool isButtonList = false;
+};
+
 struct KeyKeyStepResult {
     bool handled = false;
     bool stateChanged = false;
@@ -142,7 +153,6 @@ public:
     static std::shared_ptr<KeyKeyEngineRuntime> SharedInstance(HMODULE moduleHandle = nullptr);
     static void EvictSharedInstance();
     static bool IsEvictionSignaled(HMODULE moduleHandle = nullptr);
-    static bool IsDataDirectoryHealthy(const std::wstring& dirPath);
 
     // Explicit constructor for isolated unit tests or custom directories.
     KeyKeyEngineRuntime(const std::wstring& dataDir,

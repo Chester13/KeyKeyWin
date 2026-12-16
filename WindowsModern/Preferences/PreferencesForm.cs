@@ -1290,11 +1290,7 @@ namespace KeyKeyPreferences
         private void InitializeUi(bool isRebuild = false)
         {
             _dpiScale = GetDpiScale();
-            string appVer = UpdateChecker.GetCurrentVersion();
-            Text = T(
-                "KeyKey \u504F\u597D\u8A2D\u5B9A (v" + appVer + ")",
-                "KeyKey \u504F\u597D\u8BBE\u7F6E (v" + appVer + ")",
-                "KeyKey Preferences (v" + appVer + ")");
+            Text = T("偏好設定", "偏好设置", "Preferences");
             Font = F(9.5f);
             MinimumSize = WinFormsDpiHelper.ClampToWorkingArea(SSize(840, 620), _dpiScale, _testDpiScale.HasValue);
             if (!isRebuild)
@@ -3769,7 +3765,7 @@ namespace KeyKeyPreferences
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.5",
+                Text = "KeyKey  1.0.4",
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -6128,9 +6124,9 @@ namespace KeyKeyPreferences
                         bmp.Save(Path.Combine(outDir, names[i]), System.Drawing.Imaging.ImageFormat.Png);
                     }
                 }
-                // Also capture Tab 8 in Update Available state (v1.0.6) for visual audit of all 3 update buttons
+                // Also capture Tab 8 in Update Available state (v1.0.5) for visual audit of all 3 update buttons
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.5", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.5");
                 PerformLayout();
                 Application.DoEvents();
                 using (var bmp = new Bitmap(Width, Height))
@@ -6848,7 +6844,7 @@ namespace KeyKeyPreferences
             {
                 WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.5", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.5");
 
                 _updateDownloadOverrideForTest = (info, prog, ct) =>
                 {
@@ -6886,7 +6882,7 @@ namespace KeyKeyPreferences
                        tokenRegisteredAfterCancelCheck &&
                        !_updateBusy &&
                        _pendingUpdate != null &&
-                       string.Equals(_pendingUpdate.LatestVersion, "1.0.6", StringComparison.Ordinal) &&
+                       string.Equals(_pendingUpdate.LatestVersion, "1.0.5", StringComparison.Ordinal) &&
                        _btnInstallUpdate != null && _btnInstallUpdate.Visible && _btnInstallUpdate.Enabled &&
                        _btnCheckUpdate != null && _btnCheckUpdate.Enabled &&
                        _prgUpdate != null && !_prgUpdate.Visible;
@@ -6906,7 +6902,7 @@ namespace KeyKeyPreferences
             {
                 WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.5", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.5");
                 string missingExe = Path.Combine(Path.GetTempPath(), "keykey-missing-" + Guid.NewGuid().ToString("N") + ".exe");
 
                 _updateDownloadOverrideForTest = (info, prog, ct) => Task.FromResult(new VerifiedInstallerResult
@@ -7003,7 +6999,7 @@ namespace KeyKeyPreferences
 
                 // Also verify Tab 8 (About) zero-clip layout when Update Available buttons + longer status text are active
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.5", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.5");
                 PerformLayout();
                 Application.DoEvents();
                 WinFormsDpiHelper.VerifyNoClippedControls(
@@ -7016,11 +7012,6 @@ namespace KeyKeyPreferences
             try
             {
                 WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
-                string curVer = UpdateChecker.GetCurrentVersion();
-                if (string.IsNullOrEmpty(Text) || Text.IndexOf(curVer, StringComparison.Ordinal) < 0)
-                {
-                    throw new Exception("PreferencesForm title missing current version '" + curVer + "' at lang=" + _lang + ": got '" + Text + "'");
-                }
                 Size defaultSize = Size;
                 if (_testDpiScale.HasValue)
                 {

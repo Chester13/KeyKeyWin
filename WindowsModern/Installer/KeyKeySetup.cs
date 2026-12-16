@@ -36,15 +36,15 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.5.0")]
-[assembly: AssemblyFileVersion("1.0.5.0")]
-[assembly: AssemblyInformationalVersion("1.0.5-win11-2026")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyInformationalVersion("1.0.4-win11-2026")]
 
 namespace KeyKeyInstaller
 {
     internal static class KeyKeySetupProgram
     {
-        public const string ReleaseVersion = "1.0.5";
+        public const string ReleaseVersion = "1.0.4";
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
 
@@ -146,10 +146,6 @@ namespace KeyKeyInstaller
                                 Console.Error.WriteLine(enableErr);
                             }
                             rc = 1;
-                        }
-                        else
-                        {
-                            StartInstalledUiHostIfNonAdmin(installDir);
                         }
                     }
                 }
@@ -736,11 +732,6 @@ namespace KeyKeyInstaller
 
         internal static string ResolveInstalledPreferencesExe(string fallbackInstallDir)
         {
-            return ResolveInstalledRuntimeExe(fallbackInstallDir, "KeyKeyPreferences.exe");
-        }
-
-        internal static string ResolveInstalledRuntimeExe(string fallbackInstallDir, string exeName)
-        {
             try
             {
                 using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -751,7 +742,7 @@ namespace KeyKeyInstaller
                         string activeRt = k.GetValue("ActiveRuntimeDir") as string;
                         if (!string.IsNullOrWhiteSpace(activeRt))
                         {
-                            string candidate = Path.Combine(activeRt, exeName);
+                            string candidate = Path.Combine(activeRt, "KeyKeyPreferences.exe");
                             if (File.Exists(candidate)) return candidate;
                         }
                     }
@@ -766,37 +757,11 @@ namespace KeyKeyInstaller
                 Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
                 for (int i = dirs.Length - 1; i >= 0; --i)
                 {
-                    string candidate = Path.Combine(dirs[i], exeName);
+                    string candidate = Path.Combine(dirs[i], "KeyKeyPreferences.exe");
                     if (File.Exists(candidate)) return candidate;
                 }
             }
             return null;
-        }
-
-        internal static void StartInstalledUiHostIfNonAdmin(string fallbackInstallDir)
-        {
-            if (IsAdministrator())
-            {
-                return;
-            }
-            try
-            {
-                string uiHostExe = ResolveInstalledRuntimeExe(fallbackInstallDir, "KeyKeyUIHost.exe");
-                if (!string.IsNullOrWhiteSpace(uiHostExe) && File.Exists(uiHostExe))
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = uiHostExe,
-                        Arguments = "--background",
-                        WorkingDirectory = Path.GetDirectoryName(uiHostExe) ?? fallbackInstallDir,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    });
-                }
-            }
-            catch
-            {
-            }
         }
 
         private static int RunHiddenPowerShell(string arguments, out string stdoutOut, out string stderrOut)
@@ -849,7 +814,6 @@ namespace KeyKeyInstaller
                     "KeyKeyTSF32.dll",
                     "KeyKeyPhraseHelper.dll",
                     "KeyKeyPreferences.exe",
-                    "KeyKeyUIHost.exe",
                     "KeyKeyUninstall.exe",
                     @"Databases\KeyKeyLexicon.klm",
                     "Install-KeyKeyWin.ps1",
@@ -1454,302 +1418,20 @@ namespace KeyKeyInstaller
                             }
                         }
                     }
-
-                    // 8i. Phantom zh-Hant-TW synthesized by input.dll (no CachedLanguageName, KeyKey-only) alongside zh-Hant-HK -> pruned cleanly
-                    using (RegistryKey h9 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseI_PrunePhantomZhTw"))
-                    {
-                        using (RegistryKey up = h9.CreateSubKey(@"Control Panel\International\User Profile"))
-                        {
-                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-TW", "zh-Hant-HK" }, RegistryValueKind.MultiString);
-                            using (RegistryKey hk = up.CreateSubKey("zh-Hant-HK"))
-                            {
-                                hk.SetValue("TransientLangId", 0x0404, RegistryValueKind.DWord);
-                                hk.SetValue("CachedLanguageName", "@Winlangdb.dll,-1566", RegistryValueKind.String);
-                                hk.SetValue(TsfHotSwapInterop.TipId, 1, RegistryValueKind.DWord);
-                            }
-                            using (RegistryKey tw = up.CreateSubKey("zh-Hant-TW"))
-                            {
-                                tw.SetValue(TsfHotSwapInterop.TipId, 1, RegistryValueKind.DWord);
-                            }
-                        }
-                        bool pruned = TsfHotSwapInterop.PruneSynthesizedDuplicateTwProfile(h9, true);
-                        if (!pruned)
-                            throw new Exception("CaseI failed to prune phantom nameless KeyKey-only zh-Hant-TW alongside zh-Hant-HK.");
-                        using (RegistryKey up = h9.OpenSubKey(@"Control Panel\International\User Profile", false))
-                        {
-                            string[] langs = up.GetValue("Languages", null) as string[];
-                            if (langs == null || langs.Length != 2 ||
-                                !string.Equals(langs[0], "en-US", StringComparison.OrdinalIgnoreCase) ||
-                                !string.Equals(langs[1], "zh-Hant-HK", StringComparison.OrdinalIgnoreCase))
-                                throw new Exception("CaseI did not leave clean Languages={en-US, zh-Hant-HK}.");
-                            using (RegistryKey tw = up.OpenSubKey("zh-Hant-TW", false))
-                            {
-                                if (tw != null)
-                                    throw new Exception("CaseI failed to delete phantom zh-Hant-TW subkey.");
-                            }
-                        }
-                    }
-
-                    // 8j. Genuine zh-Hant-TW (with MS Bopomofo OR standalone without zh-Hant-HK) -> strictly preserved
-                    using (RegistryKey h10 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseJ_PreserveGenuineZhTw"))
-                    {
-                        using (RegistryKey up = h10.CreateSubKey(@"Control Panel\International\User Profile"))
-                        {
-                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-TW", "zh-Hant-HK" }, RegistryValueKind.MultiString);
-                            using (RegistryKey hk = up.CreateSubKey("zh-Hant-HK"))
-                            {
-                                hk.SetValue("TransientLangId", 0x0404, RegistryValueKind.DWord);
-                                hk.SetValue(TsfHotSwapInterop.TipId, 1, RegistryValueKind.DWord);
-                            }
-                            using (RegistryKey tw = up.CreateSubKey("zh-Hant-TW"))
-                            {
-                                tw.SetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 1, RegistryValueKind.DWord);
-                                tw.SetValue(TsfHotSwapInterop.TipId, 2, RegistryValueKind.DWord);
-                            }
-                        }
-                        if (TsfHotSwapInterop.PruneSynthesizedDuplicateTwProfile(h10, false))
-                            throw new Exception("CaseJ unexpectedly pruned genuine zh-Hant-TW containing MS Bopomofo.");
-                        using (RegistryKey tw = h10.OpenSubKey(@"Control Panel\International\User Profile\zh-Hant-TW", false))
-                        {
-                            if (tw == null || Convert.ToInt32(tw.GetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 0)) != 1)
-                                throw new Exception("CaseJ damaged genuine zh-Hant-TW subkey.");
-                        }
-                    }
-                    using (RegistryKey h11 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseK_StandaloneZhTw"))
-                    {
-                        using (RegistryKey up = h11.CreateSubKey(@"Control Panel\International\User Profile"))
-                        {
-                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-TW" }, RegistryValueKind.MultiString);
-                            using (RegistryKey tw = up.CreateSubKey("zh-Hant-TW"))
-                            {
-                                tw.SetValue(TsfHotSwapInterop.TipId, 1, RegistryValueKind.DWord);
-                            }
-                        }
-                        if (TsfHotSwapInterop.PruneSynthesizedDuplicateTwProfile(h11, false))
-                            throw new Exception("CaseK unexpectedly pruned standalone zh-Hant-TW user.");
-                    }
-
-                    // 8l. Mirrored TW profile holding sibling MS Bopomofo preserves primary TW subkey and Languages untouched
-                    using (RegistryKey h12 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseL_MirrorSiblingTipPreserved"))
-                    {
-                        using (RegistryKey up = h12.CreateSubKey(@"Control Panel\International\User Profile"))
-                        {
-                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-TW", "zh-Hant-HK" }, RegistryValueKind.MultiString);
-                            using (RegistryKey hk = up.CreateSubKey("zh-Hant-HK"))
-                            {
-                                hk.SetValue("TransientLangId", 0x0404, RegistryValueKind.DWord);
-                                hk.SetValue(TsfHotSwapInterop.TipId, 1, RegistryValueKind.DWord);
-                            }
-                            using (RegistryKey tw = up.CreateSubKey("zh-Hant-TW"))
-                            {
-                                tw.SetValue(TsfHotSwapInterop.TipId, 1, RegistryValueKind.DWord);
-                            }
-                        }
-                        using (RegistryKey mir = h12.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Control Panel\International\User Profile\zh-Hant-TW"))
-                        {
-                            mir.SetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 1, RegistryValueKind.DWord);
-                        }
-                        if (TsfHotSwapInterop.PruneSynthesizedDuplicateTwProfile(h12, false))
-                            throw new Exception("CaseL unexpectedly pruned zh-Hant-TW when mirrored profile held MS Bopomofo.");
-                        using (RegistryKey up = h12.OpenSubKey(@"Control Panel\International\User Profile", false))
-                        {
-                            string[] langs = up.GetValue("Languages", null) as string[];
-                            using (RegistryKey tw = up.OpenSubKey("zh-Hant-TW", false))
-                            {
-                                if (tw == null || langs == null || langs.Length != 3)
-                                    throw new Exception("CaseL damaged primary zh-Hant-TW or Languages when mirror held MS Bopomofo.");
-                            }
-                        }
-                    }
-
-                    // 8m. One-pass cleanup of leftover experimental {B87C6A12-3D49-4F52-*} keys heals User Profile,
-                    //     InputMethodOverride, CTF\TIP, and SortOrder\AssemblyItem onto canonical fixed CLSID while
-                    //     preserving MS Quick (=1), modded XP Quick (=3), and inheriting slot=2.
-                    const string expClsid = "{B87C6A12-3D49-4F52-9D65-0C3AC0B2849F}";
-                    const string expTipId = "0404:" + expClsid + TsfHotSwapInterop.TipProfileGuidStr;
-                    using (RegistryKey h13 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseM_CleanExperimentalRotatedClsid"))
-                    {
-                        using (RegistryKey expCtf = h13.CreateSubKey(@"Software\Microsoft\CTF\TIP\" + expClsid)) { }
-                        using (RegistryKey sort0 = h13.CreateSubKey(@"Software\Microsoft\CTF\SortOrder\AssemblyItem\0x00000404\{34745C63-B2F0-4784-8B67-5E12C8701A31}\00000000"))
-                        {
-                            sort0.SetValue("CLSID", TsfHotSwapInterop.TipClsidStr, RegistryValueKind.String);
-                        }
-                        using (RegistryKey sort1 = h13.CreateSubKey(@"Software\Microsoft\CTF\SortOrder\AssemblyItem\0x00000404\{34745C63-B2F0-4784-8B67-5E12C8701A31}\00000001"))
-                        {
-                            sort1.SetValue("CLSID", expClsid, RegistryValueKind.String);
-                        }
-                        using (RegistryKey up = h13.CreateSubKey(@"Control Panel\International\User Profile"))
-                        {
-                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-HK" }, RegistryValueKind.MultiString);
-                            up.SetValue("InputMethodOverride", expTipId, RegistryValueKind.String);
-                            using (RegistryKey hk = up.CreateSubKey("zh-Hant-HK"))
-                            {
-                                hk.SetValue("TransientLangId", 0x0404, RegistryValueKind.DWord);
-                                hk.SetValue(TsfHotSwapInterop.MsQuickHkTipId, 1, RegistryValueKind.DWord);
-                                hk.SetValue(expTipId, 2, RegistryValueKind.DWord);
-                                hk.SetValue("0404:E0200404", 3, RegistryValueKind.DWord);
-                            }
-                        }
-                        bool hadLegM, addedHkM;
-                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h13, out hadLegM, out addedHkM, null);
-                        if (hadLegM || addedHkM)
-                            throw new Exception("CaseM expected hadLegacy0C04=false and addedZhHk=false.");
-                        if (h13.OpenSubKey(@"Software\Microsoft\CTF\TIP\" + expClsid, false) != null)
-                            throw new Exception("CaseM failed to clean leftover experimental Software\\Microsoft\\CTF\\TIP\\<expClsid>.");
-                        if (h13.OpenSubKey(@"Software\Microsoft\CTF\SortOrder\AssemblyItem\0x00000404\{34745C63-B2F0-4784-8B67-5E12C8701A31}\00000001", false) != null)
-                            throw new Exception("CaseM failed to remove stale experimental SortOrder\\AssemblyItem entry.");
-                        if (h13.OpenSubKey(@"Software\Microsoft\CTF\SortOrder\AssemblyItem\0x00000404\{34745C63-B2F0-4784-8B67-5E12C8701A31}\00000000", false) == null)
-                            throw new Exception("CaseM unexpectedly deleted canonical SortOrder\\AssemblyItem entry.");
-                        using (RegistryKey up = h13.OpenSubKey(@"Control Panel\International\User Profile", false))
-                        {
-                            if (!string.Equals(up.GetValue("InputMethodOverride", "") as string, TsfHotSwapInterop.TipId, StringComparison.OrdinalIgnoreCase))
-                                throw new Exception("CaseM did not migrate experimental InputMethodOverride back to canonical TipId.");
-                            using (RegistryKey hk = up.OpenSubKey("zh-Hant-HK", false))
-                            {
-                                if (hk == null ||
-                                    hk.GetValue(expTipId, null) != null ||
-                                    Convert.ToInt32(hk.GetValue(TsfHotSwapInterop.MsQuickHkTipId, 0)) != 1 ||
-                                    Convert.ToInt32(hk.GetValue(TsfHotSwapInterop.TipId, 0)) != 2 ||
-                                    Convert.ToInt32(hk.GetValue("0404:E0200404", 0)) != 3)
-                                {
-                                    throw new Exception("CaseM failed to heal experimental CLSID into canonical slot=2 while preserving MS Quick (=1) and XP Quick (=3).");
-                                }
-                            }
-                        }
-                    }
                 }
                 finally
                 {
                     try { Registry.CurrentUser.DeleteSubKeyTree(hiveTestRoot, false); } catch { }
                 }
 
-                // 9. Hermetic self-test for TsfHotSwapInterop.DismissAllKeyKeyPopupWindows:
-                //    create 2 visible off-screen dummy KeyKeyWin.TSF.FloatingBar windows in this process
-                //    and confirm both are hidden immediately without touching any other process.
-                VerifyDismissAllKeyKeyPopupWindowsSelfTest();
-
                 Directory.Delete(isolatedDir, true);
-                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization, .cin pre-import, 13-scenario additive 0x0404 coexistence & cleanup, popup sweep).");
+                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization, .cin pre-import, 8-scenario additive 0x0404 coexistence).");
                 return 0;
             }
             catch (Exception ex)
             {
                 Console.Error.WriteLine("KeyKeyWin-Setup self-test FAILED: " + ex);
                 return 1;
-            }
-        }
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct SelfTestWndClassEx
-        {
-            public uint cbSize;
-            public uint style;
-            public IntPtr lpfnWndProc;
-            public int cbClsExtra;
-            public int cbWndExtra;
-            public IntPtr hInstance;
-            public IntPtr hIcon;
-            public IntPtr hCursor;
-            public IntPtr hbrBackground;
-            public string lpszMenuName;
-            public string lpszClassName;
-            public IntPtr hIconSm;
-        }
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
-        private static extern ushort RegisterClassExW(ref SelfTestWndClassEx lpwcx);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
-        private static extern bool UnregisterClassW(string lpClassName, IntPtr hInstance);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
-        private static extern IntPtr CreateWindowExW(
-            uint dwExStyle,
-            string lpClassName,
-            string lpWindowName,
-            uint dwStyle,
-            int x, int y, int nWidth, int nHeight,
-            IntPtr hWndParent,
-            IntPtr hMenu,
-            IntPtr hInstance,
-            IntPtr lpParam);
-
-        [DllImport("user32.dll", ExactSpelling = true)]
-        private static extern bool DestroyWindow(IntPtr hWnd);
-
-        [DllImport("user32.dll", ExactSpelling = true)]
-        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-        [DllImport("user32.dll", ExactSpelling = true)]
-        private static extern bool IsWindowVisible(IntPtr hWnd);
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        private static extern IntPtr GetModuleHandleW(string lpModuleName);
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
-        private static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
-
-        private static void VerifyDismissAllKeyKeyPopupWindowsSelfTest()
-        {
-            const string kTestClass = "KeyKeyWin.TSF.FloatingBar";
-            IntPtr hInst = GetModuleHandleW(null);
-            IntPtr hUser32 = GetModuleHandleW("user32.dll");
-            IntPtr pDefWndProc = GetProcAddress(hUser32, "DefWindowProcW");
-            if (pDefWndProc == IntPtr.Zero)
-            {
-                throw new Exception("Could not resolve DefWindowProcW for popup sweep self-test.");
-            }
-
-            var wc = new SelfTestWndClassEx
-            {
-                cbSize = (uint)Marshal.SizeOf(typeof(SelfTestWndClassEx)),
-                lpfnWndProc = pDefWndProc,
-                hInstance = hInst,
-                lpszClassName = kTestClass
-            };
-            ushort atom = RegisterClassExW(ref wc);
-            bool registeredHere = (atom != 0);
-            if (!registeredHere && Marshal.GetLastWin32Error() != 1410) // ERROR_CLASS_ALREADY_EXISTS
-            {
-                throw new Exception("RegisterClassExW failed in popup sweep self-test (Win32 " + Marshal.GetLastWin32Error() + ").");
-            }
-
-            IntPtr h1 = IntPtr.Zero;
-            IntPtr h2 = IntPtr.Zero;
-            try
-            {
-                const uint wsEx = 0x00000080 | 0x08000000; // WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-                const uint wsPopup = 0x80000000;
-                h1 = CreateWindowExW(wsEx, kTestClass, "", wsPopup, -32000, -32000, 100, 34, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
-                h2 = CreateWindowExW(wsEx, kTestClass, "", wsPopup, -32000, -31940, 100, 34, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
-                if (h1 == IntPtr.Zero || h2 == IntPtr.Zero)
-                {
-                    throw new Exception("CreateWindowExW failed for dummy FloatingBar windows.");
-                }
-                ShowWindow(h1, 8); // SW_SHOWNA
-                ShowWindow(h2, 8);
-                Application.DoEvents();
-                if (!IsWindowVisible(h1) || !IsWindowVisible(h2))
-                {
-                    throw new Exception("Dummy FloatingBar windows failed to become visible before sweep.");
-                }
-
-                int hidden = TsfHotSwapInterop.DismissAllKeyKeyPopupWindows(Process.GetCurrentProcess().Id);
-                for (int i = 0; i < 20 && (IsWindowVisible(h1) || IsWindowVisible(h2)); ++i)
-                {
-                    Application.DoEvents();
-                    Thread.Sleep(10);
-                }
-                if (hidden < 2 || IsWindowVisible(h1) || IsWindowVisible(h2))
-                {
-                    throw new Exception("DismissAllKeyKeyPopupWindows failed to hide dummy FloatingBar windows (hidden=" + hidden + ", vis1=" + IsWindowVisible(h1) + ", vis2=" + IsWindowVisible(h2) + ").");
-                }
-            }
-            finally
-            {
-                if (h1 != IntPtr.Zero) DestroyWindow(h1);
-                if (h2 != IntPtr.Zero) DestroyWindow(h2);
-                if (registeredHere) UnregisterClassW(kTestClass, hInst);
             }
         }
 
@@ -2696,18 +2378,6 @@ namespace KeyKeyInstaller
                 UpdateButtonsForStep();
                 if (step == 3)
                 {
-                    if (!_testDpiScale.HasValue && IsHandleCreated && Visible)
-                    {
-                        if (WindowState == FormWindowState.Minimized)
-                        {
-                            WindowState = FormWindowState.Normal;
-                        }
-                        bool prevTop = TopMost;
-                        TopMost = true;
-                        BringToFront();
-                        Activate();
-                        TopMost = prevTop;
-                    }
                     _txtSandbox.Focus();
                 }
             }
@@ -3039,8 +2709,8 @@ namespace KeyKeyInstaller
                     bool isWizardTargetCurrentUser = string.IsNullOrWhiteSpace(_callerSid) ||
                         string.Equals(_callerSid, procSid, StringComparison.OrdinalIgnoreCase);
 
-                    // On upgrade, pre-evict loaded DLLs before elevation (WITHOUT ILOT_UNINSTALL, so input.dll's
-                    // process-static GUID_TFCAT_TIP_KEYBOARD cache is never primed before elevated registration);
+                    // Wave 2B C-M5: On upgrade, pre-evict loaded DLLs before elevation (without ILOT_UNINSTALL)
+                    // so Install-KeyKeyWin.ps1 can delete the unlocked retired runtime-* (~40 MB) immediately;
                     // if UAC is cancelled or install fails, restore the active KeyKey session cleanly.
                     TipSessionSnapshot preSnap = null;
                     if (isWizardTargetCurrentUser && _wasUpgrade)
@@ -3086,7 +2756,6 @@ namespace KeyKeyInstaller
                             errDetail = enableErr;
                             return 1;
                         }
-                        StartInstalledUiHostIfNonAdmin(_installDir);
                     }
                     return 0;
                 });

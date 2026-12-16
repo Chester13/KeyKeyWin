@@ -14,9 +14,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.5.0")]
-[assembly: AssemblyFileVersion("1.0.5.0")]
-[assembly: AssemblyInformationalVersion("1.0.5-win11-2026")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyInformationalVersion("1.0.4-win11-2026")]
 
 namespace KeyKeyPreferences
 {
@@ -401,9 +401,8 @@ namespace KeyKeyPreferences
                     langForm.SetChineseConverterToggleKeyForTest("");
                     langForm.SetUiLanguageForTest("en");
                     langForm.SaveSettings();
-                    string expectedEnTitle = "KeyKey Preferences (v" + UpdateChecker.GetCurrentVersion() + ")";
-                    if (langForm.Text != expectedEnTitle)
-                        throw new Exception("Live UI language Apply did not update window title to '" + expectedEnTitle + "': " + langForm.Text);
+                    if (langForm.Text != "Preferences")
+                        throw new Exception("Live UI language Apply did not update window title to Preferences: " + langForm.Text);
                     if (langForm.GetActivePageIndexForTest() != 5)
                         throw new Exception("Live UI language Apply did not preserve active tab index 5.");
                     if (langForm.IsApplyEnabledForTest())

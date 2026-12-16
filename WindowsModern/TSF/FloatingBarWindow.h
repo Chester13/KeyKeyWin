@@ -7,8 +7,6 @@
 
 #pragma once
 
-#include "ThemeHelper.h"
-
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -74,8 +72,6 @@ public:
 
     void setCallbacks(FloatingBarCallbacks callbacks);
     void setInPopupMenu(bool inMenu);
-    bool isInPopupMenu() const { return m_inPopupMenu; }
-    void setManagedByUiHost(bool managed) { m_managedByUiHost = managed; }
 
     void show(const FloatingBarState& state, int savedPosX, int savedPosY);
     void scheduleShowWhenForeground(const FloatingBarState& state, int savedPosX, int savedPosY);
@@ -94,7 +90,7 @@ public:
     void simulateClickPart(FloatingBarPart part);
     void forcePaintForTest();
     void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
-    bool hasRenderTargetForTest() const { return m_presenter.hasTarget(); }
+    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
     bool isTrackingMouseLeaveForTest() const { return m_trackingMouseLeave; }
     UINT layoutDpiForTest() const { return m_layoutDpi; }
     void setForegroundOverrideForTest(int mode) { m_foregroundOverrideForTest = mode; }
@@ -132,12 +128,12 @@ private:
     static constexpr int kDeferredSlowTicks = 110;
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
-    LRESULT handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    LRESULT handleMessage(UINT msg, WPARAM wp, LPARAM lp);
     bool isCurrentProcessForegroundEffective() const;
 
     void ensureD2DResources();
     void discardD2DResources();
-    void render(HDC paintDc = nullptr);
+    void render();
     void dismissSiblingFloatingBars() const;
     POINT resolveClampedPosition(int widthPx, int heightPx, UINT dpi, int savedPosX, int savedPosY) const;
     bool computeMenuAnchor(FloatingBarPart part, POINT& outPt, bool& outOpenAbove) const;
@@ -146,7 +142,6 @@ private:
     void stopTimers();
 
     HWND m_hwnd = nullptr;
-    bool m_creatingHwnd = false;
     FloatingBarState m_state;
     FloatingBarCallbacks m_callbacks;
     int m_savedPosX = -1;
@@ -166,7 +161,6 @@ private:
     bool m_mouseDown = false;
     bool m_dragging = false;
     bool m_inPopupMenu = false;
-    bool m_managedByUiHost = false;
     bool m_deviceLostDuringRender = false;
     bool m_forceRecreateTargetOnceForTest = false;
     POINT m_dragStartScreen = {};
@@ -178,7 +172,7 @@ private:
 
     ID2D1Factory* m_d2dFactory = nullptr;
     IDWriteFactory* m_dwriteFactory = nullptr;
-    PopupD2DPresenter m_presenter;
+    ID2D1HwndRenderTarget* m_renderTarget = nullptr;
 };
 
 } // namespace KeyKeyWin

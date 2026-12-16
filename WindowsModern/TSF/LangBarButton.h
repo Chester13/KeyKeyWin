@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include "PopupMenuBuilder.h"
-
 #include <msctf.h>
 #include <string>
 #include <vector>
@@ -22,7 +20,6 @@ public:
 
     void notifyUpdate();
     void detachOwner();
-    KeyKeyPopupMenuSnapshot captureMenuSnapshot() const;
     HMENU buildWin32PopupMenu(bool includeMiniMode = false, bool includeInputMethods = true) const;
     HMENU buildInputMethodPopupMenu() const;
     HRESULT executeMenuCommand(UINT wID);
@@ -54,7 +51,16 @@ public:
     static HICON CreateModeGlyphIconForSize(const std::wstring& glyph, bool lightTaskbar, int iconSizePx);
 
 private:
-    std::vector<KeyKeyPopupMenuEntrySpec> buildMenuSpecs(bool includeMiniMode = false, bool includeInputMethods = true) const;
+    struct MenuEntrySpec {
+        UINT id = 0;
+        bool separator = false;
+        bool checked = false;
+        bool radioChecked = false;
+        bool grayed = false;
+        std::wstring text;
+    };
+
+    std::vector<MenuEntrySpec> buildMenuSpecs(bool includeMiniMode = false, bool includeInputMethods = true) const;
 
     volatile LONG m_refCount;
     KeyKeyTextService* m_owner;

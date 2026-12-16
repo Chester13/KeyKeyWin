@@ -265,8 +265,8 @@ if (-not $isAdmin) {
         $argList += " -SkipLanguageListUpdate"
     }
 
-    # Pre-evict loaded DLLs before elevation on upgrades (WITHOUT calling ILOT_UNINSTALL, so input.dll's
-    # process-static GUID_TFCAT_TIP_KEYBOARD cache is never primed before elevated COM/CTF registration).
+    # Wave 2B C-M5: Pre-evict loaded DLLs before elevation on upgrades (without ILOT_UNINSTALL) so
+    # the elevated worker unlocks & prunes the retired runtime-* folder immediately; restore if cancelled.
     $preSnap = $null
     $isUpgrade = Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin"
     if ($isUpgrade -and $parentOwnsTarget -and (-not $SkipLanguageListUpdate)) {
@@ -293,27 +293,6 @@ if (-not $isAdmin) {
     if (-not $SkipLanguageListUpdate -and $parentOwnsTarget) {
         Enable-KeyKeyUserTip -ResolvedSid $effectiveSid -UserKeyKeyDir $callerKeyKeyDir -PreSnapshot $preSnap
     }
-    if ($parentOwnsTarget) {
-        try {
-            $hklm64Ui = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
-                [Microsoft.Win32.RegistryHive]::LocalMachine,
-                [Microsoft.Win32.RegistryView]::Registry64)
-            try {
-                $uKeyUi = $hklm64Ui.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin", $false)
-                if ($uKeyUi) {
-                    try {
-                        $activeRtUi = [string]$uKeyUi.GetValue("ActiveRuntimeDir", "")
-                        if (-not [string]::IsNullOrWhiteSpace($activeRtUi)) {
-                            $uiHostExe = Join-Path $activeRtUi "KeyKeyUIHost.exe"
-                            if (Test-Path -LiteralPath $uiHostExe) {
-                                Start-Process -FilePath $uiHostExe -ArgumentList "--background" -WorkingDirectory $activeRtUi -WindowStyle Hidden | Out-Null
-                            }
-                        }
-                    } finally { $uKeyUi.Dispose() }
-                }
-            } finally { $hklm64Ui.Dispose() }
-        } catch { }
-    }
     exit 0
 }
 
@@ -323,7 +302,6 @@ $required = @(
     "KeyKeyTSF32.dll",
     "KeyKeyPhraseHelper.dll",
     "KeyKeyPreferences.exe",
-    "KeyKeyUIHost.exe",
     "Databases\KeyKeyLexicon.klm",
     "Uninstall-KeyKeyWin.ps1",
     "LICENSE.txt",
@@ -393,7 +371,6 @@ Copy-Item (Join-Path $sourceDir "KeyKeyTSF64.dll") -Destination $runtimeDir -For
 Copy-Item (Join-Path $sourceDir "KeyKeyTSF32.dll") -Destination $runtimeDir -Force
 Copy-Item (Join-Path $sourceDir "KeyKeyPhraseHelper.dll") -Destination $runtimeDir -Force
 Copy-Item (Join-Path $sourceDir "KeyKeyPreferences.exe") -Destination $runtimeDir -Force
-Copy-Item (Join-Path $sourceDir "KeyKeyUIHost.exe") -Destination $runtimeDir -Force
 if (Test-Path (Join-Path $sourceDir "Databases\KeyKey.db")) {
     Copy-Item (Join-Path $sourceDir "Databases\KeyKey.db") -Destination (Join-Path $runtimeDir "Databases\KeyKey.db") -Force
 }
@@ -428,36 +405,6 @@ foreach ($topFile in @("Uninstall-KeyKeyWin.ps1", "TsfHotSwapInterop.cs", "KeyKe
 if ($LASTEXITCODE -ne 0) {
     throw "icacls failed granting read/execute on '$runtimeDir' (exit code $LASTEXITCODE)"
 }
-
-# Stage top-level $InstallDir\Databases\KeyKeyLexicon.klm via NTFS hard link (0 extra disk bytes, copy fallback)
-# so long-lived shell hosts such as explorer.exe that kept a pre-upgrade KeyKeyTSF64.dll mapped in RAM
-# immediately resolve parent\Databases\KeyKeyLexicon.klm and activate KeyKey without reboot or killing Explorer.
-$topDbDir = Join-Path $InstallDir "Databases"
-New-Item -ItemType Directory -Path $topDbDir -Force | Out-Null
-$rtKlmPath = Join-Path $runtimeDir "Databases\KeyKeyLexicon.klm"
-$topKlmPath = Join-Path $topDbDir "KeyKeyLexicon.klm"
-if (Test-Path -LiteralPath $topKlmPath) {
-    Remove-Item -LiteralPath $topKlmPath -Force -ErrorAction SilentlyContinue
-}
-if (Test-Path -LiteralPath $topKlmPath) {
-    # Never overwrite a live memory-mapped KLM in-place; move it aside into a same-volume quarantine folder first.
-    if (-not [KeyKeyWinNative.TsfHotSwapInterop]::TryRetireLockedFileOnVolume($topKlmPath)) {
-        throw "Could not remove or quarantine existing locked lexicon '$topKlmPath' before linking new runtime."
-    }
-}
-try {
-    New-Item -ItemType HardLink -Path $topKlmPath -Value $rtKlmPath -ErrorAction Stop | Out-Null
-} catch {
-    if (Test-Path -LiteralPath $topKlmPath) {
-        throw "Cannot stage '$topKlmPath' because a locked file still occupies the destination path."
-    }
-    Copy-Item -LiteralPath $rtKlmPath -Destination $topKlmPath -Force
-}
-& icacls.exe $topDbDir /grant "*S-1-15-2-1:(OI)(CI)RX" /T /Q | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    throw "icacls failed granting read/execute on '$topDbDir' (exit code $LASTEXITCODE)"
-}
-& icacls.exe $topDbDir /grant "*S-1-15-2-2:(OI)(CI)RX" /T /Q 2>$null | Out-Null
 
 # Configure %APPDATA%\KeyKey ACLs before switching COM registration so any ACL failure leaves prior registration intact.
 # Keep DataTables strictly read/execute-only so sandboxed apps cannot inject .cin tables.
@@ -686,47 +633,6 @@ try {
     throw $regErr
 }
 
-# One-pass cleanup of any leftover experimental {B87C6A12-3D49-4F52-*} machine keys from prior test builds.
-function Remove-ExperimentalRotatedKeyKeyMachineKeys {
-    $expPattern = '^\{B87C6A12-3D49-4F52-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
-    foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
-        $hklm = $null
-        try {
-            $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
-            foreach ($parentPath in @("SOFTWARE\Classes\CLSID", "SOFTWARE\Microsoft\CTF\TIP")) {
-                $parent = $null
-                try {
-                    $parent = $hklm.OpenSubKey($parentPath, $false)
-                    if ($parent) {
-                        foreach ($child in @($parent.GetSubKeyNames())) {
-                            if ($child -match $expPattern) {
-                                try { $hklm.DeleteSubKeyTree("$parentPath\$child", $false) } catch { }
-                            }
-                        }
-                    }
-                } catch { } finally {
-                    if ($parent) { $parent.Dispose() }
-                }
-            }
-        } catch { } finally {
-            if ($hklm) { $hklm.Dispose() }
-        }
-    }
-    $hklm64U = $null
-    $uKeyDel = $null
-    try {
-        $hklm64U = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
-        $uKeyDel = $hklm64U.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin", $true)
-        if ($uKeyDel) {
-            $uKeyDel.DeleteValue("ActiveTipClsid", $false)
-        }
-    } catch { } finally {
-        if ($uKeyDel) { $uKeyDel.Dispose() }
-        if ($hklm64U) { $hklm64U.Dispose() }
-    }
-}
-Remove-ExperimentalRotatedKeyKeyMachineKeys
-
 # Create Start Menu shortcut for Preferences & Phrase Editor.
 $prefExe = Join-Path $runtimeDir "KeyKeyPreferences.exe"
 $startMenuDir = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\KeyKey"
@@ -909,32 +815,6 @@ public static extern void SHChangeNotify(int wEventId, uint uFlags, System.IntPt
 }
 [KeyKeyWinNative.ShellAssocInterop]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 
-function Register-KeyKeyUiHostAutorun {
-    param(
-        [Parameter(Mandatory = $true)]
-        [Microsoft.Win32.RegistryKey]$BaseRoot,
-        [Parameter(Mandatory = $true)]
-        [string]$UiHostExePath
-    )
-    $runKey = $BaseRoot.CreateSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Run")
-    try {
-        $runKey.SetValue("KeyKeyUIHost", "`"$UiHostExePath`" --background", [Microsoft.Win32.RegistryValueKind]::String)
-    } finally {
-        $runKey.Dispose()
-    }
-}
-
-$uiHostPath = Join-Path $runtimeDir "KeyKeyUIHost.exe"
-$hklm64Run = $null
-try {
-    $hklm64Run = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
-        [Microsoft.Win32.RegistryHive]::LocalMachine,
-        [Microsoft.Win32.RegistryView]::Registry64)
-    Register-KeyKeyUiHostAutorun -BaseRoot $hklm64Run -UiHostExePath $uiHostPath
-} finally {
-    if ($hklm64Run) { $hklm64Run.Dispose() }
-}
-
 # Record complete Windows 11 Installed Apps metadata in HKLM only after both x64 and x86 registrations succeed.
 $uninstallScript = Join-Path $InstallDir "Uninstall-KeyKeyWin.ps1"
 $uninstallExe = Join-Path $InstallDir "KeyKeyUninstall.exe"
@@ -953,7 +833,7 @@ $quietUninstallCmd = if (Test-Path -LiteralPath $uninstallExe) {
 
 New-Item -Path $uninstKey -Force | Out-Null
 Set-ItemProperty -Path $uninstKey -Name "DisplayName" -Value "KeyKey for Windows 11"
-Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.5"
+Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.4"
 Set-ItemProperty -Path $uninstKey -Name "Publisher" -Value "Keith Li"
 Set-ItemProperty -Path $uninstKey -Name "DisplayIcon" -Value "$prefExe,0"
 Set-ItemProperty -Path $uninstKey -Name "InstallLocation" -Value $InstallDir
@@ -1022,61 +902,7 @@ function Stop-InstalledKeyKeyPreferences {
     }
 }
 
-function Stop-RetiredKeyKeyUiHost {
-    param(
-        [string]$RootInstallDir,
-        [string]$KeepExePath = ""
-    )
-    if ([string]::IsNullOrWhiteSpace($RootInstallDir)) {
-        return
-    }
-    $prefix = $RootInstallDir.TrimEnd('\', '/') + "\"
-    Get-Process -Name "KeyKeyUIHost" -ErrorAction SilentlyContinue | ForEach-Object {
-        $pPath = $null
-        try { $pPath = $_.MainModule.FileName } catch { }
-        if (-not [string]::IsNullOrWhiteSpace($pPath) -and
-            $pPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-            if (-not [string]::IsNullOrWhiteSpace($KeepExePath) -and
-                [string]::Equals($pPath, $KeepExePath, [StringComparison]::OrdinalIgnoreCase)) {
-                return
-            }
-            try {
-                Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-                [void]$_.WaitForExit(1000)
-            } catch { }
-        }
-    }
-}
-
-function Restart-StaleKeyKeySearchHost {
-    param([string]$ActiveRuntimeDir)
-    if ([string]::IsNullOrWhiteSpace($ActiveRuntimeDir)) {
-        return
-    }
-    $expectedPrefix = $ActiveRuntimeDir.TrimEnd('\', '/') + "\"
-    Get-Process -Name "SearchHost" -ErrorAction SilentlyContinue | ForEach-Object {
-        $hasStale = $false
-        try {
-            foreach ($m in @($_.Modules)) {
-                if ($m.ModuleName -like "KeyKeyTSF*.dll" -and
-                    -not $m.FileName.StartsWith($expectedPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-                    $hasStale = $true
-                    break
-                }
-            }
-        } catch { }
-        if ($hasStale) {
-            try {
-                Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-                [void]$_.WaitForExit(1500)
-            } catch { }
-        }
-    }
-}
-
 Stop-InstalledKeyKeyPreferences -RootInstallDir $InstallDir
-Stop-RetiredKeyKeyUiHost -RootInstallDir $InstallDir -KeepExePath $uiHostPath
-Restart-StaleKeyKeySearchHost -ActiveRuntimeDir $runtimeDir
 
 Get-ChildItem -LiteralPath $InstallDir -Directory -Filter "runtime-*" -ErrorAction SilentlyContinue |
     Where-Object { -not [string]::Equals($_.FullName, $runtimeDir, [StringComparison]::OrdinalIgnoreCase) } |

@@ -71,10 +71,6 @@ bool IsKeyboardDisabledCompartment(IUnknown* owner) {
 }
 
 std::wstring GetSiblingExePath(HINSTANCE hInst, const wchar_t* exeName) {
-    std::wstring resolved = ResolveActiveRuntimeSubPath(hInst, exeName);
-    if (!resolved.empty()) {
-        return resolved;
-    }
     std::wstring path;
     if (FAILED(GetModuleFullPath(hInst, path)) || path.empty()) {
         return exeName;
@@ -143,8 +139,6 @@ KeyKeyTextService::~KeyKeyTextService() {
     m_notifyWindow.destroy();
     m_toolTipWindow.destroy();
     m_symbolWindow.destroy();
-    hideAllRemotePopups();
-    m_uiHostClient.destroy();
     DllRelease();
 }
 
@@ -240,16 +234,8 @@ STDMETHODIMP KeyKeyTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, D
         tmEx->Release();
     }
     m_hasExplicitFocusLoss = false;
-    m_hasThreadFocusLoss = false;
     m_isProfileActive = true;
     m_hasValidCaretRect = false;
-    m_useRemoteUiHost = false;
-    m_remoteCandidateVisible = false;
-    m_remoteFloatingBarVisible = false;
-    m_remoteInputBufferVisible = false;
-    m_remotePunctKeyboardVisible = false;
-    m_remoteSymbolWindowVisible = false;
-    m_remoteSymbolCategories.clear();
     resetInlineCompositionCache();
     m_symbolWindowWanted = false;
     m_usingFloatingInputBuffer = false;
@@ -296,7 +282,6 @@ STDMETHODIMP KeyKeyTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, D
     if (isFloatingBarEnabled()) {
         ensureFloatingBarWindow();
     }
-    UiHostClient::EnsureHostProcessRunning(g_hInstance);
     syncFloatingBar(true, true);
     return S_OK;
 }
@@ -306,7 +291,6 @@ STDMETHODIMP KeyKeyTextService::Deactivate() {
     m_pendingCommitText.clear();
     m_pendingCommitContext = nullptr;
     m_hasExplicitFocusLoss = false;
-    m_hasThreadFocusLoss = false;
     m_hasValidCaretRect = false;
     resetInlineCompositionCache();
     m_symbolWindowWanted = false;
@@ -322,28 +306,13 @@ STDMETHODIMP KeyKeyTextService::Deactivate() {
         m_uiElement->Release();
         m_uiElement = nullptr;
     }
-    const bool evicting = KeyKeyEngineRuntime::IsEvictionSignaled(g_hInstance);
-    if (evicting) {
-        m_candidateWindow.destroy();
-        m_floatingBarWindow.destroy();
-        m_inputBufferWindow.destroy();
-        m_punctuationKeyboardWindow.destroy();
-        m_notifyWindow.destroy();
-        m_toolTipWindow.destroy();
-        m_symbolWindow.destroy();
-    } else {
-        m_candidateWindow.hide();
-        m_floatingBarWindow.hide();
-        m_inputBufferWindow.hide();
-        m_punctuationKeyboardWindow.hide();
-        m_notifyWindow.hide();
-        m_toolTipWindow.hide();
-        m_symbolWindow.hide();
-    }
-    hideAllRemotePopups();
-    m_uiHostClient.destroy();
-    m_useRemoteUiHost = false;
-    m_remoteSymbolCategories.clear();
+    m_candidateWindow.hide();
+    m_floatingBarWindow.hide();
+    m_inputBufferWindow.hide();
+    m_punctuationKeyboardWindow.hide();
+    m_notifyWindow.hide();
+    m_toolTipWindow.hide();
+    m_symbolWindow.hide();
 
     uninitCompartments();
     uninitLangBarItem();
@@ -374,14 +343,7 @@ STDMETHODIMP KeyKeyTextService::Deactivate() {
         m_session.reset();
     }
     m_runtime.reset();
-    if (evicting || KeyKeyEngineRuntime::IsEvictionSignaled(g_hInstance)) {
-        m_candidateWindow.destroy();
-        m_floatingBarWindow.destroy();
-        m_inputBufferWindow.destroy();
-        m_punctuationKeyboardWindow.destroy();
-        m_notifyWindow.destroy();
-        m_toolTipWindow.destroy();
-        m_symbolWindow.destroy();
+    if (KeyKeyEngineRuntime::IsEvictionSignaled(g_hInstance)) {
         KeyKeyEngineRuntime::EvictSharedInstance();
         EvictSharedDirect2DFactories();
     }
@@ -952,7 +914,6 @@ void KeyKeyTextService::ensureActiveContext(ITfContext* context) {
     m_activeContext = context;
     m_activeContext->AddRef();
     m_hasExplicitFocusLoss = false;
-    m_hasThreadFocusLoss = false;
     adviseTextLayoutSink(m_activeContext);
     primeCaretRectFromContext(m_activeContext);
 }
@@ -975,13 +936,6 @@ void KeyKeyTextService::cleanupCompositionForContextSwitch(ITfContext* oldContex
     m_punctuationKeyboardWindow.hide();
     m_toolTipWindow.hide();
     m_symbolWindow.hide();
-    if (m_useRemoteUiHost || m_forceRemoteUiHostForTest) {
-        if (m_remoteCandidateVisible) { m_uiHostClient.sendHideCandidate(); m_remoteCandidateVisible = false; }
-        if (m_remoteInputBufferVisible) { m_uiHostClient.sendHideInputBuffer(); m_remoteInputBufferVisible = false; }
-        if (m_remotePunctKeyboardVisible) { m_uiHostClient.sendHidePunctKeyboard(); m_remotePunctKeyboardVisible = false; }
-        m_uiHostClient.sendHideNotify(true);
-        if (m_remoteSymbolWindowVisible) { m_uiHostClient.sendHideSymbolWindow(); m_remoteSymbolWindowVisible = false; }
-    }
     m_symbolKeyboardNavActive = false;
     endUIElementIfNeeded();
 
@@ -1241,282 +1195,7 @@ HWND KeyKeyTextService::resolveActiveOwnerHwnd(ITfContext* preferredContext) con
             return owner;
         }
     }
-    if (HWND owner = tryNormalizeHost(GetForegroundWindow())) {
-        return owner;
-    }
-    struct ThreadOwnerSearch {
-        const KeyKeyTextService* svc;
-        HWND found;
-    } search{this, nullptr};
-    EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM lp) -> BOOL {
-        auto* st = reinterpret_cast<ThreadOwnerSearch*>(lp);
-        if (!IsWindowVisible(hwnd) || st->svc->isOwnPopupHwnd(hwnd)) {
-            return TRUE;
-        }
-        HWND norm = NormalizePopupOwnerHwnd(hwnd);
-        if (norm && !st->svc->isOwnPopupHwnd(norm)) {
-            st->found = norm;
-            return FALSE;
-        }
-        return TRUE;
-    }, reinterpret_cast<LPARAM>(&search));
-    return search.found;
-}
-
-bool KeyKeyTextService::ensureUiHostClient() {
-    if (m_uiHostClient.callbackHwnd() && IsWindow(m_uiHostClient.callbackHwnd())) {
-        return true;
-    }
-    return m_uiHostClient.ensureCallbackWindow(
-        g_hInstance,
-        [this](UiHostCallbackType type, LPARAM lp) {
-            handleUiHostCallback(type, lp);
-        });
-}
-
-void KeyKeyTextService::hideAllLocalPopups() {
-    m_candidateWindow.hide();
-    m_floatingBarWindow.hide();
-    m_inputBufferWindow.hide();
-    m_punctuationKeyboardWindow.hide();
-    m_notifyWindow.hide();
-    m_toolTipWindow.hide();
-    m_symbolWindow.hide();
-}
-
-void KeyKeyTextService::hideAllRemotePopups() {
-    const bool anyRemote = m_useRemoteUiHost ||
-                           m_forceRemoteUiHostForTest ||
-                           m_remoteCandidateVisible ||
-                           m_remoteFloatingBarVisible ||
-                           m_remoteInputBufferVisible ||
-                           m_remotePunctKeyboardVisible ||
-                           m_remoteSymbolWindowVisible;
-    bool fbDeferred = false;
-    bool symDeferred = false;
-    if (anyRemote && m_uiHostClient.callbackHwnd() && IsWindow(m_uiHostClient.callbackHwnd())) {
-        m_uiHostClient.sendHideAll(&fbDeferred, &symDeferred);
-    }
-    m_remoteCandidateVisible = false;
-    m_remoteFloatingBarVisible = m_remoteFloatingBarVisible && fbDeferred;
-    m_remoteInputBufferVisible = false;
-    m_remotePunctKeyboardVisible = false;
-    m_remoteSymbolWindowVisible = m_remoteSymbolWindowVisible && symDeferred;
-}
-
-bool KeyKeyTextService::shouldDelegateToUiHost(HWND probePopupHwnd) {
-    if (m_forceRemoteUiHostForTest) {
-        return ensureUiHostClient() && m_uiHostClient.isHostAvailable();
-    }
-    if (!m_useRemoteUiHost) {
-        const bool restrictedPopup = probePopupHwnd &&
-            IsPopupRestrictedOrSelfCloaked(probePopupHwnd, resolveActiveOwnerHwnd());
-        const bool dwriteUnavailableInAppContainer =
-            IsCurrentProcessAppContainer() && !CanRenderDirectWriteTextInCurrentProcess();
-        if (restrictedPopup || dwriteUnavailableInAppContainer) {
-            m_useRemoteUiHost = true;
-            hideAllLocalPopups();
-        }
-    }
-    if (m_useRemoteUiHost) {
-        return ensureUiHostClient() && m_uiHostClient.isHostAvailable();
-    }
-    return false;
-}
-
-KeyKeyPopupMenuSnapshot KeyKeyTextService::capturePopupMenuSnapshot() const {
-    KeyKeyPopupMenuSnapshot snap;
-    snap.inputMethods = availableInputMethods();
-    snap.primaryInputMethod = primaryInputMethod();
-    snap.uiLanguage = uiLanguage();
-    snap.chineseConverterToggleKey = chineseConverterToggleKey();
-    snap.capsLockAlphanumericMode = isCapsLockAlphanumericMode();
-    snap.alphanumericMode = isAlphanumericMode();
-    snap.simplifiedChineseEnabled = isSimplifiedChineseEnabled();
-    snap.fullWidthMode = isFullWidthMode();
-    snap.symbolPickerAvailable = isSymbolPickerAvailable();
-    snap.punctuationKeyboardAvailable = isPunctuationKeyboardAvailable();
-    snap.floatingBarEnabled = isFloatingBarEnabled();
-    snap.floatingBarMiniMode = isFloatingBarMiniMode();
-    return snap;
-}
-
-HRESULT KeyKeyTextService::executePopupMenuCommand(UINT wID) {
-    if (isSecureMode()) {
-        return E_ACCESSDENIED;
-    }
-    if (wID >= kKeyKeyMenuIdInputMethodBase) {
-        size_t idx = wID - kKeyKeyMenuIdInputMethodBase;
-        auto ims = availableInputMethods();
-        if (idx < ims.size()) {
-            selectInputMethodFromLangBar(ims[idx].identifier);
-        }
-        return S_OK;
-    }
-    switch (wID) {
-        case kKeyKeyMenuIdToggleAlpha:      toggleAlphanumericFromLangBar(); break;
-        case kKeyKeyMenuIdToggleFullWidth:  toggleFullWidthFromLangBar(); break;
-        case kKeyKeyMenuIdToggleSimplified: toggleSimplifiedFromLangBar(); break;
-        case kKeyKeyMenuIdOpenSymbols:
-            if (isSymbolPickerAvailable()) {
-                openSymbolPopupFromLangBar();
-            }
-            break;
-        case kKeyKeyMenuIdOpenPunctKeyboard:
-            if (isPunctuationKeyboardAvailable()) {
-                openPunctuationKeyboardFromLangBar();
-            }
-            break;
-        case kKeyKeyMenuIdOpenGeneric:        launchPreferencesApp(L"/generic"); break;
-        case kKeyKeyMenuIdOpenPhraseEditor:   launchPreferencesApp(L"/phrases"); break;
-        case kKeyKeyMenuIdCheckUpdates:       launchPreferencesApp(L"/update"); break;
-        case kKeyKeyMenuIdOpenPreferences:    launchPreferencesApp(L""); break;
-        case kKeyKeyMenuIdToggleFloatingBar:  toggleFloatingBarVisibilityFromUi(); break;
-        case kKeyKeyMenuIdToggleMiniMode:     toggleFloatingBarMiniModeFromUi(); break;
-        default: break;
-    }
-    return S_OK;
-}
-
-KeyKeyPopupMenuSnapshot KeyKeyTextService::buildMenuSnapshotForUiHost() const {
-    return capturePopupMenuSnapshot();
-}
-
-bool KeyKeyTextService::isCandidatePopupVisibleEffective() const {
-    return m_candidateWindow.isVisible() || m_remoteCandidateVisible;
-}
-
-bool KeyKeyTextService::isFloatingBarVisibleEffective() const {
-    return m_floatingBarWindow.isVisible() || m_remoteFloatingBarVisible;
-}
-
-bool KeyKeyTextService::isInputBufferVisibleEffective() const {
-    return m_inputBufferWindow.isVisible() || m_remoteInputBufferVisible;
-}
-
-bool KeyKeyTextService::isPunctuationKeyboardVisibleEffective() const {
-    return m_punctuationKeyboardWindow.isVisible() || m_remotePunctKeyboardVisible;
-}
-
-bool KeyKeyTextService::isSymbolWindowVisibleEffective() const {
-    return m_symbolWindow.isVisible() || m_remoteSymbolWindowVisible;
-}
-
-void KeyKeyTextService::handleUiHostCallback(UiHostCallbackType type, LPARAM lp) {
-    if (!m_threadMgr || !m_isProfileActive) {
-        return;
-    }
-    struct SelfRefGuard {
-        KeyKeyTextService* ptr;
-        explicit SelfRefGuard(KeyKeyTextService* p) : ptr(p) { ptr->AddRef(); }
-        ~SelfRefGuard() { ptr->Release(); }
-    } selfGuard(this);
-
-    if (type != UiHostCallbackType::HostHidPopups &&
-        m_hasThreadFocusLoss &&
-        IsCurrentThreadInputForeground()) {
-        m_hasThreadFocusLoss = false;
-    }
-
-    switch (type) {
-        case UiHostCallbackType::CandidateClick: {
-            if (!m_session) return;
-            ITfContext* ctx = getFocusedContext();
-            if (!ctx) return;
-            KeyKeyStepResult res = m_session->selectCandidateAtPageIndex(static_cast<size_t>(lp));
-            applyStepResult(ctx, res, true);
-            ctx->Release();
-            break;
-        }
-        case UiHostCallbackType::CandidatePage: {
-            if (!m_session) return;
-            ITfContext* ctx = getFocusedContext();
-            if (!ctx) return;
-            KeyKeyStepResult res = m_session->changeCandidatePage(lp != 0);
-            applyStepResult(ctx, res, true);
-            ctx->Release();
-            break;
-        }
-        case UiHostCallbackType::FloatingBarChiEng:
-            toggleAlphanumericFromLangBar();
-            break;
-        case UiHostCallbackType::FloatingBarWidth:
-            toggleFullWidthFromLangBar();
-            break;
-        case UiHostCallbackType::FloatingBarTradSimp:
-            toggleSimplifiedFromLangBar();
-            break;
-        case UiHostCallbackType::FloatingBarSymbols:
-            toggleSymbolWindow(nullptr, false);
-            break;
-        case UiHostCallbackType::FloatingBarToggleMini:
-            toggleFloatingBarMiniModeFromUi();
-            break;
-        case UiHostCallbackType::FloatingBarPosChanged: {
-            const int x = static_cast<int>(static_cast<int16_t>(LOWORD(lp)));
-            const int y = static_cast<int>(static_cast<int16_t>(HIWORD(lp)));
-            persistFloatingBarPosition(x, y);
-            break;
-        }
-        case UiHostCallbackType::MenuCommand: {
-            const UINT cmd = static_cast<UINT>(lp);
-            executePopupMenuCommand(cmd);
-            break;
-        }
-        case UiHostCallbackType::PunctSymbolSelected: {
-            m_remotePunctKeyboardVisible = false;
-            if (!m_session) return;
-            wchar_t ch = static_cast<wchar_t>(static_cast<uint16_t>(lp));
-            if (ch == 0) return;
-            ITfContext* ctx = getFocusedContext();
-            if (!ctx) return;
-            KeyKeyStepResult res = m_session->commitDirectText(std::wstring(1, ch));
-            applyStepResult(ctx, res, true);
-            ctx->Release();
-            break;
-        }
-        case UiHostCallbackType::SymbolItemSelected: {
-            m_symbolKeyboardNavActive = false;
-            if (!m_session) return;
-            const size_t itemIdx = static_cast<size_t>(LOWORD(lp));
-            const size_t catIdx = static_cast<size_t>(HIWORD(lp));
-            if (catIdx >= m_remoteSymbolCategories.size() ||
-                itemIdx >= m_remoteSymbolCategories[catIdx].items.size()) {
-                return;
-            }
-            ITfContext* ctx = getFocusedContext();
-            if (!ctx) return;
-            KeyKeyStepResult res = m_session->commitDirectText(m_remoteSymbolCategories[catIdx].items[itemIdx]);
-            applyStepResult(ctx, res, true);
-            ctx->Release();
-            break;
-        }
-        case UiHostCallbackType::SymbolCategoryChanged:
-            persistLoaderPlistKey("LastSymbolTablePage", std::to_string(static_cast<size_t>(lp)));
-            break;
-        case UiHostCallbackType::SymbolEditSnippets:
-            launchPreferencesApp(L"/snippets");
-            break;
-        case UiHostCallbackType::SymbolClosed:
-            m_remoteSymbolWindowVisible = false;
-            m_symbolWindowWanted = false;
-            m_symbolKeyboardNavActive = false;
-            syncFloatingBar(false, false);
-            break;
-        case UiHostCallbackType::PunctClosed:
-            m_remotePunctKeyboardVisible = false;
-            break;
-        case UiHostCallbackType::HostHidPopups:
-            m_remoteCandidateVisible = false;
-            m_remoteInputBufferVisible = false;
-            m_remoteFloatingBarVisible = false;
-            m_remoteSymbolWindowVisible = false;
-            m_remotePunctKeyboardVisible = false;
-            m_symbolKeyboardNavActive = false;
-            break;
-        default:
-            break;
-    }
+    return tryNormalizeHost(GetForegroundWindow());
 }
 
 RECT KeyKeyTextService::fallbackCaretRect() const {
@@ -1663,16 +1342,7 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumen
         m_symbolKeyboardNavActive = false;
         const bool sameProcessStillForeground = IsCurrentProcessInputForeground();
         if (!sameProcessStillForeground) {
-            if (!m_floatingBarWindow.isInPopupMenu()) {
-                m_floatingBarWindow.hide();
-            }
-            hideAllRemotePopups();
-        } else if (m_useRemoteUiHost || m_forceRemoteUiHostForTest) {
-            if (m_remoteCandidateVisible) { m_uiHostClient.sendHideCandidate(); m_remoteCandidateVisible = false; }
-            if (m_remoteInputBufferVisible) { m_uiHostClient.sendHideInputBuffer(); m_remoteInputBufferVisible = false; }
-            if (m_remotePunctKeyboardVisible) { m_uiHostClient.sendHidePunctKeyboard(); m_remotePunctKeyboardVisible = false; }
-            m_uiHostClient.sendHideNotify(true);
-            if (m_remoteSymbolWindowVisible) { m_uiHostClient.sendHideSymbolWindow(); m_remoteSymbolWindowVisible = false; }
+            m_floatingBarWindow.hide();
         }
         endUIElementIfNeeded();
     } else {
@@ -1682,24 +1352,13 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumen
         }
         if (m_isProfileActive) {
             syncFloatingBar(true, true);
-            if (m_symbolWindowWanted && isSymbolPickerAvailable() && !isSymbolWindowVisibleEffective()) {
-                if (shouldDelegateToUiHost()) {
-                    auto app = m_runtime->appearanceSettings();
-                    m_remoteSymbolCategories = m_runtime->symbolCategories();
-                    if (m_uiHostClient.sendShowSymbolWindow(
-                            m_remoteSymbolCategories, fallbackCaretRect(), true,
-                            app.themeMode, app.uiLanguage, app.lastSymbolTablePage)) {
-                        m_remoteSymbolWindowVisible = true;
+            if (m_symbolWindowWanted && isSymbolPickerAvailable() && !m_symbolWindow.isVisible()) {
+                RECT anchor = {};
+                if (m_floatingBarWindow.hwnd() && m_floatingBarWindow.isVisible() && GetWindowRect(m_floatingBarWindow.hwnd(), &anchor)) {
+                    if (ensureSymbolWindow()) {
+                        auto app = m_runtime->appearanceSettings();
+                        m_symbolWindow.show(m_runtime->symbolCategories(), anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
                         syncFloatingBar(false, false);
-                    }
-                } else {
-                    RECT anchor = {};
-                    if (m_floatingBarWindow.hwnd() && m_floatingBarWindow.isVisible() && GetWindowRect(m_floatingBarWindow.hwnd(), &anchor)) {
-                        if (ensureSymbolWindow()) {
-                            auto app = m_runtime->appearanceSettings();
-                            m_symbolWindow.show(m_runtime->symbolCategories(), anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
-                            syncFloatingBar(false, false);
-                        }
                     }
                 }
             }
@@ -1716,7 +1375,6 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumen
 // ---------------------------------------------------------------------------
 
 STDMETHODIMP KeyKeyTextService::OnSetThreadFocus() {
-    m_hasThreadFocusLoss = false;
     if (!m_threadMgr || !m_isProfileActive || m_hasExplicitFocusLoss) {
         return S_OK;
     }
@@ -1750,18 +1408,12 @@ STDMETHODIMP KeyKeyTextService::OnSetThreadFocus() {
 }
 
 STDMETHODIMP KeyKeyTextService::OnKillThreadFocus() {
-    m_hasThreadFocusLoss = true;
-    if (m_floatingBarWindow.isInPopupMenu()) {
-        m_candidateWindow.hide();
-        m_inputBufferWindow.hide();
-        m_punctuationKeyboardWindow.hide();
-        m_notifyWindow.hide();
-        m_toolTipWindow.hide();
-        m_symbolWindow.hide();
-    } else {
-        hideAllLocalPopups();
-    }
-    hideAllRemotePopups();
+    m_candidateWindow.hide();
+    m_inputBufferWindow.hide();
+    m_punctuationKeyboardWindow.hide();
+    m_toolTipWindow.hide();
+    m_symbolWindow.hide();
+    m_floatingBarWindow.hide();
     m_symbolKeyboardNavActive = false;
     endUIElementIfNeeded();
     return S_OK;
@@ -1786,20 +1438,16 @@ STDMETHODIMP KeyKeyTextService::OnActivated(REFCLSID clsid, REFGUID guidProfile,
     if (!fActivated) {
         m_isProfileActive = false;
         cleanupForDisabledContext(m_compositionContext ? m_compositionContext : m_activeContext);
-        hideAllLocalPopups();
-        hideAllRemotePopups();
+        m_candidateWindow.hide();
+        m_inputBufferWindow.hide();
+        m_punctuationKeyboardWindow.hide();
+        m_floatingBarWindow.hide();
+        m_symbolWindow.hide();
         m_symbolKeyboardNavActive = false;
+        m_toolTipWindow.hide();
         endUIElementIfNeeded();
         if (KeyKeyEngineRuntime::IsEvictionSignaled(g_hInstance)) {
-            m_candidateWindow.destroy();
-            m_floatingBarWindow.destroy();
-            m_inputBufferWindow.destroy();
-            m_punctuationKeyboardWindow.destroy();
-            m_notifyWindow.destroy();
-            m_toolTipWindow.destroy();
-            m_symbolWindow.destroy();
             KeyKeyEngineRuntime::EvictSharedInstance();
-            EvictSharedDirect2DFactories();
         }
         return S_OK;
     }
@@ -1822,24 +1470,13 @@ STDMETHODIMP KeyKeyTextService::OnActivated(REFCLSID clsid, REFGUID guidProfile,
     }
     if (hasFocusedDoc || !m_hasExplicitFocusLoss) {
         syncFloatingBar(true, true);
-        if (m_symbolWindowWanted && isSymbolPickerAvailable() && !isSymbolWindowVisibleEffective()) {
-            if (shouldDelegateToUiHost()) {
-                auto app = m_runtime->appearanceSettings();
-                m_remoteSymbolCategories = m_runtime->symbolCategories();
-                if (m_uiHostClient.sendShowSymbolWindow(
-                        m_remoteSymbolCategories, fallbackCaretRect(), true,
-                        app.themeMode, app.uiLanguage, app.lastSymbolTablePage)) {
-                    m_remoteSymbolWindowVisible = true;
+        if (m_symbolWindowWanted && isSymbolPickerAvailable() && !m_symbolWindow.isVisible()) {
+            RECT anchor = {};
+            if (m_floatingBarWindow.hwnd() && m_floatingBarWindow.isVisible() && GetWindowRect(m_floatingBarWindow.hwnd(), &anchor)) {
+                if (ensureSymbolWindow()) {
+                    auto app = m_runtime->appearanceSettings();
+                    m_symbolWindow.show(m_runtime->symbolCategories(), anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
                     syncFloatingBar(false, false);
-                }
-            } else {
-                RECT anchor = {};
-                if (m_floatingBarWindow.hwnd() && m_floatingBarWindow.isVisible() && GetWindowRect(m_floatingBarWindow.hwnd(), &anchor)) {
-                    if (ensureSymbolWindow()) {
-                        auto app = m_runtime->appearanceSettings();
-                        m_symbolWindow.show(m_runtime->symbolCategories(), anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
-                        syncFloatingBar(false, false);
-                    }
                 }
             }
         }
@@ -1859,30 +1496,23 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(BOOL fForeground) {
         m_session->cancelPendingShiftTap();
     }
     if (!fForeground) {
-        hideAllLocalPopups();
-        hideAllRemotePopups();
+        m_candidateWindow.hide();
+        m_inputBufferWindow.hide();
+        m_punctuationKeyboardWindow.hide();
+        m_floatingBarWindow.hide();
+        m_symbolWindow.hide();
         m_symbolKeyboardNavActive = false;
+        m_toolTipWindow.hide();
         endUIElementIfNeeded();
     } else if (m_isProfileActive) {
         syncFloatingBar(true, false);
-        if (m_symbolWindowWanted && isSymbolPickerAvailable() && !isSymbolWindowVisibleEffective()) {
-            if (shouldDelegateToUiHost()) {
-                auto app = m_runtime->appearanceSettings();
-                m_remoteSymbolCategories = m_runtime->symbolCategories();
-                if (m_uiHostClient.sendShowSymbolWindow(
-                        m_remoteSymbolCategories, fallbackCaretRect(), true,
-                        app.themeMode, app.uiLanguage, app.lastSymbolTablePage)) {
-                    m_remoteSymbolWindowVisible = true;
+        if (m_symbolWindowWanted && isSymbolPickerAvailable() && !m_symbolWindow.isVisible()) {
+            RECT anchor = {};
+            if (m_floatingBarWindow.hwnd() && m_floatingBarWindow.isVisible() && GetWindowRect(m_floatingBarWindow.hwnd(), &anchor)) {
+                if (ensureSymbolWindow()) {
+                    auto app = m_runtime->appearanceSettings();
+                    m_symbolWindow.show(m_runtime->symbolCategories(), anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
                     syncFloatingBar(false, false);
-                }
-            } else {
-                RECT anchor = {};
-                if (m_floatingBarWindow.hwnd() && m_floatingBarWindow.isVisible() && GetWindowRect(m_floatingBarWindow.hwnd(), &anchor)) {
-                    if (ensureSymbolWindow()) {
-                        auto app = m_runtime->appearanceSettings();
-                        m_symbolWindow.show(m_runtime->symbolCategories(), anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
-                        syncFloatingBar(false, false);
-                    }
                 }
             }
         }
@@ -1899,10 +1529,10 @@ void KeyKeyTextService::cleanupForDisabledContext(ITfContext* context) {
         m_usingFloatingInputBuffer ||
         !m_pendingCommitText.empty() ||
         (m_session && (m_session->isComposing() || m_session->isCandidateVisible())) ||
-        isCandidatePopupVisibleEffective() ||
-        isInputBufferVisibleEffective() ||
-        isPunctuationKeyboardVisibleEffective() ||
-        isSymbolWindowVisibleEffective();
+        m_candidateWindow.isVisible() ||
+        m_inputBufferWindow.isVisible() ||
+        m_punctuationKeyboardWindow.isVisible() ||
+        m_symbolWindow.isVisible();
     if (hasPendingOrActive) {
         cleanupCompositionForContextSwitch(m_compositionContext ? m_compositionContext : context);
     }
@@ -2028,7 +1658,6 @@ bool KeyKeyTextService::isContextDisabledOrPassword(ITfContext* context) {
             }
             if (!selfHolder->m_threadMgr ||
                 selfHolder->m_hasExplicitFocusLoss ||
-                selfHolder->m_hasThreadFocusLoss ||
                 selfHolder->m_inputScopeGeneration != probeGen ||
                 (selfHolder->m_activeContext && selfHolder->m_activeContext != ctxHolder.get())) {
                 return S_OK;
@@ -2087,7 +1716,7 @@ STDMETHODIMP KeyKeyTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LP
     const bool ctrlDown = (keyState[VK_CONTROL] & 0x80) != 0;
     const bool altDown = (keyState[VK_MENU] & 0x80) != 0;
     const bool winDown = ((keyState[VK_LWIN] & 0x80) != 0) || ((keyState[VK_RWIN] & 0x80) != 0);
-    if (isPunctuationKeyboardVisibleEffective() && !ctrlDown && !altDown && !winDown) {
+    if (m_punctuationKeyboardWindow.isVisible() && !ctrlDown && !altDown && !winDown) {
         if (wParam == VK_ESCAPE) {
             m_session->cancelPendingShiftTap();
             *pfEaten = TRUE;
@@ -2100,7 +1729,7 @@ STDMETHODIMP KeyKeyTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LP
             return S_OK;
         }
     }
-    if (isSymbolWindowVisibleEffective() && m_symbolKeyboardNavActive &&
+    if (m_symbolWindow.isVisible() && m_symbolKeyboardNavActive &&
         !m_session->isComposing() && !m_session->isCandidateVisible()) {
         if (SymbolWindow::isNavigationKey(static_cast<UINT>(wParam), ctrlDown, altDown, winDown)) {
             m_session->cancelPendingShiftTap();
@@ -2183,7 +1812,7 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
         cleanupForDisabledContext(effCtx);
         return S_OK;
     }
-    if (!isFloatingBarVisibleEffective() && isFloatingBarEnabled()) {
+    if (!m_floatingBarWindow.isVisible() && isFloatingBarEnabled()) {
         syncFloatingBar(true, false);
     }
     BYTE keyState[256] = {};
@@ -2192,14 +1821,10 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
     const bool ctrlDown = (keyState[VK_CONTROL] & 0x80) != 0;
     const bool altDown = (keyState[VK_MENU] & 0x80) != 0;
     const bool winDown = ((keyState[VK_LWIN] & 0x80) != 0) || ((keyState[VK_RWIN] & 0x80) != 0);
-    if (isPunctuationKeyboardVisibleEffective() && !ctrlDown && !altDown && !winDown) {
+    if (m_punctuationKeyboardWindow.isVisible() && !ctrlDown && !altDown && !winDown) {
         if (wParam == VK_ESCAPE) {
             m_session->cancelPendingShiftTap();
             m_punctuationKeyboardWindow.hide();
-            if (m_remotePunctKeyboardVisible) {
-                m_uiHostClient.sendHidePunctKeyboard();
-                m_remotePunctKeyboardVisible = false;
-            }
             *pfEaten = TRUE;
             return S_OK;
         }
@@ -2207,10 +1832,6 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
         if (PunctuationKeyboardWindow::lookupSymbolForVirtualKey(static_cast<UINT>(wParam), mapped)) {
             m_session->cancelPendingShiftTap();
             m_punctuationKeyboardWindow.hide();
-            if (m_remotePunctKeyboardVisible) {
-                m_uiHostClient.sendHidePunctKeyboard();
-                m_remotePunctKeyboardVisible = false;
-            }
             *pfEaten = TRUE;
             if (effCtx) {
                 KeyKeyStepResult symRes = m_session->commitDirectText(mapped);
@@ -2219,21 +1840,10 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
             return S_OK;
         }
     }
-    if (isSymbolWindowVisibleEffective() && m_symbolKeyboardNavActive &&
+    if (m_symbolWindow.isVisible() && m_symbolKeyboardNavActive &&
         !m_session->isComposing() && !m_session->isCandidateVisible()) {
         if (SymbolWindow::isNavigationKey(static_cast<UINT>(wParam), ctrlDown, altDown, winDown)) {
             m_session->cancelPendingShiftTap();
-            if (m_remoteSymbolWindowVisible) {
-                m_uiHostClient.sendSymbolNavKey(static_cast<UINT>(wParam), shiftDown, altDown);
-                if (wParam == VK_ESCAPE) {
-                    m_remoteSymbolWindowVisible = false;
-                    m_symbolWindowWanted = false;
-                    m_symbolKeyboardNavActive = false;
-                    syncFloatingBar(false, false);
-                }
-                *pfEaten = TRUE;
-                return S_OK;
-            }
             std::wstring chosenSym;
             m_symbolWindow.handleNavigationKey(static_cast<UINT>(wParam), shiftDown, chosenSym, altDown);
             if (!m_symbolWindow.isVisible()) {
@@ -2315,7 +1925,7 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
         cleanupForDisabledContext(effCtx);
         return S_OK;
     }
-    if (!isFloatingBarVisibleEffective() && isFloatingBarEnabled()) {
+    if (!m_floatingBarWindow.isVisible() && isFloatingBarEnabled()) {
         syncFloatingBar(true, false);
     }
     // Preserved keys (e.g., Shift+Space) bypass OnTestKeyDown; cancel any armed Shift tap so
@@ -2346,12 +1956,8 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
             *pfEaten = FALSE;
             return S_OK;
         }
-        if (isPunctuationKeyboardVisibleEffective()) {
+        if (m_punctuationKeyboardWindow.isVisible()) {
             m_punctuationKeyboardWindow.hide();
-            if (m_remotePunctKeyboardVisible) {
-                m_uiHostClient.sendHidePunctKeyboard();
-                m_remotePunctKeyboardVisible = false;
-            }
             *pfEaten = TRUE;
             return S_OK;
         }
@@ -2369,12 +1975,8 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
             *pfEaten = FALSE;
             return S_OK;
         }
-        if (isSymbolWindowVisibleEffective()) {
+        if (m_symbolWindow.isVisible()) {
             m_symbolWindow.hide();
-            if (m_remoteSymbolWindowVisible) {
-                m_uiHostClient.sendHideSymbolWindow();
-                m_remoteSymbolWindowVisible = false;
-            }
             m_symbolWindowWanted = false;
             m_symbolKeyboardNavActive = false;
             syncFloatingBar(false, false);
@@ -2446,8 +2048,6 @@ STDMETHODIMP KeyKeyTextService::OnCompositionTerminated(TfEditCookie ecWrite, IT
     }
     m_inputBufferWindow.hide();
     m_candidateWindow.hide();
-    if (m_remoteInputBufferVisible) { m_uiHostClient.sendHideInputBuffer(); m_remoteInputBufferVisible = false; }
-    if (m_remoteCandidateVisible) { m_uiHostClient.sendHideCandidate(); m_remoteCandidateVisible = false; }
     endUIElementIfNeeded();
     return S_OK;
 }
@@ -2478,7 +2078,7 @@ STDMETHODIMP KeyKeyTextService::OnEndEdit(ITfContext* pic, TfEditCookie /*ecRead
 }
 
 STDMETHODIMP KeyKeyTextService::OnLayoutChange(ITfContext* pic, TfLayoutCode lcode, ITfContextView* /*pView*/) {
-    if (lcode != TF_LC_CHANGE || !pic || !m_threadMgr || m_hasExplicitFocusLoss || m_hasThreadFocusLoss) {
+    if (lcode != TF_LC_CHANGE || !pic || !m_threadMgr || m_hasExplicitFocusLoss) {
         return S_OK;
     }
     if (!m_composition && !m_usingFloatingInputBuffer && !m_candidateSessionActive) {
@@ -2501,7 +2101,7 @@ STDMETHODIMP KeyKeyTextService::OnLayoutChange(ITfContext* pic, TfLayoutCode lco
     });
 
     auto* readSession = new (std::nothrow) KeyKeyEditSession([selfHolder, ctxHolder](TfEditCookie ec) -> HRESULT {
-        if (!selfHolder->m_threadMgr || selfHolder->m_hasExplicitFocusLoss || selfHolder->m_hasThreadFocusLoss) {
+        if (!selfHolder->m_threadMgr || selfHolder->m_hasExplicitFocusLoss) {
             return S_OK;
         }
         if (!selfHolder->m_composition && !selfHolder->m_usingFloatingInputBuffer && !selfHolder->m_candidateSessionActive) {
@@ -2531,31 +2131,19 @@ STDMETHODIMP KeyKeyTextService::OnLayoutChange(ITfContext* pic, TfLayoutCode lco
             selfHolder->m_hasValidCaretRect = true;
             RECT candAnchor = rcExt;
             if (selfHolder->m_usingFloatingInputBuffer &&
-                selfHolder->isInputBufferVisibleEffective() &&
+                selfHolder->m_inputBufferWindow.isVisible() &&
                 !selfHolder->m_lastInputBufferData.composingText.empty() &&
                 !IsSecureMode(selfHolder->m_activateFlags) &&
-                !IsNonImmersiveGameUiLessMode(selfHolder->m_activateFlags)) {
-                if (selfHolder->shouldDelegateToUiHost(selfHolder->m_inputBufferWindow.hwnd())) {
-                    if (selfHolder->m_uiHostClient.sendUpdateInputBuffer(selfHolder->m_lastInputBufferData, rcExt)) {
-                        selfHolder->m_remoteInputBufferVisible = true;
-                    }
-                } else if (selfHolder->ensureInputBufferWindow()) {
-                    selfHolder->m_inputBufferWindow.updateAndShow(selfHolder->m_lastInputBufferData, rcExt);
-                    candAnchor = selfHolder->m_inputBufferWindow.cursorAnchorRect();
-                }
+                !IsNonImmersiveGameUiLessMode(selfHolder->m_activateFlags) &&
+                selfHolder->ensureInputBufferWindow()) {
+                selfHolder->m_inputBufferWindow.updateAndShow(selfHolder->m_lastInputBufferData, rcExt);
+                candAnchor = selfHolder->m_inputBufferWindow.cursorAnchorRect();
             }
             if (selfHolder->m_candidateSessionActive &&
                 selfHolder->shouldShowOwnCandidatePopup() &&
-                !selfHolder->m_lastCandidateWindowData.candidates.empty()) {
-                if (selfHolder->shouldDelegateToUiHost(selfHolder->m_candidateWindow.hwnd())) {
-                    if (selfHolder->m_uiHostClient.sendUpdateCandidate(
-                            selfHolder->m_lastCandidateWindowData, candAnchor,
-                            selfHolder->m_usingFloatingInputBuffer && selfHolder->m_remoteInputBufferVisible)) {
-                        selfHolder->m_remoteCandidateVisible = true;
-                    }
-                } else if (selfHolder->ensureCandidateWindow()) {
-                    selfHolder->m_candidateWindow.updateAndShow(selfHolder->m_lastCandidateWindowData, candAnchor);
-                }
+                !selfHolder->m_lastCandidateWindowData.candidates.empty() &&
+                selfHolder->ensureCandidateWindow()) {
+                selfHolder->m_candidateWindow.updateAndShow(selfHolder->m_lastCandidateWindowData, candAnchor);
             }
         }
         return S_OK;
@@ -2643,7 +2231,7 @@ STDMETHODIMP KeyKeyTextService::OnChange(REFGUID rguid) {
 // ---------------------------------------------------------------------------
 
 void KeyKeyTextService::presentAuxiliaryPopups(const KeyKeyStepResult& step, const RECT& anchorRect) {
-    if (!IsSecureMode(m_activateFlags) && !IsNonImmersiveGameUiLessMode(m_activateFlags) && !m_hasThreadFocusLoss) {
+    if (!IsSecureMode(m_activateFlags) && !IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         std::string theme = m_runtime ? m_runtime->appearanceSettings().themeMode : "Auto";
         if (step.openPunctuationKeyboard && isPunctuationKeyboardAvailable()) {
             togglePunctuationKeyboard(anchorRect);
@@ -2651,47 +2239,18 @@ void KeyKeyTextService::presentAuxiliaryPopups(const KeyKeyStepResult& step, con
         if (step.openSymbolWindow && isSymbolPickerAvailable()) {
             toggleSymbolWindow(nullptr);
         }
-        if (!step.statusToastBody.empty()) {
-            if (shouldDelegateToUiHost(m_notifyWindow.hwnd())) {
-                m_notifyWindow.hide();
-                m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
-            } else if (ensureNotifyWindow()) {
-                if (shouldDelegateToUiHost(m_notifyWindow.hwnd())) {
-                    m_notifyWindow.hide();
-                    m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
-                } else {
-                    m_notifyWindow.showToast(step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
-                    if (shouldDelegateToUiHost(m_notifyWindow.hwnd())) {
-                        m_notifyWindow.hide();
-                        m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
-                    }
-                }
-            }
+        if (!step.statusToastBody.empty() && ensureNotifyWindow()) {
+            m_notifyWindow.showToast(step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
         }
         RECT tipAnchor = (m_usingFloatingInputBuffer && m_inputBufferWindow.isVisible())
             ? m_inputBufferWindow.cursorAnchorRect()
             : anchorRect;
-        if (!step.toolTipText.empty() && !isCandidatePopupVisibleEffective() && !isSymbolWindowVisibleEffective()) {
-            if (shouldDelegateToUiHost(m_toolTipWindow.hwnd())) {
-                m_toolTipWindow.hide();
-                m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
-            } else if (ensureToolTipWindow()) {
-                if (shouldDelegateToUiHost(m_toolTipWindow.hwnd())) {
-                    m_toolTipWindow.hide();
-                    m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
-                } else {
-                    m_toolTipWindow.showToast(L"", step.toolTipText, tipAnchor, true, theme);
-                    if (shouldDelegateToUiHost(m_toolTipWindow.hwnd())) {
-                        m_toolTipWindow.hide();
-                        m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
-                    }
-                }
+        if (!step.toolTipText.empty() && !m_candidateWindow.isVisible() && !m_symbolWindow.isVisible()) {
+            if (ensureToolTipWindow()) {
+                m_toolTipWindow.showToast(L"", step.toolTipText, tipAnchor, true, theme);
             }
-        } else if (isCandidatePopupVisibleEffective() || isSymbolWindowVisibleEffective() || !step.composingText.empty()) {
+        } else if (m_candidateWindow.isVisible() || m_symbolWindow.isVisible() || !step.composingText.empty()) {
             m_toolTipWindow.hide();
-            if (m_useRemoteUiHost || m_forceRemoteUiHostForTest) {
-                m_uiHostClient.sendHideNotify(true);
-            }
         }
     }
     syncCompartmentsFromSession();
@@ -2873,14 +2432,10 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
                     selfHolder->m_lastInputBufferData = {};
                     selfHolder->m_inputBufferWindow.hide();
                     selfHolder->m_candidateWindow.hide();
-                    if (selfHolder->m_remoteInputBufferVisible) { selfHolder->m_uiHostClient.sendHideInputBuffer(); selfHolder->m_remoteInputBufferVisible = false; }
-                    if (selfHolder->m_remoteCandidateVisible) { selfHolder->m_uiHostClient.sendHideCandidate(); selfHolder->m_remoteCandidateVisible = false; }
                     selfHolder->endUIElementIfNeeded();
                 }
                 selfHolder->m_lastEditHr = FAILED(hr) ? hr : E_FAIL;
-                if (!selfHolder->m_hasThreadFocusLoss) {
-                    selfHolder->presentAuxiliaryPopups(resultCopy, state->caretRect);
-                }
+                selfHolder->presentAuxiliaryPopups(resultCopy, state->caretRect);
                 return selfHolder->m_lastEditHr;
             }
             if (state->caretRectMeasured) {
@@ -2890,15 +2445,8 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
             const RECT displayRect = state->caretRectMeasured
                 ? state->caretRect
                 : (selfHolder->m_hasValidCaretRect ? selfHolder->m_lastCaretRect : state->caretRect);
-            if (!selfHolder->m_hasThreadFocusLoss) {
-                selfHolder->updateCandidatePresentation(resultCopy, displayRect);
-                selfHolder->presentAuxiliaryPopups(resultCopy, displayRect);
-            } else {
-                selfHolder->m_inputBufferWindow.hide();
-                selfHolder->m_candidateWindow.hide();
-                if (selfHolder->m_remoteInputBufferVisible) { selfHolder->m_uiHostClient.sendHideInputBuffer(); selfHolder->m_remoteInputBufferVisible = false; }
-                if (selfHolder->m_remoteCandidateVisible) { selfHolder->m_uiHostClient.sendHideCandidate(); selfHolder->m_remoteCandidateVisible = false; }
-            }
+            selfHolder->updateCandidatePresentation(resultCopy, displayRect);
+            selfHolder->presentAuxiliaryPopups(resultCopy, displayRect);
             selfHolder->m_lastEditHr = S_OK;
         }
         return hr;
@@ -2920,14 +2468,6 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
                 m_lastInputBufferData = {};
                 m_inputBufferWindow.hide();
                 m_candidateWindow.hide();
-                if (m_remoteInputBufferVisible) {
-                    m_uiHostClient.sendHideInputBuffer();
-                    m_remoteInputBufferVisible = false;
-                }
-                if (m_remoteCandidateVisible) {
-                    m_uiHostClient.sendHideCandidate();
-                    m_remoteCandidateVisible = false;
-                }
                 endUIElementIfNeeded();
                 hrEditOutcome = FAILED(hrEffective) ? hrEffective : E_FAIL;
             } else if (FAILED(hrEffective)) {
@@ -2936,14 +2476,6 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
                     m_lastInputBufferData = {};
                     m_inputBufferWindow.hide();
                     m_candidateWindow.hide();
-                    if (m_remoteInputBufferVisible) {
-                        m_uiHostClient.sendHideInputBuffer();
-                        m_remoteInputBufferVisible = false;
-                    }
-                    if (m_remoteCandidateVisible) {
-                        m_uiHostClient.sendHideCandidate();
-                        m_remoteCandidateVisible = false;
-                    }
                     endUIElementIfNeeded();
                 }
                 hrEditOutcome = hrEffective;
@@ -2999,12 +2531,10 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
                                 selfHolder->m_lastInputBufferData = {};
                                 selfHolder->m_inputBufferWindow.hide();
                                 selfHolder->m_candidateWindow.hide();
-                                if (selfHolder->m_remoteInputBufferVisible) { selfHolder->m_uiHostClient.sendHideInputBuffer(); selfHolder->m_remoteInputBufferVisible = false; }
-                                if (selfHolder->m_remoteCandidateVisible) { selfHolder->m_uiHostClient.sendHideCandidate(); selfHolder->m_remoteCandidateVisible = false; }
                                 selfHolder->endUIElementIfNeeded();
                             }
                             selfHolder->m_lastEditHr = FAILED(hr) ? hr : E_FAIL;
-                            if (asyncState->asyncPhase && !selfHolder->m_hasThreadFocusLoss) {
+                            if (asyncState->asyncPhase) {
                                 selfHolder->presentAuxiliaryPopups(resultCopy, asyncState->caretRect);
                             }
                             return selfHolder->m_lastEditHr;
@@ -3016,16 +2546,9 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
                         const RECT displayRect = asyncState->caretRectMeasured
                             ? asyncState->caretRect
                             : (selfHolder->m_hasValidCaretRect ? selfHolder->m_lastCaretRect : asyncState->caretRect);
-                        if (!selfHolder->m_hasThreadFocusLoss) {
-                            selfHolder->updateCandidatePresentation(resultCopy, displayRect);
-                        } else {
-                            selfHolder->m_inputBufferWindow.hide();
-                            selfHolder->m_candidateWindow.hide();
-                            if (selfHolder->m_remoteInputBufferVisible) { selfHolder->m_uiHostClient.sendHideInputBuffer(); selfHolder->m_remoteInputBufferVisible = false; }
-                            if (selfHolder->m_remoteCandidateVisible) { selfHolder->m_uiHostClient.sendHideCandidate(); selfHolder->m_remoteCandidateVisible = false; }
-                        }
+                        selfHolder->updateCandidatePresentation(resultCopy, displayRect);
                         selfHolder->m_lastEditHr = S_OK;
-                        if (asyncState->asyncPhase && !selfHolder->m_hasThreadFocusLoss) {
+                        if (asyncState->asyncPhase) {
                             selfHolder->presentAuxiliaryPopups(resultCopy, displayRect);
                         }
                         return S_OK;
@@ -3065,8 +2588,6 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
                 }
                 m_inputBufferWindow.hide();
                 m_candidateWindow.hide();
-                if (m_remoteInputBufferVisible) { m_uiHostClient.sendHideInputBuffer(); m_remoteInputBufferVisible = false; }
-                if (m_remoteCandidateVisible) { m_uiHostClient.sendHideCandidate(); m_remoteCandidateVisible = false; }
                 endUIElementIfNeeded();
             }
         }
@@ -3459,46 +2980,18 @@ void KeyKeyTextService::onUiElementShowChanged(bool wantShow) {
     bool actuallyShown = false;
     if (!wantShow) {
         m_candidateWindow.hide();
-        if (m_remoteCandidateVisible) {
-            m_uiHostClient.sendHideCandidate();
-            m_remoteCandidateVisible = false;
-        }
     } else if (m_candidateSessionActive &&
                !m_lastCandidateWindowData.candidates.empty() &&
-               shouldShowOwnCandidatePopup() &&
-               !m_hasThreadFocusLoss) {
+               shouldShowOwnCandidatePopup()) {
         RECT anchor = (m_usingFloatingInputBuffer && m_inputBufferWindow.isVisible())
             ? m_inputBufferWindow.cursorAnchorRect()
             : (m_hasValidCaretRect ? m_lastCaretRect : fallbackCaretRect());
-        if (shouldDelegateToUiHost(m_candidateWindow.hwnd())) {
-            m_candidateWindow.hide();
-            actuallyShown = m_uiHostClient.sendUpdateCandidate(
-                m_lastCandidateWindowData, anchor, m_usingFloatingInputBuffer && m_remoteInputBufferVisible);
-            m_remoteCandidateVisible = actuallyShown;
-        } else if (ensureCandidateWindow()) {
-            if (shouldDelegateToUiHost(m_candidateWindow.hwnd())) {
-                m_candidateWindow.hide();
-                actuallyShown = m_uiHostClient.sendUpdateCandidate(
-                    m_lastCandidateWindowData, anchor, m_usingFloatingInputBuffer && m_remoteInputBufferVisible);
-                m_remoteCandidateVisible = actuallyShown;
-            } else {
-                m_candidateWindow.updateAndShow(m_lastCandidateWindowData, anchor);
-                if (shouldDelegateToUiHost(m_candidateWindow.hwnd())) {
-                    m_candidateWindow.hide();
-                    actuallyShown = m_uiHostClient.sendUpdateCandidate(
-                        m_lastCandidateWindowData, anchor, m_usingFloatingInputBuffer && m_remoteInputBufferVisible);
-                    m_remoteCandidateVisible = actuallyShown;
-                } else {
-                    actuallyShown = true;
-                }
-            }
+        if (ensureCandidateWindow()) {
+            m_candidateWindow.updateAndShow(m_lastCandidateWindowData, anchor);
+            actuallyShown = true;
         }
     } else {
         m_candidateWindow.hide();
-        if (m_remoteCandidateVisible) {
-            m_uiHostClient.sendHideCandidate();
-            m_remoteCandidateVisible = false;
-        }
     }
     if (m_uiElement) {
         m_uiElement->setShownState(actuallyShown);
@@ -3629,8 +3122,8 @@ bool KeyKeyTextService::ensureFloatingBarWindow() {
     }
     FloatingBarCallbacks fbCallbacks;
     fbCallbacks.onInputMethodClick = [this](POINT anchor, bool openAbove) {
-        if (isSecureMode()) return;
-        HMENU hMenu = BuildKeyKeyInputMethodPopupMenu(capturePopupMenuSnapshot());
+        if (!m_langBarButton || isSecureMode()) return;
+        HMENU hMenu = m_langBarButton->buildInputMethodPopupMenu();
         showPopupMenuFromFloatingBar(hMenu, anchor, openAbove);
     };
     fbCallbacks.onChiEngClick = [this]() {
@@ -3646,13 +3139,13 @@ bool KeyKeyTextService::ensureFloatingBarWindow() {
         toggleSymbolWindow(&barRect, false);
     };
     fbCallbacks.onSettingsClick = [this](POINT anchor, bool openAbove) {
-        if (isSecureMode()) return;
-        HMENU hMenu = BuildKeyKeyWin32PopupMenu(capturePopupMenuSnapshot(), true, false);
+        if (!m_langBarButton || isSecureMode()) return;
+        HMENU hMenu = m_langBarButton->buildWin32PopupMenu(true, false);
         showPopupMenuFromFloatingBar(hMenu, anchor, openAbove);
     };
     fbCallbacks.onRightClick = [this](POINT anchor, bool openAbove) {
-        if (isSecureMode()) return;
-        HMENU hMenu = BuildKeyKeyWin32PopupMenu(capturePopupMenuSnapshot(), true, false);
+        if (!m_langBarButton || isSecureMode()) return;
+        HMENU hMenu = m_langBarButton->buildWin32PopupMenu(true, false);
         showPopupMenuFromFloatingBar(hMenu, anchor, openAbove);
     };
     fbCallbacks.onToggleMiniMode = [this]() {
@@ -3673,14 +3166,10 @@ bool KeyKeyTextService::ensureFloatingBarWindow() {
 void KeyKeyTextService::updateInputBufferPresentation(const KeyKeyStepResult& result, const RECT& caretRect) {
     if (!m_usingFloatingInputBuffer ||
         result.composingText.empty() ||
-        m_hasThreadFocusLoss ||
         IsSecureMode(m_activateFlags) ||
-        IsNonImmersiveGameUiLessMode(m_activateFlags)) {
+        IsNonImmersiveGameUiLessMode(m_activateFlags) ||
+        !ensureInputBufferWindow()) {
         m_inputBufferWindow.hide();
-        if (m_remoteInputBufferVisible) {
-            m_uiHostClient.sendHideInputBuffer();
-            m_remoteInputBufferVisible = false;
-        }
         m_lastInputBufferData = {};
         return;
     }
@@ -3695,37 +3184,14 @@ void KeyKeyTextService::updateInputBufferPresentation(const KeyKeyStepResult& re
         buf.themeMode = appearance.themeMode;
     }
     m_lastInputBufferData = buf;
-    if (shouldDelegateToUiHost(m_inputBufferWindow.hwnd())) {
-        m_inputBufferWindow.hide();
-        m_remoteInputBufferVisible = m_uiHostClient.sendUpdateInputBuffer(buf, caretRect);
-        return;
-    }
-    if (!ensureInputBufferWindow()) {
-        m_inputBufferWindow.hide();
-        m_lastInputBufferData = {};
-        return;
-    }
-    if (shouldDelegateToUiHost(m_inputBufferWindow.hwnd())) {
-        m_inputBufferWindow.hide();
-        m_remoteInputBufferVisible = m_uiHostClient.sendUpdateInputBuffer(buf, caretRect);
-        return;
-    }
     m_inputBufferWindow.updateAndShow(buf, caretRect);
-    if (shouldDelegateToUiHost(m_inputBufferWindow.hwnd())) {
-        m_inputBufferWindow.hide();
-        m_remoteInputBufferVisible = m_uiHostClient.sendUpdateInputBuffer(buf, caretRect);
-    }
 }
 
 void KeyKeyTextService::updateCandidatePresentation(const KeyKeyStepResult& result, const RECT& caretRect) {
     updateInputBufferPresentation(result, caretRect);
 
-    if (!result.candidateVisible || result.candidates.empty() || m_hasThreadFocusLoss) {
+    if (!result.candidateVisible || result.candidates.empty()) {
         m_candidateWindow.hide();
-        if (m_remoteCandidateVisible) {
-            m_uiHostClient.sendHideCandidate();
-            m_remoteCandidateVisible = false;
-        }
         endUIElementIfNeeded();
         return;
     }
@@ -3801,31 +3267,10 @@ void KeyKeyTextService::updateCandidatePresentation(const KeyKeyStepResult& resu
     if (m_uiElement) {
         m_uiElement->setShownState(showOwnPopup);
     }
-    if (showOwnPopup) {
-        if (shouldDelegateToUiHost(m_candidateWindow.hwnd())) {
-            m_candidateWindow.hide();
-            m_remoteCandidateVisible = m_uiHostClient.sendUpdateCandidate(
-                m_lastCandidateWindowData, effectiveAnchor, m_usingFloatingInputBuffer && m_remoteInputBufferVisible);
-        } else if (ensureCandidateWindow()) {
-            if (shouldDelegateToUiHost(m_candidateWindow.hwnd())) {
-                m_candidateWindow.hide();
-                m_remoteCandidateVisible = m_uiHostClient.sendUpdateCandidate(
-                    m_lastCandidateWindowData, effectiveAnchor, m_usingFloatingInputBuffer && m_remoteInputBufferVisible);
-            } else {
-                m_candidateWindow.updateAndShow(m_lastCandidateWindowData, effectiveAnchor);
-                if (shouldDelegateToUiHost(m_candidateWindow.hwnd())) {
-                    m_candidateWindow.hide();
-                    m_remoteCandidateVisible = m_uiHostClient.sendUpdateCandidate(
-                        m_lastCandidateWindowData, effectiveAnchor, m_usingFloatingInputBuffer && m_remoteInputBufferVisible);
-                }
-            }
-        }
+    if (showOwnPopup && ensureCandidateWindow()) {
+        m_candidateWindow.updateAndShow(m_lastCandidateWindowData, effectiveAnchor);
     } else {
         m_candidateWindow.hide();
-        if (m_remoteCandidateVisible) {
-            m_uiHostClient.sendHideCandidate();
-            m_remoteCandidateVisible = false;
-        }
     }
 }
 
@@ -3833,12 +3278,8 @@ void KeyKeyTextService::toggleSymbolWindow(const RECT* explicitAnchor, bool acti
     if (!isSymbolPickerAvailable()) {
         return;
     }
-    if (isSymbolWindowVisibleEffective()) {
+    if (m_symbolWindow.isVisible()) {
         m_symbolWindow.hide();
-        if (m_remoteSymbolWindowVisible) {
-            m_uiHostClient.sendHideSymbolWindow();
-            m_remoteSymbolWindowVisible = false;
-        }
         m_symbolWindowWanted = false;
         m_symbolKeyboardNavActive = false;
         syncFloatingBar(false, false);
@@ -3857,47 +3298,13 @@ void KeyKeyTextService::toggleSymbolWindow(const RECT* explicitAnchor, bool acti
             anchor = barRc;
         }
     }
-    auto app = m_runtime->appearanceSettings();
-    auto cats = m_runtime->symbolCategories();
-    if (shouldDelegateToUiHost(m_symbolWindow.hwnd())) {
-        m_symbolWindow.hide();
-        m_remoteSymbolCategories = std::move(cats);
-        if (m_uiHostClient.sendShowSymbolWindow(
-                m_remoteSymbolCategories, anchor, explicitAnchor == nullptr && m_remoteFloatingBarVisible,
-                app.themeMode, app.uiLanguage, app.lastSymbolTablePage)) {
-            m_remoteSymbolWindowVisible = true;
-            m_symbolWindowWanted = true;
-            m_symbolKeyboardNavActive = activateKeyboardNav;
-            syncFloatingBar(false, false);
-        }
-        return;
-    }
     if (!ensureSymbolWindow()) {
         return;
     }
-    if (shouldDelegateToUiHost(m_symbolWindow.hwnd())) {
-        m_symbolWindow.hide();
-        m_remoteSymbolCategories = std::move(cats);
-        if (m_uiHostClient.sendShowSymbolWindow(
-                m_remoteSymbolCategories, anchor, explicitAnchor == nullptr && m_remoteFloatingBarVisible,
-                app.themeMode, app.uiLanguage, app.lastSymbolTablePage)) {
-            m_remoteSymbolWindowVisible = true;
-            m_symbolWindowWanted = true;
-            m_symbolKeyboardNavActive = activateKeyboardNav;
-            syncFloatingBar(false, false);
-        }
-        return;
-    }
+    auto app = m_runtime->appearanceSettings();
     m_symbolWindowWanted = true;
     m_symbolKeyboardNavActive = activateKeyboardNav;
-    m_symbolWindow.show(cats, anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
-    if (shouldDelegateToUiHost(m_symbolWindow.hwnd())) {
-        m_symbolWindow.hide();
-        m_remoteSymbolCategories = std::move(cats);
-        m_remoteSymbolWindowVisible = m_uiHostClient.sendShowSymbolWindow(
-            m_remoteSymbolCategories, anchor, explicitAnchor == nullptr && m_remoteFloatingBarVisible,
-            app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
-    }
+    m_symbolWindow.show(m_runtime->symbolCategories(), anchor, app.themeMode, app.uiLanguage, app.lastSymbolTablePage);
     syncFloatingBar(false, false);
 }
 
@@ -3905,36 +3312,15 @@ void KeyKeyTextService::togglePunctuationKeyboard(const RECT& caretRect) {
     if (!isPunctuationKeyboardAvailable()) {
         return;
     }
-    if (isPunctuationKeyboardVisibleEffective()) {
+    if (m_punctuationKeyboardWindow.isVisible()) {
         m_punctuationKeyboardWindow.hide();
-        if (m_remotePunctKeyboardVisible) {
-            m_uiHostClient.sendHidePunctKeyboard();
-            m_remotePunctKeyboardVisible = false;
-        }
-        return;
-    }
-    auto app = m_runtime->appearanceSettings();
-    if (shouldDelegateToUiHost(m_punctuationKeyboardWindow.hwnd())) {
-        m_punctuationKeyboardWindow.hide();
-        m_remotePunctKeyboardVisible = m_uiHostClient.sendShowPunctKeyboard(
-            caretRect, app.keyboardFollowCursor, app.themeMode, app.uiLanguage);
         return;
     }
     if (!ensurePunctuationKeyboardWindow()) {
         return;
     }
-    if (shouldDelegateToUiHost(m_punctuationKeyboardWindow.hwnd())) {
-        m_punctuationKeyboardWindow.hide();
-        m_remotePunctKeyboardVisible = m_uiHostClient.sendShowPunctKeyboard(
-            caretRect, app.keyboardFollowCursor, app.themeMode, app.uiLanguage);
-        return;
-    }
+    auto app = m_runtime->appearanceSettings();
     m_punctuationKeyboardWindow.show(caretRect, app.keyboardFollowCursor, app.themeMode, app.uiLanguage);
-    if (shouldDelegateToUiHost(m_punctuationKeyboardWindow.hwnd())) {
-        m_punctuationKeyboardWindow.hide();
-        m_remotePunctKeyboardVisible = m_uiHostClient.sendShowPunctKeyboard(
-            caretRect, app.keyboardFollowCursor, app.themeMode, app.uiLanguage);
-    }
 }
 
 void KeyKeyTextService::endUIElementIfNeeded() {
@@ -4133,7 +3519,7 @@ FloatingBarState KeyKeyTextService::buildFloatingBarState() const {
     st.isFullWidth = isFullWidthMode();
     st.isSimplified = isSimplifiedChineseEnabled();
     st.symbolAvailable = isSymbolPickerAvailable();
-    st.symbolWindowOpen = isSymbolWindowVisibleEffective();
+    st.symbolWindowOpen = m_symbolWindow.isVisible();
     st.hideChiEngButton = isCapsLockAlphanumericMode();
     if (m_runtime) {
         auto app = m_runtime->appearanceSettings();
@@ -4146,57 +3532,23 @@ FloatingBarState KeyKeyTextService::buildFloatingBarState() const {
 }
 
 void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace) {
-    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags) || m_hasThreadFocusLoss) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         m_floatingBarWindow.hide();
-        if (m_remoteFloatingBarVisible) {
-            m_uiHostClient.sendHideFloatingBar();
-            m_remoteFloatingBarVisible = false;
-        }
         return;
     }
     if (!isFloatingBarEnabled()) {
         m_floatingBarWindow.hide();
-        if (m_remoteFloatingBarVisible ||
-            ((m_useRemoteUiHost || m_forceRemoteUiHostForTest) &&
-             m_uiHostClient.callbackHwnd() && IsWindow(m_uiHostClient.callbackHwnd()))) {
-            m_uiHostClient.sendHideFloatingBar();
-            m_remoteFloatingBarVisible = false;
-        }
         return;
     }
-    const bool wasVisible = isFloatingBarVisibleEffective();
+    const bool wasVisible = m_floatingBarWindow.isVisible();
     if (!wasVisible && !allowShow) {
-        return;
-    }
-    auto app = m_runtime ? m_runtime->appearanceSettings() : KeyKeyAppearanceSettings{};
-    FloatingBarState st = buildFloatingBarState();
-    if (shouldDelegateToUiHost(m_floatingBarWindow.hwnd())) {
-        m_floatingBarWindow.hide();
-        const bool updateOnly = m_remoteFloatingBarVisible && !allowShow;
-        if (!updateOnly && deferredForWinSpace && !IsCurrentProcessInputForeground()) {
-            return;
-        }
-        if (m_uiHostClient.sendShowFloatingBar(
-                st, app.floatingBarPosX, app.floatingBarPosY, updateOnly, buildMenuSnapshotForUiHost())) {
-            m_remoteFloatingBarVisible = true;
-        }
         return;
     }
     if (!ensureFloatingBarWindow()) {
         return;
     }
-    if (shouldDelegateToUiHost(m_floatingBarWindow.hwnd())) {
-        m_floatingBarWindow.hide();
-        const bool updateOnly = m_remoteFloatingBarVisible && !allowShow;
-        if (!updateOnly && deferredForWinSpace && !IsCurrentProcessInputForeground()) {
-            return;
-        }
-        if (m_uiHostClient.sendShowFloatingBar(
-                st, app.floatingBarPosX, app.floatingBarPosY, updateOnly, buildMenuSnapshotForUiHost())) {
-            m_remoteFloatingBarVisible = true;
-        }
-        return;
-    }
+    auto app = m_runtime ? m_runtime->appearanceSettings() : KeyKeyAppearanceSettings{};
+    FloatingBarState st = buildFloatingBarState();
     if (m_floatingBarWindow.isVisible()) {
         m_floatingBarWindow.updateState(st, app.floatingBarPosX, app.floatingBarPosY);
     } else if (wasVisible) {
@@ -4207,13 +3559,6 @@ void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace
             m_floatingBarWindow.scheduleShowWhenForeground(st, app.floatingBarPosX, app.floatingBarPosY);
         } else {
             m_floatingBarWindow.show(st, app.floatingBarPosX, app.floatingBarPosY);
-        }
-    }
-    if (shouldDelegateToUiHost(m_floatingBarWindow.hwnd())) {
-        m_floatingBarWindow.hide();
-        if (m_uiHostClient.sendShowFloatingBar(
-                st, app.floatingBarPosX, app.floatingBarPosY, false, buildMenuSnapshotForUiHost())) {
-            m_remoteFloatingBarVisible = true;
         }
     }
 }
@@ -4252,12 +3597,6 @@ void KeyKeyTextService::toggleFloatingBarVisibilityFromUi() {
         syncFloatingBar(true, false);
     } else {
         m_floatingBarWindow.hide();
-        if (m_remoteFloatingBarVisible ||
-            ((m_useRemoteUiHost || m_forceRemoteUiHostForTest) &&
-             m_uiHostClient.callbackHwnd() && IsWindow(m_uiHostClient.callbackHwnd()))) {
-            m_uiHostClient.sendHideFloatingBar();
-            m_remoteFloatingBarVisible = false;
-        }
     }
     if (m_langBarButton) {
         m_langBarButton->notifyUpdate();
@@ -4274,7 +3613,7 @@ void KeyKeyTextService::showPopupMenuFromFloatingBar(HMENU hMenu, POINT screenAn
     if (!hMenu) {
         return;
     }
-    if (isSecureMode() || !m_threadMgr) {
+    if (!m_langBarButton || isSecureMode()) {
         DestroyMenu(hMenu);
         return;
     }
@@ -4291,20 +3630,34 @@ void KeyKeyTextService::showPopupMenuFromFloatingBar(HMENU hMenu, POINT screenAn
         }
     } guard(m_floatingBarWindow, this);
 
+    HWND prevFg = GetForegroundWindow();
     HINSTANCE hInst = g_hInstance ? g_hInstance : GetModuleHandleW(nullptr);
-    UINT flags = (openAbove ? TPM_BOTTOMALIGN : TPM_TOPALIGN) |
-                 TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
-    UINT cmd = RunKeyKeyModalPopupMenu(
-        hInst, hMenu, flags, screenAnchor, true, &IsKeyKeyPreferencesLaunchMenuId, resolveActiveOwnerHwnd());
+    HWND menuOwner = m_floatingBarWindow.hwnd() ? m_floatingBarWindow.hwnd() : resolveActiveOwnerHwnd();
+    HWND menuHwnd = CreateOwnedTopmostPopupWindow(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        L"STATIC",
+        L"",
+        WS_POPUP,
+        screenAnchor.x, screenAnchor.y, 1, 1,
+        menuOwner, hInst, nullptr);
+    UINT cmd = 0;
+    if (menuHwnd) {
+        SetForegroundWindow(menuHwnd);
+        UINT flags = (openAbove ? TPM_BOTTOMALIGN : TPM_TOPALIGN) |
+                     TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
+        cmd = static_cast<UINT>(TrackPopupMenuEx(
+            hMenu, flags, screenAnchor.x, screenAnchor.y, menuHwnd, nullptr));
+        PostMessageW(menuHwnd, WM_NULL, 0, 0);
+        DestroyWindow(menuHwnd);
+    }
+    DestroyMenu(hMenu);
 
-    if (m_hasThreadFocusLoss && IsCurrentThreadInputForeground()) {
-        m_hasThreadFocusLoss = false;
+    if (prevFg && IsWindow(prevFg) &&
+        (cmd == 0 || !KeyKeyLangBarButton::IsPreferencesLaunchMenuId(cmd))) {
+        SetForegroundWindow(prevFg);
     }
-    if (cmd != 0 && m_threadMgr && m_isProfileActive) {
-        executePopupMenuCommand(cmd);
-    }
-    if (m_hasThreadFocusLoss && !IsCurrentThreadInputForeground()) {
-        m_floatingBarWindow.hide();
+    if (cmd != 0 && m_langBarButton) {
+        m_langBarButton->executeMenuCommand(cmd);
     }
 }
 
@@ -4333,21 +3686,30 @@ UINT KeyKeyTextService::showPopupMenuFromSymbolWindow(HMENU hMenu, POINT screenA
         }
     } guard(m_symbolWindow, m_floatingBarWindow, this);
 
+    HWND prevFg = GetForegroundWindow();
     HINSTANCE hInst = g_hInstance ? g_hInstance : GetModuleHandleW(nullptr);
-    UINT cmd = RunKeyKeyModalPopupMenu(
-        hInst,
-        hMenu,
-        TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTBUTTON,
-        screenAnchor,
-        true,
-        nullptr,
-        resolveActiveOwnerHwnd());
-
-    if (m_hasThreadFocusLoss && IsCurrentThreadInputForeground()) {
-        m_hasThreadFocusLoss = false;
+    HWND menuOwner = m_symbolWindow.hwnd() ? m_symbolWindow.hwnd() : resolveActiveOwnerHwnd();
+    HWND menuHwnd = CreateOwnedTopmostPopupWindow(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        L"STATIC",
+        L"",
+        WS_POPUP,
+        screenAnchor.x, screenAnchor.y, 1, 1,
+        menuOwner, hInst, nullptr);
+    UINT cmd = 0;
+    if (menuHwnd) {
+        SetForegroundWindow(menuHwnd);
+        cmd = static_cast<UINT>(TrackPopupMenuEx(
+            hMenu,
+            TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTBUTTON,
+            screenAnchor.x, screenAnchor.y, menuHwnd, nullptr));
+        PostMessageW(menuHwnd, WM_NULL, 0, 0);
+        DestroyWindow(menuHwnd);
     }
-    if (m_hasThreadFocusLoss && !IsCurrentThreadInputForeground()) {
-        m_floatingBarWindow.hide();
+    DestroyMenu(hMenu);
+
+    if (prevFg && IsWindow(prevFg)) {
+        SetForegroundWindow(prevFg);
     }
     return (m_threadMgr && m_isProfileActive) ? cmd : 0;
 }
@@ -4399,26 +3761,6 @@ void KeyKeyTextService::openPunctuationKeyboardFromLangBar() {
 HRESULT KeyKeyTextService::launchPreferencesApp(const std::wstring& arguments) {
     if (IsSecureMode(m_activateFlags)) {
         return E_ACCESSDENIED;
-    }
-    if (IsCurrentProcessAppContainer() || m_useRemoteUiHost || m_forceRemoteUiHostForTest) {
-        UiHostPrefTarget target = UiHostPrefTarget::General;
-        bool validTarget = true;
-        if (arguments.empty()) {
-            target = UiHostPrefTarget::General;
-        } else if (_wcsicmp(arguments.c_str(), L"/phrases") == 0) {
-            target = UiHostPrefTarget::Phrases;
-        } else if (_wcsicmp(arguments.c_str(), L"/generic") == 0) {
-            target = UiHostPrefTarget::Generic;
-        } else if (_wcsicmp(arguments.c_str(), L"/snippets") == 0) {
-            target = UiHostPrefTarget::Snippets;
-        } else if (_wcsicmp(arguments.c_str(), L"/update") == 0) {
-            target = UiHostPrefTarget::Update;
-        } else {
-            validTarget = false;
-        }
-        if (validTarget && ensureUiHostClient() && m_uiHostClient.sendLaunchPreferences(target)) {
-            return S_OK;
-        }
     }
     std::wstring exePath = GetSiblingExePath(g_hInstance, L"KeyKeyPreferences.exe");
     std::wstring exeDir;
