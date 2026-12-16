@@ -41,6 +41,7 @@ namespace KeyKeyWinNative
         public int ActiveLangId;
         public bool HadHkTip;
         public bool HadTwTip;
+        public bool ReleaseTimedOut;
     }
 
     public static class TsfHotSwapInterop
@@ -132,12 +133,17 @@ namespace KeyKeyWinNative
             string psz,
             uint dwFlags);
 
+        private static readonly object s_tipMutationGate = new object();
+
         public static bool InstallLayoutOrTipSafe(string tipId, uint dwFlags)
         {
             if (string.IsNullOrWhiteSpace(tipId)) return false;
             try
             {
-                return InstallLayoutOrTip(tipId, dwFlags);
+                lock (s_tipMutationGate)
+                {
+                    return InstallLayoutOrTip(tipId, dwFlags);
+                }
             }
             catch
             {
@@ -432,7 +438,6 @@ namespace KeyKeyWinNative
             {
                 BeginEvictionSignal(userKeyKeyDir, out evictEvent, out markerPath);
 
-                object hotSwapGate = new object();
                 int fallbackClaimed = 0;
                 int tipHkUninstalled = 0;
                 int tipTwUninstalled = 0;
@@ -461,61 +466,50 @@ namespace KeyKeyWinNative
                             return;
                         }
 
-                        bool workerGateTaken = false;
-                        try
+                        Guid clsid = ClsidKeyKeyTextService;
+                        Guid guidProfile = GuidKeyKeyProfile;
+                        if (profMgr != null)
                         {
-                            Monitor.TryEnter(hotSwapGate, 1000, ref workerGateTaken);
-                            if (!workerGateTaken || Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
+                            Guid catKeyboard = GuidTfcatTipKeyboard;
+                            TF_INPUTPROCESSORPROFILE prof;
+                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                            if (profMgr.GetActiveProfile(ref catKeyboard, out prof) == 0 &&
+                                prof.clsid == ClsidKeyKeyTextService &&
+                                Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
                             {
-                                return;
+                                int detectedLang = (prof.langid == 0x0404 || prof.langid == 0x0C04) ? (int)prof.langid : 0x0C04;
+                                Interlocked.CompareExchange(ref activeLang, detectedLang, 0);
+                                if (detectedLang == 0x0C04) Interlocked.Exchange(ref hadHkInt, 1);
+                                if (detectedLang == 0x0404) Interlocked.Exchange(ref hadTwInt, 1);
                             }
 
-                            Guid clsid = ClsidKeyKeyTextService;
-                            Guid guidProfile = GuidKeyKeyProfile;
-                            if (profMgr != null)
-                            {
-                                Guid catKeyboard = GuidTfcatTipKeyboard;
-                                TF_INPUTPROCESSORPROFILE prof;
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                if (profMgr.GetActiveProfile(ref catKeyboard, out prof) == 0 &&
-                                    prof.clsid == ClsidKeyKeyTextService &&
-                                    Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                                {
-                                    int detectedLang = (prof.langid == 0x0404 || prof.langid == 0x0C04) ? (int)prof.langid : 0x0C04;
-                                    Interlocked.CompareExchange(ref activeLang, detectedLang, 0);
-                                    if (detectedLang == 0x0C04) Interlocked.Exchange(ref hadHkInt, 1);
-                                    if (detectedLang == 0x0404) Interlocked.Exchange(ref hadTwInt, 1);
-                                }
+                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                            try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0C04, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
+                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
+                            try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0404, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
+                        }
 
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0C04, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0404, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                            }
-
+                        lock (s_tipMutationGate)
+                        {
                             if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
                             if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
                             {
                                 try { InstallLayoutOrTip(tipIdHk, IlotUninstall); } catch { }
                             }
+                        }
 
+                        lock (s_tipMutationGate)
+                        {
                             if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
                             if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
                             {
                                 try { InstallLayoutOrTip(tipIdTw, IlotUninstall); } catch { }
                             }
-
-                            if (profMgr != null && Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                            {
-                                try { profMgr.ReleaseInputProcessor(ref clsid, TfRipFlagFreeUnusedLibraries); } catch { }
-                            }
                         }
-                        finally
+
+                        if (profMgr != null && Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
                         {
-                            if (workerGateTaken)
-                            {
-                                Monitor.Exit(hotSwapGate);
-                            }
+                            try { profMgr.ReleaseInputProcessor(ref clsid, TfRipFlagFreeUnusedLibraries); } catch { }
                         }
                     }
                     catch { }
@@ -525,11 +519,14 @@ namespace KeyKeyWinNative
                     }
                 });
 
+                // Claim fallback with a bounded 1000 ms wait on s_tipMutationGate so a hung STA uninstall
+                // never stalls setup/uninstall indefinitely, while ensuring we NEVER enable 0404 if an
+                // in-flight STA uninstall missed the deadline and could still complete later.
                 Interlocked.Exchange(ref fallbackClaimed, 1);
                 bool fallbackGateTaken = false;
                 try
                 {
-                    Monitor.TryEnter(hotSwapGate, 1000, ref fallbackGateTaken);
+                    Monitor.TryEnter(s_tipMutationGate, 1000, ref fallbackGateTaken);
                     if (fallbackGateTaken)
                     {
                         if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
@@ -541,12 +538,16 @@ namespace KeyKeyWinNative
                             try { InstallLayoutOrTip(tipIdTw, IlotUninstall); } catch { }
                         }
                     }
+                    else
+                    {
+                        merged.ReleaseTimedOut = true;
+                    }
                 }
                 finally
                 {
                     if (fallbackGateTaken)
                     {
-                        Monitor.Exit(hotSwapGate);
+                        Monitor.Exit(s_tipMutationGate);
                     }
                 }
                 Thread.Sleep(120);
@@ -732,17 +733,22 @@ namespace KeyKeyWinNative
                     targetSubName = activeHkSub;
                     targetIsHkFamily = true;
                 }
+                else if (!string.IsNullOrWhiteSpace(preferredTargetSubName) && IsHkFamilyLangTag(preferredTargetSubName))
+                {
+                    // Restore a saved HK-family tag if ILOT_UNINSTALL removed zh-Hant-HK even when zh-Hant-TW remained.
+                    targetSubName = preferredTargetSubName;
+                    targetIsHkFamily = true;
+                }
                 else if (activeTwSub != null)
                 {
                     targetSubName = activeTwSub;
                     targetIsHkFamily = false;
                 }
-                else if (!string.IsNullOrWhiteSpace(preferredTargetSubName) &&
-                         (IsHkFamilyLangTag(preferredTargetSubName) || IsTwFamilyLangTag(preferredTargetSubName)))
+                else if (!string.IsNullOrWhiteSpace(preferredTargetSubName) && IsTwFamilyLangTag(preferredTargetSubName))
                 {
-                    // Restore the exact pre-release Traditional Chinese language tag if ILOT_UNINSTALL removed it.
+                    // Restore the exact pre-release zh-TW tag if ILOT_UNINSTALL removed it.
                     targetSubName = preferredTargetSubName;
-                    targetIsHkFamily = IsHkFamilyLangTag(preferredTargetSubName);
+                    targetIsHkFamily = false;
                 }
                 else if (legacyOwnedHkSub != null)
                 {
@@ -855,6 +861,11 @@ namespace KeyKeyWinNative
                 }
                 catch { }
 
+                if (snap != null && snap.ReleaseTimedOut)
+                {
+                    return false;
+                }
+
                 bool hadLegacy0C04 = (snap != null && snap.HadHkTip);
                 if (string.IsNullOrWhiteSpace(priorLangTag) && hadLegacy0C04)
                 {
@@ -876,7 +887,7 @@ namespace KeyKeyWinNative
                 }
 
                 bool nativeOk = InstallLayoutOrTipSafe(TipId, 0);
-                if (snap != null && snap.ActiveLangId != 0)
+                if (nativeOk && snap != null && snap.ActiveLangId != 0)
                 {
                     try { ReactivateKeyKeyTip(0x0404); } catch { }
                 }
@@ -899,6 +910,72 @@ namespace KeyKeyWinNative
                 }
 
                 string priorLangTag = DetectActiveTraditionalChineseLang(userHive);
+                var subsWithTipBefore = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool hadLanguagesValBefore = false;
+                string[] origLanguages = null;
+                string origImo = null;
+                bool hadImoBefore = false;
+                bool hadZhHkSubBefore = false;
+                bool hadAddedMarkerBefore = false;
+                object origAddedMarker = null;
+                var origLegacyEntries = new List<KeyValuePair<string, KeyValuePair<string, object>>>();
+
+                using (RegistryKey stateCheck = userHive.OpenSubKey(@"Software\KeyKeyWin", false))
+                {
+                    if (stateCheck != null)
+                    {
+                        origAddedMarker = stateCheck.GetValue("AddedZhHkLanguageEntry", null);
+                        hadAddedMarkerBefore = (origAddedMarker != null);
+                    }
+                }
+                using (RegistryKey upCheck = userHive.OpenSubKey(@"Control Panel\International\User Profile", false))
+                {
+                    if (upCheck != null)
+                    {
+                        object rawLangsBefore = upCheck.GetValue("Languages", null);
+                        if (rawLangsBefore is string[])
+                        {
+                            hadLanguagesValBefore = true;
+                            origLanguages = (string[])rawLangsBefore;
+                        }
+                        else if (rawLangsBefore is string)
+                        {
+                            hadLanguagesValBefore = true;
+                            origLanguages = new string[] { (string)rawLangsBefore };
+                        }
+                        object rawImoBefore = upCheck.GetValue("InputMethodOverride", null);
+                        if (rawImoBefore is string)
+                        {
+                            hadImoBefore = true;
+                            origImo = (string)rawImoBefore;
+                        }
+                        foreach (string subName in upCheck.GetSubKeyNames())
+                        {
+                            if (string.Equals(subName, "zh-Hant-HK", StringComparison.OrdinalIgnoreCase))
+                            {
+                                hadZhHkSubBefore = true;
+                            }
+                            if (!IsHkFamilyLangTag(subName) && !IsTwFamilyLangTag(subName)) continue;
+                            using (RegistryKey sub = upCheck.OpenSubKey(subName, false))
+                            {
+                                if (sub == null) continue;
+                                if (sub.GetValue(TipId, null) != null)
+                                {
+                                    subsWithTipBefore.Add(subName);
+                                }
+                                foreach (string valName in sub.GetValueNames())
+                                {
+                                    if (valName.StartsWith("0C04:", StringComparison.OrdinalIgnoreCase) &&
+                                        valName.IndexOf(TipClsidStr, StringComparison.OrdinalIgnoreCase) >= 0)
+                                    {
+                                        origLegacyEntries.Add(new KeyValuePair<string, KeyValuePair<string, object>>(
+                                            subName, new KeyValuePair<string, object>(valName, sub.GetValue(valName, 1))));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 bool hadLegacy0C04;
                 bool addedZhHk;
                 PrepareUserProfileHiveForAdditive0404(userHive, out hadLegacy0C04, out addedZhHk, priorLangTag);
@@ -915,9 +992,81 @@ namespace KeyKeyWinNative
                 bool nativeUserOk = InstallLayoutOrTipUserRegSafe(resolvedSid, TipId, IlotNoApplyToCurrentSession);
                 if (!nativeUserOk)
                 {
+                    string rollbackNote = "";
+                    try
+                    {
+                        using (RegistryKey upRollback = userHive.OpenSubKey(@"Control Panel\International\User Profile", true))
+                        {
+                            if (upRollback != null)
+                            {
+                                foreach (string subName in upRollback.GetSubKeyNames())
+                                {
+                                    if (!IsHkFamilyLangTag(subName) && !IsTwFamilyLangTag(subName)) continue;
+                                    if (subsWithTipBefore.Contains(subName)) continue;
+                                    using (RegistryKey sub = upRollback.OpenSubKey(subName, true))
+                                    {
+                                        if (sub != null) sub.DeleteValue(TipId, false);
+                                    }
+                                }
+                                if (hadLanguagesValBefore)
+                                {
+                                    upRollback.SetValue("Languages", origLanguages ?? new string[0], RegistryValueKind.MultiString);
+                                }
+                                else if (addedZhHk)
+                                {
+                                    upRollback.DeleteValue("Languages", false);
+                                }
+                                if (addedZhHk && !hadZhHkSubBefore)
+                                {
+                                    try { upRollback.DeleteSubKeyTree("zh-Hant-HK", false); } catch { }
+                                }
+                                if (hadImoBefore)
+                                {
+                                    upRollback.SetValue("InputMethodOverride", origImo, RegistryValueKind.String);
+                                }
+                                foreach (KeyValuePair<string, KeyValuePair<string, object>> leg in origLegacyEntries)
+                                {
+                                    using (RegistryKey sub = upRollback.CreateSubKey(leg.Key))
+                                    {
+                                        if (sub != null)
+                                        {
+                                            sub.SetValue(leg.Value.Key, leg.Value.Value ?? 1, RegistryValueKind.DWord);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        using (RegistryKey stateRollback = userHive.OpenSubKey(@"Software\KeyKeyWin", true))
+                        {
+                            if (stateRollback != null)
+                            {
+                                if (hadAddedMarkerBefore)
+                                {
+                                    stateRollback.SetValue("AddedZhHkLanguageEntry", origAddedMarker, RegistryValueKind.DWord);
+                                }
+                                else
+                                {
+                                    stateRollback.DeleteValue("AddedZhHkLanguageEntry", false);
+                                }
+                            }
+                        }
+                        if (hadLegacy0C04)
+                        {
+                            bool legRestored = InstallLayoutOrTipUserRegSafe(resolvedSid, LegacyTipIdHk, IlotNoApplyToCurrentSession);
+                            if (!legRestored)
+                            {
+                                rollbackNote = " Restoring the prior 0x0C04 profile also failed.";
+                            }
+                        }
+                    }
+                    catch (Exception rbEx)
+                    {
+                        rollbackNote = " Rollback error: " + rbEx.Message;
+                    }
                     throw new InvalidOperationException(
                         "Failed to enable KeyKey TIP ('" + TipId + "') for user SID '" + resolvedSid +
-                        "' via InstallLayoutOrTipUserReg. Sign in as that user and add KeyKey in Settings > Time & language > Language & region.");
+                        "' via InstallLayoutOrTipUserReg." + rollbackNote +
+                        " Sign in as that user and add KeyKey in Settings > Time & language > Language & region.");
                 }
                 return true;
             }

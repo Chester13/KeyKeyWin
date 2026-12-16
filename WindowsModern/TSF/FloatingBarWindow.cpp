@@ -135,6 +135,8 @@ bool FloatingBarWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
         m_dragging = false;
         m_trackingMouseLeave = false;
         m_inPopupMenu = false;
+        m_hoverPart = FloatingBarPart::None;
+        m_pressedPart = FloatingBarPart::None;
     }
     HINSTANCE effectiveInst = hInst ? hInst : GetModuleHandleW(nullptr);
     if (!RegisterFloatingBarClass(effectiveInst)) {

@@ -220,8 +220,8 @@ function Enable-KeyKeyUserTip {
     $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $isCurrentUser = [string]::Equals($currentSid, $ResolvedSid, [StringComparison]::OrdinalIgnoreCase)
     $nativeOk = [KeyKeyWinNative.TsfHotSwapInterop]::EnableKeyKeyTipForUser($ResolvedSid, $isCurrentUser, $UserKeyKeyDir, $PreSnapshot)
-    if ($isCurrentUser -and (-not $nativeOk)) {
-        Write-Warning "[Install-KeyKeyWin] input.dll!InstallLayoutOrTip returned FALSE for '$tipId'; User Profile registry entry was still updated."
+    if (-not $nativeOk) {
+        throw "[Install-KeyKeyWin] Failed to enable KeyKey TIP ('$tipId') for user SID '$ResolvedSid' (isCurrentUser=$isCurrentUser)."
     }
 }
 

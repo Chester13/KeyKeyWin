@@ -99,6 +99,7 @@ jobs:
             dist/KeyKeyWin-Setup-*.exe
             dist/KeyKeyWin-Portable-*-win11.zip
             dist/SHA256SUMS.txt
+            dist/ReleaseNotes.md
 
   publish-release:
     needs: build-and-test
@@ -116,7 +117,9 @@ jobs:
       - name: Publish GitHub Release on version tag
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: KeyKey for Windows 11 ${{ github.ref_name }}
+          body_path: dist/ReleaseNotes.md
+          generate_release_notes: false
           files: |
             dist/KeyKeyWin-Setup-*.exe
             dist/KeyKeyWin-Portable-*-win11.zip

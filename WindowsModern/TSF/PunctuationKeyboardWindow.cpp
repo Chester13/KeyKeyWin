@@ -115,6 +115,8 @@ bool PunctuationKeyboardWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
         m_mouseDown = false;
         m_dragging = false;
         m_trackingMouseLeave = false;
+        m_hoverKey = -1;
+        m_hoverClose = false;
     }
     if (!hInst) {
         hInst = GetModuleHandleW(nullptr);

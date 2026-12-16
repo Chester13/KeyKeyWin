@@ -997,11 +997,15 @@ public:
             return S_OK;
         }
         if (IsEqualIID(riid, IID_ITfThreadFocusSink)) {
-            if (threadFocusSink) {
-                threadFocusSink->Release();
-                threadFocusSink = nullptr;
+            if (threadFocusSink != nullptr) {
+                return CONNECT_E_ADVISELIMIT;
             }
-            punk->QueryInterface(IID_ITfThreadFocusSink, reinterpret_cast<void**>(&threadFocusSink));
+            ITfThreadFocusSink* sink = nullptr;
+            HRESULT qiHr = punk->QueryInterface(IID_ITfThreadFocusSink, reinterpret_cast<void**>(&sink));
+            if (FAILED(qiHr) || !sink) {
+                return FAILED(qiHr) ? qiHr : E_NOINTERFACE;
+            }
+            threadFocusSink = sink;
             ++threadFocusSinkCount;
             *pdwCookie = 44;
             return S_OK;
@@ -5452,149 +5456,181 @@ int main(int argc, char* argv[]) {
 
                     // Type "n" then "e" then "i": CandidateWindow must appear, be owned by hostFrameA (GA_ROOT),
                     // and keep the EXACT same HWND across repeated keystrokes (zero owner-mismatch churn).
-                    KeyKeyStepResult stepN = immSvc->engineSessionForTest()->handleOVKey('n', 0);
-                    immSvc->applyStepResultForTest(&immCtx, stepN);
-                    HWND candHwnd1 = immSvc->candidateWindowForTest().hwnd();
-                    s_expectedEventHwnd = candHwnd1;
-                    Expect(candHwnd1 != nullptr &&
-                               immSvc->candidateWindowForTest().isVisible() &&
-                               GetWindow(candHwnd1, GW_OWNER) == hostFrameA,
-                           "Section 18d: Immersive host with pbShow==TRUE displays CandidateWindow owned by GA_ROOT hostFrameA");
+                    if (auto* immSession = immSvc->engineSessionForTest()) {
+                        KeyKeyStepResult stepN = immSession->handleOVKey('n', 0);
+                        immSvc->applyStepResultForTest(&immCtx, stepN);
+                        HWND candHwnd1 = immSvc->candidateWindowForTest().hwnd();
+                        s_expectedEventHwnd = candHwnd1;
+                        Expect(candHwnd1 != nullptr &&
+                                   immSvc->candidateWindowForTest().isVisible() &&
+                                   GetWindow(candHwnd1, GW_OWNER) == hostFrameA,
+                               "Section 18d: Immersive host with pbShow==TRUE displays CandidateWindow owned by GA_ROOT hostFrameA");
 
-                    KeyKeyStepResult stepE = immSvc->engineSessionForTest()->handleOVKey('e', 0);
-                    immSvc->applyStepResultForTest(&immCtx, stepE);
-                    KeyKeyStepResult stepI = immSvc->engineSessionForTest()->handleOVKey('i', 0);
-                    immSvc->applyStepResultForTest(&immCtx, stepI);
-                    Expect(immSvc->candidateWindowForTest().hwnd() == candHwnd1 &&
-                               immSvc->candidateWindowForTest().isVisible() &&
-                               GetWindow(candHwnd1, GW_OWNER) == hostFrameA,
-                           "Section 18d: WS_CHILD view normalizes to GA_ROOT so repeated keystrokes reuse same CandidateWindow HWND");
+                        KeyKeyStepResult stepE = immSession->handleOVKey('e', 0);
+                        immSvc->applyStepResultForTest(&immCtx, stepE);
+                        KeyKeyStepResult stepI = immSession->handleOVKey('i', 0);
+                        immSvc->applyStepResultForTest(&immCtx, stepI);
+                        Expect(candHwnd1 != nullptr &&
+                                   immSvc->candidateWindowForTest().hwnd() == candHwnd1 &&
+                                   immSvc->candidateWindowForTest().isVisible() &&
+                                   GetWindow(candHwnd1, GW_OWNER) == hostFrameA,
+                               "Section 18d: WS_CHILD view normalizes to GA_ROOT so repeated keystrokes reuse same CandidateWindow HWND");
 
-                    // Verify WM_POINTERACTIVATE == PA_NOACTIVATE across all 6 popup classes
-                    Expect(SendMessageW(candHwnd1, WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE,
-                           "Section 18d: CandidateWindow returns PA_NOACTIVATE on WM_POINTERACTIVATE");
-                    HWND fbHwnd = immSvc->floatingBarWindowForTest().hwnd();
-                    Expect(fbHwnd != nullptr &&
-                               GetWindow(fbHwnd, GW_OWNER) == hostFrameA &&
-                               SendMessageW(fbHwnd, WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE,
-                           "Section 18d: FloatingBarWindow owned by hostFrameA and returns PA_NOACTIVATE");
-                    InputBufferWindow ibPtrTest;
-                    NotifyWindow ntPtrTest;
-                    PunctuationKeyboardWindow pkPtrTest;
-                    SymbolWindow symPtrTest;
-                    Expect(ibPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
-                               GetWindow(ibPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
-                               SendMessageW(ibPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE &&
-                               ntPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
-                               GetWindow(ntPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
-                               SendMessageW(ntPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE &&
-                               pkPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
-                               GetWindow(pkPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
-                               SendMessageW(pkPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE &&
-                               symPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
-                               GetWindow(symPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
-                               SendMessageW(symPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE,
-                           "Section 18d: InputBuffer, Notify, PunctuationKeyboard, and Symbol popups inherit GA_ROOT owner & PA_NOACTIVATE");
-                    ibPtrTest.destroy();
-                    ntPtrTest.destroy();
-                    pkPtrTest.destroy();
-                    symPtrTest.destroy();
+                        // Verify WM_POINTERACTIVATE == PA_NOACTIVATE across all 6 popup classes
+                        Expect(candHwnd1 != nullptr && SendMessageW(candHwnd1, WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE,
+                               "Section 18d: CandidateWindow returns PA_NOACTIVATE on WM_POINTERACTIVATE");
+                        HWND fbHwnd = immSvc->floatingBarWindowForTest().hwnd();
+                        Expect(fbHwnd != nullptr &&
+                                   GetWindow(fbHwnd, GW_OWNER) == hostFrameA &&
+                                   SendMessageW(fbHwnd, WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE,
+                               "Section 18d: FloatingBarWindow owned by hostFrameA and returns PA_NOACTIVATE");
+                        InputBufferWindow ibPtrTest;
+                        NotifyWindow ntPtrTest;
+                        PunctuationKeyboardWindow pkPtrTest;
+                        SymbolWindow symPtrTest;
+                        Expect(ibPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
+                                   GetWindow(ibPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
+                                   SendMessageW(ibPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE &&
+                                   ntPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
+                                   GetWindow(ntPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
+                                   SendMessageW(ntPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE &&
+                                   pkPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
+                                   GetWindow(pkPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
+                                   SendMessageW(pkPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE &&
+                                   symPtrTest.ensureCreated(GetModuleHandleW(nullptr), childEditA) &&
+                                   GetWindow(symPtrTest.hwnd(), GW_OWNER) == hostFrameA &&
+                                   SendMessageW(symPtrTest.hwnd(), WM_POINTERACTIVATE, 0, 0) == PA_NOACTIVATE,
+                               "Section 18d: InputBuffer, Notify, PunctuationKeyboard, and Symbol popups inherit GA_ROOT owner & PA_NOACTIVATE");
+                        ibPtrTest.destroy();
+                        ntPtrTest.destroy();
+                        pkPtrTest.destroy();
+                        symPtrTest.destroy();
 
-                    // Rebind to hostFrameB and verify CandidateWindow recreates HWND owned by hostFrameB
-                    // while PRESERVING click callbacks (clicking candidate 0 still commits!).
-                    immCtx.backend.viewHwnd = hostFrameB;
-                    KeyKeyStepResult stepSnap = immSvc->engineSessionForTest()->snapshotState();
-                    immSvc->applyStepResultForTest(&immCtx, stepSnap);
-                    HWND candHwnd2 = immSvc->candidateWindowForTest().hwnd();
-                    s_expectedEventHwnd = candHwnd2;
-                    Expect(candHwnd2 != nullptr &&
-                               candHwnd2 != candHwnd1 &&
-                               immSvc->candidateWindowForTest().isVisible() &&
-                               GetWindow(candHwnd2, GW_OWNER) == hostFrameB &&
-                               !immSvc->candidateWindowForTest().itemRects().empty(),
-                           "Section 18d: Owner change cleanly rebinds CandidateWindow to hostFrameB");
-
-                    // Pump IME WinEvents for hide & re-show on candHwnd2
-                    immSvc->candidateWindowMutableForTest().hide();
-                    immSvc->candidateWindowMutableForTest().updateAndShow(immSvc->lastCandidateWindowDataForTest(), immCtx.backend.layoutRect);
-                    MSG evMsg = {};
-                    while (PeekMessageW(&evMsg, nullptr, 0, 0, PM_REMOVE)) {
-                        TranslateMessage(&evMsg);
-                        DispatchMessageW(&evMsg);
-                    }
-                    Expect(s_imeHideEvents >= 1 && s_imeShowEvents >= 1,
-                           "Section 18d: CandidateWindow emits EVENT_OBJECT_IME_SHOW and EVENT_OBJECT_IME_HIDE WinEvents");
-
-                    // Click candidate item 0 on rebound candHwnd2 to prove m_onClick callback survived HWND recreation
-                    const size_t commitsBeforeClick = immCtx.backend.committedHistory.size();
-                    RECT item0 = immSvc->candidateWindowForTest().itemRects()[0];
-                    LPARAM clickLp = MAKELPARAM((item0.left + item0.right) / 2, (item0.top + item0.bottom) / 2);
-                    SendMessageW(candHwnd2, WM_LBUTTONDOWN, MK_LBUTTON, clickLp);
-                    SendMessageW(candHwnd2, WM_LBUTTONUP, 0, clickLp);
-                    Expect(immCtx.backend.committedHistory.size() > commitsBeforeClick,
-                           "Section 18d: CandidateWindow click callback survived owner-rebind HWND recreation");
-
-                    // ITfThreadFocusSink::OnKillThreadFocus hides popups; OnSetThreadFocus restores FloatingBar
-                    KeyKeyStepResult stepReopen = immSvc->engineSessionForTest()->handleOVKey('n', 0);
-                    immSvc->applyStepResultForTest(&immCtx, stepReopen);
-                    immSvc->floatingBarWindowMutableForTest().show(
-                        immSvc->floatingBarWindowForTest().state(), -1, -1);
-                    Expect(immSvc->candidateWindowForTest().isVisible() &&
-                               immSvc->floatingBarWindowForTest().isVisible(),
-                           "Section 18d: CandidateWindow and FloatingBar visible prior to OnKillThreadFocus");
-                    Expect(SUCCEEDED(immTm.threadFocusSink->OnKillThreadFocus()) &&
-                               !immSvc->candidateWindowForTest().isVisible() &&
-                               !immSvc->floatingBarWindowForTest().isVisible() &&
-                               immTm.activeUIElement == nullptr,
-                           "Section 18d: ITfThreadFocusSink::OnKillThreadFocus hides all popups and ends UIElement");
-                    Expect(SUCCEEDED(immTm.threadFocusSink->OnSetThreadFocus()) &&
-                               immSvc->floatingBarWindowForTest().isVisible(),
-                           "Section 18d: ITfThreadFocusSink::OnSetThreadFocus restores FloatingBar cleanly");
-
-                    // Owner-close D2D lifetime regression: when an owner window closes in a multi-window process,
-                    // Win32 destroys owned popups via WM_NCDESTROY; all popups MUST discard m_renderTarget and
-                    // recreate fresh D2D render targets cleanly when subsequently bound to a surviving window.
-                    {
-                        HWND hostFrameClose = CreateWindowExW(
-                            0, L"STATIC", L"HostFrameClose", WS_POPUP, 140, 140, 300, 200,
-                            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-                        Expect(hostFrameClose != nullptr, "Section 18d: Created disposable owner window hostFrameClose");
-                        immCtx.backend.viewHwnd = hostFrameClose;
-                        KeyKeyStepResult stepClose = immSvc->engineSessionForTest()->snapshotState();
-                        immSvc->applyStepResultForTest(&immCtx, stepClose);
-                        immSvc->floatingBarWindowMutableForTest().ensureCreated(GetModuleHandleW(nullptr), hostFrameClose);
-                        immSvc->floatingBarWindowMutableForTest().show(immSvc->floatingBarWindowForTest().state(), -1, -1);
-                        immSvc->floatingBarWindowMutableForTest().forcePaintForTest();
-                        UpdateWindow(immSvc->candidateWindowForTest().hwnd());
-                        Expect(immSvc->candidateWindowForTest().hwnd() != nullptr &&
-                                   GetWindow(immSvc->candidateWindowForTest().hwnd(), GW_OWNER) == hostFrameClose &&
-                                   immSvc->candidateWindowForTest().hasRenderTargetForTest() &&
-                                   immSvc->floatingBarWindowForTest().hwnd() != nullptr &&
-                                   GetWindow(immSvc->floatingBarWindowForTest().hwnd(), GW_OWNER) == hostFrameClose &&
-                                   immSvc->floatingBarWindowForTest().hasRenderTargetForTest(),
-                               "Section 18d: CandidateWindow and FloatingBar hold live D2D render targets owned by hostFrameClose");
-
-                        DestroyWindow(hostFrameClose);
-                        Expect(immSvc->candidateWindowForTest().hwnd() == nullptr &&
-                                   !immSvc->candidateWindowForTest().hasRenderTargetForTest() &&
-                                   immSvc->floatingBarWindowForTest().hwnd() == nullptr &&
-                                   !immSvc->floatingBarWindowForTest().hasRenderTargetForTest(),
-                               "Section 18d: Destroying owner window discards D2D render targets in WM_NCDESTROY");
-
+                        // Rebind to hostFrameB and verify CandidateWindow recreates HWND owned by hostFrameB
+                        // while PRESERVING click callbacks (clicking candidate 0 still commits!).
                         immCtx.backend.viewHwnd = hostFrameB;
-                        KeyKeyStepResult stepRecover = immSvc->engineSessionForTest()->snapshotState();
-                        immSvc->applyStepResultForTest(&immCtx, stepRecover);
-                        immSvc->floatingBarWindowMutableForTest().ensureCreated(GetModuleHandleW(nullptr), hostFrameB);
-                        immSvc->floatingBarWindowMutableForTest().show(immSvc->floatingBarWindowForTest().state(), -1, -1);
-                        immSvc->floatingBarWindowMutableForTest().forcePaintForTest();
-                        UpdateWindow(immSvc->candidateWindowForTest().hwnd());
-                        Expect(immSvc->candidateWindowForTest().hwnd() != nullptr &&
-                                   GetWindow(immSvc->candidateWindowForTest().hwnd(), GW_OWNER) == hostFrameB &&
-                                   immSvc->candidateWindowForTest().hasRenderTargetForTest() &&
-                                   immSvc->floatingBarWindowForTest().hwnd() != nullptr &&
-                                   GetWindow(immSvc->floatingBarWindowForTest().hwnd(), GW_OWNER) == hostFrameB &&
-                                   immSvc->floatingBarWindowForTest().hasRenderTargetForTest(),
-                               "Section 18d: Popups recreate fresh D2D render targets cleanly on hostFrameB after owner destruction");
+                        KeyKeyStepResult stepSnap = immSession->snapshotState();
+                        immSvc->applyStepResultForTest(&immCtx, stepSnap);
+                        HWND candHwnd2 = immSvc->candidateWindowForTest().hwnd();
+                        s_expectedEventHwnd = candHwnd2;
+                        Expect(candHwnd2 != nullptr &&
+                                   candHwnd2 != candHwnd1 &&
+                                   immSvc->candidateWindowForTest().isVisible() &&
+                                   GetWindow(candHwnd2, GW_OWNER) == hostFrameB &&
+                                   !immSvc->candidateWindowForTest().itemRects().empty(),
+                               "Section 18d: Owner change cleanly rebinds CandidateWindow to hostFrameB");
+
+                        // Drain queued initial-show WinEvents before measuring fresh HIDE followed by fresh SHOW.
+                        auto pumpWinEvents = []() {
+                            MSG evMsg = {};
+                            while (PeekMessageW(&evMsg, nullptr, 0, 0, PM_REMOVE)) {
+                                TranslateMessage(&evMsg);
+                                DispatchMessageW(&evMsg);
+                            }
+                        };
+                        pumpWinEvents();
+                        s_imeHideEvents = 0;
+                        s_imeShowEvents = 0;
+                        immSvc->candidateWindowMutableForTest().hide();
+                        pumpWinEvents();
+                        const int hidesAfterHide = s_imeHideEvents;
+                        const int showsBeforeReShow = s_imeShowEvents;
+                        immSvc->candidateWindowMutableForTest().updateAndShow(immSvc->lastCandidateWindowDataForTest(), immCtx.backend.layoutRect);
+                        pumpWinEvents();
+                        Expect(hidesAfterHide >= 1 && showsBeforeReShow == 0 && s_imeShowEvents >= 1,
+                               "Section 18d: CandidateWindow emits fresh EVENT_OBJECT_IME_HIDE then fresh EVENT_OBJECT_IME_SHOW WinEvents");
+
+                        // Click candidate item 0 on rebound candHwnd2 to prove m_onClick callback survived HWND recreation
+                        if (candHwnd2 != nullptr && !immSvc->candidateWindowForTest().itemRects().empty()) {
+                            const size_t commitsBeforeClick = immCtx.backend.committedHistory.size();
+                            RECT item0 = immSvc->candidateWindowForTest().itemRects()[0];
+                            LPARAM clickLp = MAKELPARAM((item0.left + item0.right) / 2, (item0.top + item0.bottom) / 2);
+                            SendMessageW(candHwnd2, WM_LBUTTONDOWN, MK_LBUTTON, clickLp);
+                            SendMessageW(candHwnd2, WM_LBUTTONUP, 0, clickLp);
+                            Expect(immCtx.backend.committedHistory.size() > commitsBeforeClick,
+                                   "Section 18d: CandidateWindow click callback survived owner-rebind HWND recreation");
+                        } else {
+                            Expect(false, "Section 18d: Missing candHwnd2 or itemRects before candidate click test");
+                        }
+
+                        // ITfThreadFocusSink::OnKillThreadFocus hides popups; OnSetThreadFocus restores FloatingBar and active candidates
+                        KeyKeyStepResult stepReopen = immSession->handleOVKey('n', 0);
+                        immSvc->applyStepResultForTest(&immCtx, stepReopen);
+                        immSvc->floatingBarWindowMutableForTest().show(
+                            immSvc->floatingBarWindowForTest().state(), -1, -1);
+                        Expect(immSvc->candidateWindowForTest().isVisible() &&
+                                   immSvc->floatingBarWindowForTest().isVisible(),
+                               "Section 18d: CandidateWindow and FloatingBar visible prior to OnKillThreadFocus");
+                        if (immTm.threadFocusSink != nullptr) {
+                            Expect(SUCCEEDED(immTm.threadFocusSink->OnKillThreadFocus()) &&
+                                       !immSvc->candidateWindowForTest().isVisible() &&
+                                       !immSvc->floatingBarWindowForTest().isVisible() &&
+                                       immTm.activeUIElement == nullptr,
+                                   "Section 18d: ITfThreadFocusSink::OnKillThreadFocus hides all popups and ends UIElement");
+                            Expect(SUCCEEDED(immTm.threadFocusSink->OnSetThreadFocus()) &&
+                                       immSvc->floatingBarWindowForTest().isVisible() &&
+                                       immSvc->candidateWindowForTest().isVisible() &&
+                                       immTm.activeUIElement != nullptr,
+                                   "Section 18d: ITfThreadFocusSink::OnSetThreadFocus restores FloatingBar and active CandidateWindow cleanly");
+                        } else {
+                            Expect(false, "Section 18d: Missing ITfThreadFocusSink before focus transition test");
+                        }
+
+                        // Owner-close D2D lifetime regression: when an owner window closes in a multi-window process,
+                        // Win32 destroys owned popups via WM_NCDESTROY; all popups MUST discard m_renderTarget and
+                        // recreate fresh D2D render targets cleanly when subsequently bound to a surviving window.
+                        {
+                            HWND hostFrameClose = CreateWindowExW(
+                                0, L"STATIC", L"HostFrameClose", WS_POPUP, 140, 140, 300, 200,
+                                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+                            Expect(hostFrameClose != nullptr, "Section 18d: Created disposable owner window hostFrameClose");
+                            if (hostFrameClose != nullptr) {
+                                immCtx.backend.viewHwnd = hostFrameClose;
+                                KeyKeyStepResult stepClose = immSession->snapshotState();
+                                immSvc->applyStepResultForTest(&immCtx, stepClose);
+                                immSvc->floatingBarWindowMutableForTest().ensureCreated(GetModuleHandleW(nullptr), hostFrameClose);
+                                immSvc->floatingBarWindowMutableForTest().show(immSvc->floatingBarWindowForTest().state(), -1, -1);
+                                immSvc->floatingBarWindowMutableForTest().forcePaintForTest();
+                                if (immSvc->candidateWindowForTest().hwnd()) {
+                                    UpdateWindow(immSvc->candidateWindowForTest().hwnd());
+                                }
+                                Expect(immSvc->candidateWindowForTest().hwnd() != nullptr &&
+                                           GetWindow(immSvc->candidateWindowForTest().hwnd(), GW_OWNER) == hostFrameClose &&
+                                           immSvc->candidateWindowForTest().hasRenderTargetForTest() &&
+                                           immSvc->floatingBarWindowForTest().hwnd() != nullptr &&
+                                           GetWindow(immSvc->floatingBarWindowForTest().hwnd(), GW_OWNER) == hostFrameClose &&
+                                           immSvc->floatingBarWindowForTest().hasRenderTargetForTest(),
+                                       "Section 18d: CandidateWindow and FloatingBar hold live D2D render targets owned by hostFrameClose");
+
+                                DestroyWindow(hostFrameClose);
+                                Expect(immSvc->candidateWindowForTest().hwnd() == nullptr &&
+                                           !immSvc->candidateWindowForTest().hasRenderTargetForTest() &&
+                                           immSvc->floatingBarWindowForTest().hwnd() == nullptr &&
+                                           !immSvc->floatingBarWindowForTest().hasRenderTargetForTest(),
+                                       "Section 18d: Destroying owner window discards D2D render targets in WM_NCDESTROY");
+
+                                immCtx.backend.viewHwnd = hostFrameB;
+                                if (immTm.threadFocusSink != nullptr) {
+                                    (void)immTm.threadFocusSink->OnSetThreadFocus();
+                                } else {
+                                    KeyKeyStepResult stepRecover = immSession->snapshotState();
+                                    immSvc->applyStepResultForTest(&immCtx, stepRecover);
+                                }
+                                immSvc->floatingBarWindowMutableForTest().forcePaintForTest();
+                                if (immSvc->candidateWindowForTest().hwnd()) {
+                                    UpdateWindow(immSvc->candidateWindowForTest().hwnd());
+                                }
+                                Expect(immSvc->candidateWindowForTest().hwnd() != nullptr &&
+                                           GetWindow(immSvc->candidateWindowForTest().hwnd(), GW_OWNER) == hostFrameB &&
+                                           immSvc->candidateWindowForTest().hasRenderTargetForTest() &&
+                                           immSvc->floatingBarWindowForTest().hwnd() != nullptr &&
+                                           GetWindow(immSvc->floatingBarWindowForTest().hwnd(), GW_OWNER) == hostFrameB &&
+                                           immSvc->floatingBarWindowForTest().hasRenderTargetForTest(),
+                                       "Section 18d: TextService recreates fresh D2D render targets cleanly on hostFrameB after owner destruction");
+                            }
+                        }
+                    } else {
+                        Expect(false, "Section 18d: Missing engine session after ActivateEx");
                     }
 
                     if (hImeHook) {
@@ -5621,14 +5657,18 @@ int main(int argc, char* argv[]) {
                     Expect(SUCCEEDED(immNoShowSvc->ActivateEx(&immNoShowTm, 1, TF_TMF_UIELEMENTENABLEDONLY)),
                            "Section 18d-2: ActivateEx succeeds in Immersive host with pbShow==FALSE");
                     immNoShowSvc->selectInputMethodFromLangBar("SmartCantonese");
-                    KeyKeyStepResult stepNs = immNoShowSvc->engineSessionForTest()->handleOVKey('n', 0);
-                    immNoShowSvc->applyStepResultForTest(&immNoShowCtx, stepNs);
-                    BOOL nsShown = TRUE;
-                    Expect(immNoShowTm.activeUIElement != nullptr &&
-                               SUCCEEDED(immNoShowTm.activeUIElement->IsShown(&nsShown)) &&
-                               nsShown == FALSE &&
-                               !immNoShowSvc->candidateWindowForTest().isVisible(),
-                           "Section 18d-2: Immersive host returning pbShow==FALSE suppresses own CandidateWindow while keeping UIElement active");
+                    if (auto* nsSession = immNoShowSvc->engineSessionForTest()) {
+                        KeyKeyStepResult stepNs = nsSession->handleOVKey('n', 0);
+                        immNoShowSvc->applyStepResultForTest(&immNoShowCtx, stepNs);
+                        BOOL nsShown = TRUE;
+                        Expect(immNoShowTm.activeUIElement != nullptr &&
+                                   SUCCEEDED(immNoShowTm.activeUIElement->IsShown(&nsShown)) &&
+                                   nsShown == FALSE &&
+                                   !immNoShowSvc->candidateWindowForTest().isVisible(),
+                               "Section 18d-2: Immersive host returning pbShow==FALSE suppresses own CandidateWindow while keeping UIElement active");
+                    } else {
+                        Expect(false, "Section 18d-2: Missing engine session after ActivateEx");
+                    }
                     immNoShowTm.focusedDocMgr = nullptr;
                     immNoShowSvc->Deactivate();
                     immNoShowSvc->Release();

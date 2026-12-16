@@ -110,6 +110,7 @@ bool CandidateWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
         m_mouseDown = false;
         m_dragging = false;
         m_trackingMouseLeave = false;
+        m_hoverIndex = -1;
     }
     HINSTANCE effectiveInst = hInst ? hInst : GetModuleHandleW(nullptr);
     if (!RegisterCandidateClass(effectiveInst)) {

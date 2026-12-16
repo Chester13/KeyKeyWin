@@ -1184,11 +1184,21 @@ namespace KeyKeyInstaller
                     "    $plX = $uXpOnly.CreateSubKey('Keyboard Layout\\Preload')\r\n" +
                     "    try { $plX.SetValue('1', '00000409'); $plX.SetValue('2', 'E0200404') } finally { $plX.Dispose() }\r\n" +
                     "    Repair-KeyKeyUserHiveLanguageState -UserHiveRoot $uXpOnly -TipClsid $tipClsid -AddedZhHk 1 -AddedZhTw 0 -FallbackHkTip $msQuick -FallbackTwTip $msBopo\r\n" +
+                    "    $upXAfter = $uXpOnly.OpenSubKey('Control Panel\\International\\User Profile', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      $langsX = @($upXAfter.GetValue('Languages', @()))\r\n" +
+                    "      if ($langsX -notcontains 'zh-Hant-HK') { throw 'zh-Hant-HK was dropped from Languages despite modded XP Quick E0200404 in Preload' }\r\n" +
+                    "    } finally { if ($upXAfter) { $upXAfter.Dispose() } }\r\n" +
                     "    $hkXAfter = $uXpOnly.OpenSubKey('Control Panel\\International\\User Profile\\zh-Hant-HK', $false)\r\n" +
                     "    try {\r\n" +
                     "      if ($null -eq $hkXAfter) { throw 'zh-Hant-HK was pruned despite modded XP Quick E0200404 in Preload' }\r\n" +
+                    "      if ($null -ne $hkXAfter.GetValue(\"0404:$tipClsid{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}\", $null)) { throw 'KeyKey 0404 TIP survived XP-only uninstall' }\r\n" +
                     "      if ($null -ne $hkXAfter.GetValue($msQuick, $null)) { throw 'Unexpected MS Quick fallback added when modded XP Quick E0200404 already exists' }\r\n" +
                     "    } finally { if ($hkXAfter) { $hkXAfter.Dispose() } }\r\n" +
+                    "    $plXAfter = $uXpOnly.OpenSubKey('Keyboard Layout\\Preload', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ($null -eq $plXAfter -or [string]$plXAfter.GetValue('2', '') -ne 'E0200404') { throw 'Modded XP Quick Preload E0200404 did not survive XP-only KeyKey uninstall' }\r\n" +
+                    "    } finally { if ($plXAfter) { $plXAfter.Dispose() } }\r\n" +
                     "  } finally { $uXpOnly.Dispose() }\r\n" +
                     "} finally {\r\n" +
                     "  try { $hkcu.DeleteSubKeyTree($RegSubKey, $false) } catch { }\r\n" +

@@ -55,6 +55,7 @@ namespace KeyKeyInstaller
             Application.SetCompatibleTextRenderingDefault(false);
 
             bool elevatedWorker = false;
+            bool skipTipEnable = false;
             bool quiet = false;
             bool upgradeRequested = false;
             string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "KeyKeyWin");
@@ -69,6 +70,8 @@ namespace KeyKeyInstaller
                 string a = args[i];
                 if (string.Equals(a, "--elevated-worker", StringComparison.OrdinalIgnoreCase))
                     elevatedWorker = true;
+                else if (string.Equals(a, "--skip-tip-enable", StringComparison.OrdinalIgnoreCase))
+                    skipTipEnable = true;
                 else if (string.Equals(a, "--quiet", StringComparison.OrdinalIgnoreCase) || string.Equals(a, "/S", StringComparison.OrdinalIgnoreCase))
                     quiet = true;
                 else if (string.Equals(a, "--upgrade", StringComparison.OrdinalIgnoreCase))
@@ -98,28 +101,28 @@ namespace KeyKeyInstaller
 
             if (elevatedWorker)
             {
-                return RunElevatedWorker(installDir, targetSid, targetAppData, stageId);
+                return RunElevatedWorker(installDir, targetSid, targetAppData, stageId, skipTipEnable);
             }
 
-            string callerSid = !string.IsNullOrWhiteSpace(targetSid) ? targetSid : "";
-            if (string.IsNullOrWhiteSpace(callerSid))
-            {
-                try { callerSid = WindowsIdentity.GetCurrent().User.Value; } catch { }
-            }
+            string currentProcSid = "";
+            try { currentProcSid = WindowsIdentity.GetCurrent().User.Value; } catch { }
+            string callerSid = !string.IsNullOrWhiteSpace(targetSid) ? targetSid : currentProcSid;
+            bool isTargetCurrentUser = string.IsNullOrWhiteSpace(callerSid) ||
+                string.Equals(callerSid, currentProcSid, StringComparison.OrdinalIgnoreCase);
             string callerAppData = !string.IsNullOrWhiteSpace(targetAppData)
                 ? targetAppData
-                : WinFormsDpiHelper.ResolveCanonicalRoamingAppData();
+                : (isTargetCurrentUser ? WinFormsDpiHelper.ResolveCanonicalRoamingAppData() : "");
 
             if (quiet)
             {
                 string userCfgDir = !string.IsNullOrWhiteSpace(callerAppData) ? Path.Combine(callerAppData, "KeyKey") : null;
                 TipSessionSnapshot preSnap = null;
-                if (HasExistingInstallation())
+                if (isTargetCurrentUser && HasExistingInstallation())
                 {
                     try { preSnap = TsfHotSwapInterop.PreEvictLoadedKeyKeyRuntime(userCfgDir); } catch { }
                 }
                 string errText;
-                int rc = LaunchElevatedInstall(installDir, callerSid, callerAppData, out errText);
+                int rc = LaunchElevatedInstall(installDir, callerSid, callerAppData, isTargetCurrentUser, out errText);
                 if (rc == 0)
                 {
                     if (!string.IsNullOrWhiteSpace(userCfgDir))
@@ -133,11 +136,25 @@ namespace KeyKeyInstaller
                         {
                         }
                     }
-                    EnableUserTipInLiveSession(preSnap, userCfgDir);
+                    if (isTargetCurrentUser)
+                    {
+                        string enableErr;
+                        if (!EnableUserTipInLiveSession(preSnap, userCfgDir, out enableErr))
+                        {
+                            if (!string.IsNullOrWhiteSpace(enableErr))
+                            {
+                                Console.Error.WriteLine(enableErr);
+                            }
+                            rc = 1;
+                        }
+                    }
                 }
                 else
                 {
-                    try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                    if (isTargetCurrentUser)
+                    {
+                        try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                    }
                     if (!string.IsNullOrWhiteSpace(errText))
                     {
                         Console.Error.WriteLine(errText);
@@ -356,7 +373,7 @@ namespace KeyKeyInstaller
             }
         }
 
-        private static int RunElevatedWorker(string installDir, string targetSid, string targetAppData, string stageId)
+        private static int RunElevatedWorker(string installDir, string targetSid, string targetAppData, string stageId, bool skipTipEnable)
         {
             if (!IsAdministrator())
             {
@@ -382,7 +399,9 @@ namespace KeyKeyInstaller
                 var psArgs = new StringBuilder();
                 psArgs.Append("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ").Append(QuoteArg(psScript));
                 psArgs.Append(" -InstallDir ").Append(QuoteArg(cleanInstallDir));
-                psArgs.Append(" -NoElevate -SkipLanguageListUpdate");
+                psArgs.Append(" -NoElevate");
+                if (skipTipEnable)
+                    psArgs.Append(" -SkipLanguageListUpdate");
                 if (!string.IsNullOrWhiteSpace(targetSid))
                     psArgs.Append(" -TargetUserSid ").Append(QuoteArg(targetSid));
                 if (!string.IsNullOrWhiteSpace(targetAppData))
@@ -448,7 +467,7 @@ namespace KeyKeyInstaller
             }
         }
 
-        internal static int LaunchElevatedInstall(string installDir, string callerSid, string callerAppData, out string errorText)
+        internal static int LaunchElevatedInstall(string installDir, string callerSid, string callerAppData, bool skipTipEnable, out string errorText)
         {
             errorText = "";
             string selfExe = Assembly.GetExecutingAssembly().Location;
@@ -459,6 +478,7 @@ namespace KeyKeyInstaller
             {
                 var sb = new StringBuilder();
                 sb.Append("--elevated-worker --install-dir ").Append(QuoteArg(installDir));
+                if (skipTipEnable) sb.Append(" --skip-tip-enable");
                 if (!string.IsNullOrWhiteSpace(callerSid)) sb.Append(" --target-sid ").Append(QuoteArg(callerSid));
                 if (!string.IsNullOrWhiteSpace(callerAppData)) sb.Append(" --target-appdata ").Append(QuoteArg(callerAppData));
                 sb.Append(" --stage-id ").Append(stageId);
@@ -503,18 +523,39 @@ namespace KeyKeyInstaller
             }
         }
 
-        internal static void EnableUserTipInLiveSession(TipSessionSnapshot preSnap = null, string userKeyKeyDir = null)
+        internal static bool EnableUserTipInLiveSession(TipSessionSnapshot preSnap, string userKeyKeyDir, out string enableError)
         {
+            enableError = "";
             // Hot-swap KeyKey live in the non-elevated desktop user's session via unified additive 0x0404
             // TsfHotSwapInterop.EnableKeyKeyTipForUser (never calls Set-WinUserLanguageList -Force, so
             // pre-existing Windows 11 Microsoft Quick and modded XP Old Quick 0404:E0xx0404 survive intact).
+            bool nativeOk = false;
+            string detail = "input.dll!InstallLayoutOrTip returned FALSE or previous session release timed out";
             try
             {
-                TsfHotSwapInterop.EnableKeyKeyTipForUser(null, true, userKeyKeyDir, preSnap);
+                nativeOk = TsfHotSwapInterop.EnableKeyKeyTipForUser(null, true, userKeyKeyDir, preSnap);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                detail = ex.Message;
+                nativeOk = false;
+            }
+
+            if (!nativeOk)
+            {
+                if (preSnap != null && preSnap.ActiveLangId == 0x0404)
+                {
+                    try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                }
+                enableError =
+                    "KeyKey machine installation succeeded, but enabling KeyKey in your Windows input profile failed (" +
+                    detail +
+                    "). Please retry installation, or add KeyKey in Settings > Time & language > Language & region.";
+                return false;
+            }
 
             try { PlistStore.SignalConfigReload(userKeyKeyDir); } catch { }
+            return true;
         }
 
         internal static void EnsureSmartCantoneseDefaults(string userConfigDir, string optionalScheme)
@@ -1083,7 +1124,7 @@ namespace KeyKeyInstaller
                     }
                 }
 
-                // 8. Verify universal additive 0x0404 user-profile coexistence across 4 isolated hive scenarios
+                // 8. Verify universal additive 0x0404 user-profile coexistence across 8 isolated hive scenarios
                 //    (never wipes Windows 11 MS Quick or modded XP Quick E0200404; cleanly migrates v1.0.3 0C04).
                 string hiveTestRoot = @"Software\KeyKeyWinSetupCoexistTest_" + Guid.NewGuid().ToString("N");
                 try
@@ -1331,6 +1372,52 @@ namespace KeyKeyInstaller
                             }
                         }
                     }
+                    // 8h. Dual HK+TW upgrade where ILOT_UNINSTALL stripped zh-Hant-HK while zh-Hant-TW remained:
+                    //     must restore saved zh-Hant-HK into Languages rather than dropping HK and moving to zh-Hant-TW.
+                    using (RegistryKey h8 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseH_DualHkTwUpgradeRestoresHk"))
+                    {
+                        using (RegistryKey up = h8.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-TW" }, RegistryValueKind.MultiString);
+                            using (RegistryKey tw = up.CreateSubKey("zh-Hant-TW"))
+                            {
+                                tw.SetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 1, RegistryValueKind.DWord);
+                            }
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h8, out hadLeg, out addedHk, "zh-Hant-HK");
+                        if (addedHk)
+                            throw new Exception("CaseH expected addedZhHk=false when restoring saved zh-Hant-HK alongside zh-Hant-TW.");
+                        using (RegistryKey up = h8.OpenSubKey(@"Control Panel\International\User Profile", false))
+                        {
+                            string[] langs = up.GetValue("Languages", null) as string[];
+                            bool hasHk = false, hasTw = false;
+                            if (langs != null)
+                            {
+                                foreach (string l in langs)
+                                {
+                                    if (string.Equals(l, "zh-Hant-HK", StringComparison.OrdinalIgnoreCase)) hasHk = true;
+                                    if (string.Equals(l, "zh-Hant-TW", StringComparison.OrdinalIgnoreCase)) hasTw = true;
+                                }
+                            }
+                            if (!hasHk || !hasTw)
+                                throw new Exception("CaseH failed to restore zh-Hant-HK while preserving zh-Hant-TW in Languages.");
+                            using (RegistryKey hk = up.OpenSubKey("zh-Hant-HK", false))
+                            {
+                                if (hk == null ||
+                                    Convert.ToInt32(hk.GetValue("TransientLangId", 0)) != 0x0404 ||
+                                    Convert.ToInt32(hk.GetValue(TsfHotSwapInterop.TipId, 0)) != 1)
+                                {
+                                    throw new Exception("CaseH failed to restore TransientLangId=0x0404 and 0404 KeyKey under zh-Hant-HK.");
+                                }
+                            }
+                            using (RegistryKey tw = up.OpenSubKey("zh-Hant-TW", false))
+                            {
+                                if (tw == null || Convert.ToInt32(tw.GetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 0)) != 1)
+                                    throw new Exception("CaseH unexpectedly altered zh-Hant-TW MS Bopomofo.");
+                            }
+                        }
+                    }
                 }
                 finally
                 {
@@ -1338,7 +1425,7 @@ namespace KeyKeyInstaller
                 }
 
                 Directory.Delete(isolatedDir, true);
-                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization, .cin pre-import, 4-scenario additive 0x0404 coexistence).");
+                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization, .cin pre-import, 8-scenario additive 0x0404 coexistence).");
                 return 0;
             }
             catch (Exception ex)
@@ -2612,42 +2699,64 @@ namespace KeyKeyInstaller
                 string cantoScheme;
                 string themeMode;
                 ResolveSelectedPersonalization(out primaryIm, out cantoScheme, out themeMode);
-                string userCfgDir = Path.Combine(_callerAppData, "KeyKey");
+                string userCfgDir = !string.IsNullOrWhiteSpace(_callerAppData) ? Path.Combine(_callerAppData, "KeyKey") : null;
 
                 string errDetail = "";
                 int rc = await Task.Run(() =>
                 {
+                    string procSid = "";
+                    try { procSid = WindowsIdentity.GetCurrent().User.Value; } catch { }
+                    bool isWizardTargetCurrentUser = string.IsNullOrWhiteSpace(_callerSid) ||
+                        string.Equals(_callerSid, procSid, StringComparison.OrdinalIgnoreCase);
+
                     // Wave 2B C-M5: On upgrade, pre-evict loaded DLLs before elevation (without ILOT_UNINSTALL)
                     // so Install-KeyKeyWin.ps1 can delete the unlocked retired runtime-* (~40 MB) immediately;
                     // if UAC is cancelled or install fails, restore the active KeyKey session cleanly.
                     TipSessionSnapshot preSnap = null;
-                    if (_wasUpgrade)
+                    if (isWizardTargetCurrentUser && _wasUpgrade)
                     {
                         try { preSnap = TsfHotSwapInterop.PreEvictLoadedKeyKeyRuntime(userCfgDir); } catch { }
                     }
 
                     // Run elevated installation FIRST so canceling UAC never mutates %APPDATA%\KeyKey and
                     // Install-KeyKeyWin.ps1 sets AppContainer ACLs + Low-IL inheritance before creating plists.
-                    int workerRc = LaunchElevatedInstall(_installDir, _callerSid, _callerAppData, out errDetail);
+                    int workerRc = LaunchElevatedInstall(_installDir, _callerSid, _callerAppData, isWizardTargetCurrentUser, out errDetail);
                     if (workerRc != 0)
                     {
-                        try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                        if (isWizardTargetCurrentUser)
+                        {
+                            try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                        }
                         return workerRc;
                     }
 
-                    try
+                    if (!string.IsNullOrWhiteSpace(userCfgDir))
                     {
-                        string importedId;
-                        ApplyUserPersonalization(userCfgDir, _lang, primaryIm, cantoScheme, themeMode, customCin, out importedId);
-                    }
-                    catch (Exception ex)
-                    {
-                        errDetail = ex.Message;
-                        try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
-                        return 1;
+                        try
+                        {
+                            string importedId;
+                            ApplyUserPersonalization(userCfgDir, _lang, primaryIm, cantoScheme, themeMode, customCin, out importedId);
+                        }
+                        catch (Exception ex)
+                        {
+                            errDetail = ex.Message;
+                            if (isWizardTargetCurrentUser)
+                            {
+                                try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                            }
+                            return 1;
+                        }
                     }
 
-                    EnableUserTipInLiveSession(preSnap, userCfgDir);
+                    if (isWizardTargetCurrentUser)
+                    {
+                        string enableErr;
+                        if (!EnableUserTipInLiveSession(preSnap, userCfgDir, out enableErr))
+                        {
+                            errDetail = enableErr;
+                            return 1;
+                        }
+                    }
                     return 0;
                 });
 

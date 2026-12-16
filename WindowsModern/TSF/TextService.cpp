@@ -1378,11 +1378,32 @@ STDMETHODIMP KeyKeyTextService::OnSetThreadFocus() {
     if (!m_threadMgr || !m_isProfileActive || m_hasExplicitFocusLoss) {
         return S_OK;
     }
-    if (m_runtime && !(m_session && (m_session->isComposing() || m_session->isCandidateVisible()))) {
+    const bool hasActiveInput = (m_session && (m_session->isComposing() || m_session->isCandidateVisible()));
+    if (m_runtime && !hasActiveInput) {
         m_runtime->checkAndReloadConfigIfNeeded(false);
         syncDynamicPreservedKeys();
     }
     syncFloatingBar(true, true);
+    if (hasActiveInput) {
+        ITfContext* focusedCtx = getFocusedContext();
+        if (focusedCtx) {
+            const bool matchesTracked =
+                (!m_compositionContext || m_compositionContext == focusedCtx) &&
+                (!m_activeContext || m_activeContext == focusedCtx);
+            if (matchesTracked) {
+                primeCaretRectFromContext(focusedCtx);
+                const RECT caretRect = m_hasValidCaretRect ? m_lastCaretRect : fallbackCaretRect();
+                KeyKeyStepResult snap = m_session->snapshotState();
+                if (m_usingFloatingInputBuffer && !snap.composingText.empty()) {
+                    updateInputBufferPresentation(snap, caretRect);
+                }
+                if (snap.candidateVisible && !snap.candidates.empty()) {
+                    updateCandidatePresentation(snap, caretRect);
+                }
+            }
+            focusedCtx->Release();
+        }
+    }
     return S_OK;
 }
 

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Assembles the self-contained Windows 11 portable bundle (dist\KeyKeyWin), single-file GUI
     installer (dist\KeyKeyWin-Setup-1.0.4.exe), portable zip, and SHA256SUMS.txt.
@@ -39,6 +39,7 @@ $requiredFiles = @(
     (Join-Path $scriptDir "Install-KeyKeyWin.cmd"),
     (Join-Path $scriptDir "Install-KeyKeyWin.ps1"),
     (Join-Path $scriptDir "Uninstall-KeyKeyWin.ps1"),
+    (Join-Path $scriptDir "ReleaseNotes.md"),
     (Join-Path $RepoRoot "WindowsModern\Installer\TsfHotSwapInterop.cs"),
     (Join-Path $RepoRoot "LICENSE.txt"),
     (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md")
@@ -50,7 +51,7 @@ foreach ($f in $requiredFiles) {
     }
 }
 
-# SSOT version consistency gate: fail staging if ANY of the 19 version owners or public mirrors drifts from $ReleaseVersion.
+# SSOT version consistency gate: fail staging if ANY of the 20 version owners or public mirrors drifts from $ReleaseVersion.
 $verEsc = [regex]::Escape($ReleaseVersion)
 $verCommaEsc = [regex]::Escape((($ReleaseVersion -replace '\.', ',') + ",0"))
 $verChecks = @(
@@ -62,6 +63,7 @@ $verChecks = @(
     @{ Path = "Tools\BuildDatabase.py";                       Pattern = "default=""$verEsc-win11-2026""" },
     @{ Path = "Packaging\Windows\Install-KeyKeyWin.ps1";      Pattern = """DisplayVersion""\s+-Value\s+""$verEsc""" },
     @{ Path = "Packaging\Windows\Stage-Distribution.ps1";     Pattern = "\[string\]\`$ReleaseVersion\s*=\s*""$verEsc""" },
+    @{ Path = "Packaging\Windows\ReleaseNotes.md";            Pattern = "(?m)^## KeyKey for Windows 11 v$verEsc\r?$[\s\S]*^### \u7E41\u9AD4\u4E2D\u6587\r?$[\s\S]*^### English\r?$[\s\S]*KeyKeyWin-Setup-$verEsc\.exe[\s\S]*KeyKeyWin-Portable-$verEsc-win11\.zip" },
     @{ Path = "WindowsModern\Core\KeyKeyPhraseHelper.rc";     Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
     @{ Path = "WindowsModern\TSF\KeyKeyTSF.rc";               Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
     @{ Path = "WindowsModern\Installer\KeyKeySetup.cs";       Pattern = "AssemblyVersion\(""$verEsc\.0""\)[\s\S]*AssemblyFileVersion\(""$verEsc\.0""\)[\s\S]*AssemblyInformationalVersion\(""$verEsc-win11-2026""\)[\s\S]*const string ReleaseVersion\s*=\s*""$verEsc""" },
@@ -80,6 +82,13 @@ foreach ($vc in $verChecks) {
     if ($txt -notmatch $vc.Pattern) {
         throw "SSOT version mismatch in '$($vc.Path)': expected ReleaseVersion '$ReleaseVersion' matching /$($vc.Pattern)/"
     }
+}
+$releaseNotesTxt = Get-Content -LiteralPath (Join-Path $scriptDir "ReleaseNotes.md") -Raw -Encoding UTF8
+if ($releaseNotesTxt.IndexOf([char]0x2014) -ge 0) {
+    throw "SSOT style mismatch in 'Packaging\Windows\ReleaseNotes.md': em-dash (U+2014) is forbidden."
+}
+if ($releaseNotesTxt -match '(?m)(^|\s)--(\s|$)') {
+    throw "SSOT style mismatch in 'Packaging\Windows\ReleaseNotes.md': prose double-dash ('--') is forbidden."
 }
 
 function Invoke-OptionalCodeSign {
@@ -230,6 +239,7 @@ foreach ($artifact in @($setupOut, $portableZip)) {
     $shaLines += "$hash  $(Split-Path -Leaf $artifact)"
 }
 [System.IO.File]::WriteAllLines($shaPath, $shaLines, (New-Object System.Text.UTF8Encoding($false)))
+Copy-Item -LiteralPath (Join-Path $scriptDir "ReleaseNotes.md") -Destination (Join-Path $distRoot "ReleaseNotes.md") -Force
 
 Write-Host "[Stage-Distribution] Staged Windows 11 bundle at: $OutDir"
 Write-Host "[Stage-Distribution] Built single-file GUI installer: $setupOut ($([math]::Round((Get-Item $setupOut).Length / 1MB, 2)) MiB)"

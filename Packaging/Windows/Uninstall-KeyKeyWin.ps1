@@ -277,7 +277,8 @@ function Repair-KeyKeyUserHiveLanguageState {
         [string]$FallbackHkTip = "",
         [string]$FallbackTwTip = "",
         [string]$ForeignUserSid = "",
-        [string[]]$PreRemovedLangSubKeys = @()
+        [string[]]$PreRemovedLangSubKeys = @(),
+        [string[]]$PendingFallbackSubKeys = @()
     )
 
     # Clear per-user CTF\TIP\{CLSID} activation state if present.
@@ -322,21 +323,40 @@ function Repair-KeyKeyUserHiveLanguageState {
             }
         }
 
+        $allSubNames = @($upKey.GetSubKeyNames())
+        $hasHkFamilyProfile = $false
+        foreach ($candSub in $allSubNames) {
+            if (($candSub -match '^zh-(Hant-)?(HK|MO)$') -or [string]::Equals($candSub, 'zh-Hant', [StringComparison]::OrdinalIgnoreCase)) {
+                $hasHkFamilyProfile = $true
+                break
+            }
+        }
+
         $removedLangs = New-Object System.Collections.Generic.List[string]
         $fallbackTargets = New-Object System.Collections.Generic.List[pscustomobject]
-        foreach ($subName in @($upKey.GetSubKeyNames())) {
+        foreach ($subName in $allSubNames) {
             $isHk = ($subName -match '^zh-(Hant-)?(HK|MO)$') -or [string]::Equals($subName, 'zh-Hant', [StringComparison]::OrdinalIgnoreCase)
             $isTw = ($subName -match '^zh-(Hant-)?TW$')
             if (-not $isHk -and -not $isTw) {
                 continue
             }
+            $fbTip = if ($isHk) { $FallbackHkTip } else { $FallbackTwTip }
             $langSub = $upKey.OpenSubKey($subName, $true)
             $remainingTips = 0
             $removedKeyKeyTip = $false
+            $isPendingFallback = $false
             if ($PreRemovedLangSubKeys) {
                 foreach ($preSub in $PreRemovedLangSubKeys) {
                     if ([string]::Equals($preSub, $subName, [StringComparison]::OrdinalIgnoreCase)) {
                         $removedKeyKeyTip = $true
+                        break
+                    }
+                }
+            }
+            if ($PendingFallbackSubKeys) {
+                foreach ($pendSub in $PendingFallbackSubKeys) {
+                    if ([string]::Equals($pendSub, $subName, [StringComparison]::OrdinalIgnoreCase)) {
+                        $isPendingFallback = $true
                         break
                     }
                 }
@@ -351,6 +371,12 @@ function Repair-KeyKeyUserHiveLanguageState {
                     }
                     foreach ($valName in @($langSub.GetValueNames())) {
                         if ($valName -match '^[0-9A-Fa-f]{4}:') {
+                            # Do not count a previously written fallback value from an incomplete retry as a
+                            # confirmed working TIP, so native InstallLayoutOrTip is retried unless another TIP exists.
+                            if ($isPendingFallback -and (-not [string]::IsNullOrWhiteSpace($fbTip)) -and
+                                [string]::Equals($valName, $fbTip, [StringComparison]::OrdinalIgnoreCase)) {
+                                continue
+                            }
                             $remainingTips++
                         }
                     }
@@ -358,16 +384,18 @@ function Repair-KeyKeyUserHiveLanguageState {
                     $langSub.Dispose()
                 }
             }
-            if ($hasPreloadImm320404) {
+            # Associate legacy IMM32 0404 Preload entries (e.g., modded XP Quick E0200404) only with the
+            # profile they serve (HK-family when present, or TW-family only when no HK-family profile exists),
+            # so XP Quick under zh-Hant-HK never suppresses Bopomofo fallback for an empty zh-Hant-TW profile.
+            if ($hasPreloadImm320404 -and ($isHk -or (-not $hasHkFamilyProfile))) {
                 $remainingTips++
             }
 
             $canPrune = ($langList.Count -gt 1) -and (($isHk -and $AddedZhHk -eq 1) -or ($isTw -and $AddedZhTw -eq 1))
             if ($remainingTips -eq 0) {
-                if ($canPrune) {
+                if ($canPrune -and (-not $isPendingFallback)) {
                     $removedLangs.Add($subName)
-                } elseif ($removedKeyKeyTip) {
-                    $fbTip = if ($isHk) { $FallbackHkTip } else { $FallbackTwTip }
+                } elseif ($removedKeyKeyTip -or $isPendingFallback) {
                     if (-not [string]::IsNullOrWhiteSpace($fbTip)) {
                         $fallbackTargets.Add([pscustomobject]@{ SubName = $subName; Tip = $fbTip; IsHk = $isHk })
                     }
@@ -402,6 +430,7 @@ function Repair-KeyKeyUserHiveLanguageState {
             }
         }
 
+        $failedFallbackSubKeys = New-Object System.Collections.Generic.List[string]
         foreach ($fb in $fallbackTargets) {
             $langSub = $upKey.OpenSubKey($fb.SubName, $true)
             if ($langSub) {
@@ -416,12 +445,29 @@ function Repair-KeyKeyUserHiveLanguageState {
             }
             if ("KeyKeyWinNative.InputTipInterop" -as [type]) {
                 if (-not [string]::IsNullOrWhiteSpace($ForeignUserSid)) {
-                    [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTipUserReg(
+                    $fbOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTipUserReg(
                         $ForeignUserSid, "SYSTEM", "SOFTWARE", $fb.Tip, 0x00000020)
+                    if (-not $fbOk) {
+                        $failedFallbackSubKeys.Add($fb.SubName)
+                    }
                 } elseif ([string]::Equals($UserHiveRoot.Name, "HKEY_CURRENT_USER", [StringComparison]::OrdinalIgnoreCase)) {
-                    [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($fb.Tip, 0)
+                    $fbOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($fb.Tip, 0)
+                    if (-not $fbOk) {
+                        $failedFallbackSubKeys.Add($fb.SubName)
+                    }
                 }
             }
+        }
+        if ($failedFallbackSubKeys.Count -gt 0) {
+            $retryKey = $UserHiveRoot.CreateSubKey("Software\KeyKeyWin")
+            if ($retryKey) {
+                try {
+                    $retryKey.SetValue("PendingFallbackSubKeys", $failedFallbackSubKeys.ToArray(), [Microsoft.Win32.RegistryValueKind]::MultiString)
+                } finally {
+                    $retryKey.Dispose()
+                }
+            }
+            throw "[Uninstall-KeyKeyWin] Native fallback TIP installation failed for language(s): $($failedFallbackSubKeys -join ', '). Retaining recovery markers so uninstall can be retried."
         }
     } finally {
         $upKey.Dispose()
@@ -652,6 +698,7 @@ function Disable-KeyKeyUserTip {
         $stateKey = "HKCU:\Software\KeyKeyWin"
         $addedZhHk = 0
         $addedZhTw = 0
+        $pendingFallbackCurrent = @()
         if (Test-Path $stateKey) {
             $props = Get-ItemProperty -Path $stateKey -ErrorAction SilentlyContinue
             if ($props -and $null -ne $props.AddedZhHkLanguageEntry) {
@@ -659,6 +706,9 @@ function Disable-KeyKeyUserTip {
             }
             if ($props -and $null -ne $props.AddedZhTwLanguageEntry) {
                 $addedZhTw = [int]$props.AddedZhTwLanguageEntry
+            }
+            if ($props -and $null -ne $props.PendingFallbackSubKeys) {
+                $pendingFallbackCurrent = @($props.PendingFallbackSubKeys | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
             }
         }
 
@@ -679,7 +729,8 @@ function Disable-KeyKeyUserTip {
             -AddedZhTw $addedZhTw `
             -FallbackHkTip $msQuickHkTip `
             -FallbackTwTip $msBopomofoTip `
-            -PreRemovedLangSubKeys $preOwnedCurrent
+            -PreRemovedLangSubKeys $preOwnedCurrent `
+            -PendingFallbackSubKeys $pendingFallbackCurrent
         # Remove the added-language marker only after language repair succeeds so retries preserve it.
         if (Test-Path $stateKey) {
             Remove-Item -Path $stateKey -Recurse -Force -ErrorAction SilentlyContinue
@@ -688,6 +739,7 @@ function Disable-KeyKeyUserTip {
         $stateKey = "Registry::HKEY_USERS\$ResolvedSid\Software\KeyKeyWin"
         $addedZhHk = 0
         $addedZhTw = 0
+        $pendingFallbackForeign = @()
         if (Test-Path $stateKey) {
             $props = Get-ItemProperty -Path $stateKey -ErrorAction SilentlyContinue
             if ($props -and $null -ne $props.AddedZhHkLanguageEntry) {
@@ -695,6 +747,9 @@ function Disable-KeyKeyUserTip {
             }
             if ($props -and $null -ne $props.AddedZhTwLanguageEntry) {
                 $addedZhTw = [int]$props.AddedZhTwLanguageEntry
+            }
+            if ($props -and $null -ne $props.PendingFallbackSubKeys) {
+                $pendingFallbackForeign = @($props.PendingFallbackSubKeys | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
             }
         }
         # Snapshot KeyKey-owned language subkeys BEFORE InstallLayoutOrTipUserReg deletes KeyKey's TIP values,
@@ -715,7 +770,8 @@ function Disable-KeyKeyUserTip {
                     -FallbackHkTip $msQuickHkTip `
                     -FallbackTwTip $msBopomofoTip `
                     -ForeignUserSid $ResolvedSid `
-                    -PreRemovedLangSubKeys $preOwned
+                    -PreRemovedLangSubKeys $preOwned `
+                    -PendingFallbackSubKeys $pendingFallbackForeign
             } finally {
                 $userHiveKey.Dispose()
             }

@@ -52,6 +52,8 @@ bool SymbolWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
         m_dragging = false;
         m_trackingMouseLeave = false;
         m_inDropdownMenu = false;
+        m_hoverItem = -1;
+        m_hoverControl = HoverControl::None;
     }
     if (!hInst) {
         hInst = GetModuleHandleW(nullptr);
