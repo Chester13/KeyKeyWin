@@ -363,12 +363,11 @@ namespace KeyKeyPreferences
                 string cinPath = cmd.Substring("IMPORT_CIN:".Length);
                 if (!string.IsNullOrEmpty(cinPath) && File.Exists(cinPath))
                 {
+                    bool wasDirtyBeforeCin = _isDirty;
                     CinTableInfo imported;
                     if (CinHelper.InstallCinInteractive(this, _userDir, cinPath, _lang, false, out imported) && imported != null)
                     {
-                        RefreshAfterCinInventoryChanged(imported.ModuleId, new[] { imported.ModuleId });
-                        SelectPage(_tabGeneric);
-                        MarkDirty();
+                        ApplyCinInventoryRefreshPreservingDirty(imported.ModuleId, new[] { imported.ModuleId }, wasDirtyBeforeCin, true);
                     }
                 }
             }
@@ -1222,7 +1221,7 @@ namespace KeyKeyPreferences
                 if (c == _txtNewPhrase || c == _txtNewReading || c == _txtPhraseFilter || c == _cmbPhraseReadingMode ||
                     c == _txtLiveSandbox || c == _txtNewSnippetCategory || c == _txtNewSnippetItem ||
                     c == _lstGenericModules || c == _lstSnippetCategories || c == _lstSnippetItems ||
-                    c == _cmbCjGeneration)
+                    c == _cmbCjGeneration || c == _chkModules)
                 {
                     continue;
                 }
@@ -1465,6 +1464,7 @@ namespace KeyKeyPreferences
             string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null || files.Length == 0) return;
 
+            bool wasDirtyBeforeCin = _isDirty;
             var importedIds = new List<string>();
             string lastImportedId = null;
             for (int i = 0; i < files.Length; ++i)
@@ -1480,9 +1480,7 @@ namespace KeyKeyPreferences
             }
             if (!string.IsNullOrEmpty(lastImportedId))
             {
-                RefreshAfterCinInventoryChanged(lastImportedId, importedIds);
-                SelectPage(_tabGeneric);
-                MarkDirty();
+                ApplyCinInventoryRefreshPreservingDirty(lastImportedId, importedIds, wasDirtyBeforeCin, true);
             }
         }
 
@@ -3717,7 +3715,7 @@ namespace KeyKeyPreferences
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.1",
+                Text = "KeyKey  1.0.2",
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -3782,17 +3780,17 @@ namespace KeyKeyPreferences
                     "並支援雙擊匯入自訂 .cin 輸入法表格、常用字置頂與繁簡轉換。\n\n" +
                     "開放原始碼詞庫致謝（MIT License，詳見 THIRD_PARTY_NOTICES.md）：\n" +
                     "• OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
-                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa (CC0-1.0)  • OpenCC (Apache-2.0)",
+                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
                     "内置智慧粤语（耶鲁、粤拼、刘锡祥、教院）、仓颉五代（香港）、速成五代（香港）、仓颉三代、速成三代、五笔画与注音，\n" +
                     "并支持双击导入自定义 .cin 输入法码表、常用字置顶与繁简转换。\n\n" +
                     "开源词库致谢（MIT License，详见 THIRD_PARTY_NOTICES.md）：\n" +
                     "• OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
-                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa (CC0-1.0)  • OpenCC (Apache-2.0)",
+                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
                     "Includes Smart Cantonese (Yale, Jyutping, Sidney Lau, EduHK), Cangjie 5 (HK), Quick 5 (HK), Cangjie 3, Quick 3, 5-Stroke,\n" +
                     "and Phonetic, with double-click custom .cin table import, dynamic candidate ordering, and TC→SC conversion.\n\n" +
                     "Open-Source Lexicon Attributions (MIT License, see THIRD_PARTY_NOTICES.md):\n" +
                     "• OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
-                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa (CC0-1.0)  • OpenCC (Apache-2.0)"),
+                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)"),
                 AutoSize = true,
                 UseMnemonic = false,
                 Dock = DockStyle.Fill,
@@ -3863,8 +3861,20 @@ namespace KeyKeyPreferences
             var btnOpenDir = new Button { Text = T("開啟設定資料夾", "打开设置文件夹", "Open User Data Folder"), AutoSize = true, MinimumSize = SSize(140, 32), Padding = SPad(8, 2, 8, 2) };
             btnOpenDir.Click += (s, e) =>
             {
-                Directory.CreateDirectory(_userDir);
-                Process.Start("explorer.exe", "\"" + _userDir + "\"");
+                try
+                {
+                    Directory.CreateDirectory(_userDir);
+                    Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _userDir + "\"") { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        this,
+                        T("無法開啟設定資料夾：", "无法打开设置文件夹：", "Unable to open user data folder: ") + ex.Message,
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
             };
             var btnQuickCin = new Button { Text = T("匯入 .cin 表格...", "导入 .cin 码表...", "Import .cin Table..."), AutoSize = true, MinimumSize = SSize(140, 32), Padding = SPad(8, 2, 8, 2) };
             btnQuickCin.Click += (s, e) => { SelectPage(_tabGeneric); InstallCinDialog(); };
@@ -3940,14 +3950,15 @@ namespace KeyKeyPreferences
                 _moduleListIds.Clear();
 
                 List<string> suppressed = _generalDoc.GetArray("ModulesSuppressedFromUI");
+                var suppressedSet = new HashSet<string>(suppressed, StringComparer.OrdinalIgnoreCase);
                 List<ModuleListItem> items = BuildAllModuleItems();
 
                 int checkedCount = 0;
                 for (int i = 0; i < items.Count; ++i)
                 {
                     ModuleListItem item = items[i];
-                    bool isSuppressed = suppressed.Contains(item.Id) ||
-                                        (item.Id == "TraditionalMandarin" && suppressed.Contains("TraditionalMandarins"));
+                    bool isSuppressed = suppressedSet.Contains(item.Id) ||
+                                        (item.Id == "TraditionalMandarin" && suppressedSet.Contains("TraditionalMandarins"));
                     bool isChecked = !isSuppressed;
                     if (isChecked) checkedCount++;
                     _moduleListIds.Add(item.Id);
@@ -3979,6 +3990,7 @@ namespace KeyKeyPreferences
             }
 
             SyncPrimaryImDropdownFromCheckedModules(e.Index, e.NewValue);
+            MarkDirty();
         }
 
         private void SyncPrimaryImDropdownFromCheckedModules(int pendingIndex, CheckState pendingState)
@@ -4414,6 +4426,10 @@ namespace KeyKeyPreferences
             _chkCantoFuzzy.Checked = _cantoneseDoc.GetBool("FuzzyLazySounds", true);
             _chkCantoAbbrev.Checked = _cantoneseDoc.GetBool("EnableInitialAbbreviations", true);
             string cantoSelKeys = _cantoneseDoc.GetString("CandidateSelectionKeys", "1234567890");
+            if (!string.IsNullOrEmpty(cantoSelKeys) && _cmbCantoSelKeys.Items.IndexOf(cantoSelKeys) < 0)
+            {
+                _cmbCantoSelKeys.Items.Add(cantoSelKeys);
+            }
             int cskIdx = _cmbCantoSelKeys.Items.IndexOf(cantoSelKeys);
             _cmbCantoSelKeys.SelectedIndex = cskIdx >= 0 ? cskIdx : 0;
             bool cantoSpaceSends = _cantoneseDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false);
@@ -4430,6 +4446,10 @@ namespace KeyKeyPreferences
             SelectComboByKey(_cmbBpmfLayout, _smartDoc.GetString("KeyboardLayout", "Standard"));
             SelectComboByKey(_cmbTradBpmfLayout, _tradDoc.GetString("KeyboardLayout", "Standard"));
             string selKeys = _smartDoc.GetString("CandidateSelectionKeys", "123456789");
+            if (!string.IsNullOrEmpty(selKeys) && _cmbSelKeys.Items.IndexOf(selKeys) < 0)
+            {
+                _cmbSelKeys.Items.Add(selKeys);
+            }
             int skIdx = _cmbSelKeys.Items.IndexOf(selKeys);
             _cmbSelKeys.SelectedIndex = skIdx >= 0 ? skIdx : 0;
             int bufSize = _smartDoc.GetInt("ComposingTextBufferSize", 15);
@@ -4513,12 +4533,12 @@ namespace KeyKeyPreferences
             if (firstEnabledId == null)
             {
                 firstEnabledId = PlistStore.DefaultPrimaryInputMethod;
-                suppressed.RemoveAll(x => string.Equals(x, firstEnabledId, StringComparison.Ordinal));
+                suppressed.RemoveAll(x => string.Equals(x, firstEnabledId, StringComparison.OrdinalIgnoreCase));
             }
             _generalDoc.SetArray("ModulesSuppressedFromUI", suppressed);
 
             string chosenPrimary = SelectedComboKey(_cmbPrimaryIm, firstEnabledId);
-            if (suppressed.Contains(chosenPrimary))
+            if (suppressed.Exists(x => string.Equals(x, chosenPrimary, StringComparison.OrdinalIgnoreCase)))
             {
                 chosenPrimary = firstEnabledId;
             }
@@ -4731,7 +4751,7 @@ namespace KeyKeyPreferences
             string unsavedPrimary = SelectedComboKey(_cmbPrimaryIm, string.Empty);
 
             // Preserve unsaved General -> Module Management checkbox edits made in this dialog session.
-            var unsavedSuppressed = new HashSet<string>(StringComparer.Ordinal);
+            var unsavedSuppressed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < _chkModules.Items.Count; ++i)
             {
                 var item = _chkModules.Items[i] as ModuleListItem;
@@ -4776,7 +4796,7 @@ namespace KeyKeyPreferences
 
             // Reconcile preserved in-memory suppression state with the updated module inventory:
             // drop removed module IDs and guarantee newly imported modules start enabled.
-            var allValidIds = new HashSet<string>(activeIds, StringComparer.Ordinal)
+            var allValidIds = new HashSet<string>(activeIds, StringComparer.OrdinalIgnoreCase)
             {
                 "SmartCantonese",
                 "SmartMandarin",
@@ -4790,7 +4810,7 @@ namespace KeyKeyPreferences
             unsavedSuppressed.RemoveWhere(id => !allValidIds.Contains(id));
             if (!string.IsNullOrEmpty(focusGenericModuleId))
             {
-                unsavedSuppressed.Remove(focusGenericModuleId);
+                unsavedSuppressed.RemoveWhere(x => string.Equals(x, focusGenericModuleId, StringComparison.OrdinalIgnoreCase));
             }
             if (newlyImportedIds != null)
             {
@@ -4798,7 +4818,7 @@ namespace KeyKeyPreferences
                 {
                     if (!string.IsNullOrEmpty(importedId))
                     {
-                        unsavedSuppressed.Remove(importedId);
+                        unsavedSuppressed.RemoveWhere(x => string.Equals(x, importedId, StringComparison.OrdinalIgnoreCase));
                     }
                 }
             }
@@ -4811,9 +4831,35 @@ namespace KeyKeyPreferences
                 _generalDoc.SetString("PrimaryInputMethod", unsavedPrimary);
             }
 
-            PopulateModuleManagementList();
-            PopulateReverseLookupItems(curRev);
-            PopulateGenericTabList(focusGenericModuleId);
+            bool prevSuppress = _suppressDirty;
+            _suppressDirty = true;
+            try
+            {
+                PopulateModuleManagementList();
+                PopulateReverseLookupItems(curRev);
+                PopulateGenericTabList(focusGenericModuleId);
+            }
+            finally
+            {
+                _suppressDirty = prevSuppress;
+            }
+        }
+
+        private void ApplyCinInventoryRefreshPreservingDirty(
+            string focusGenericModuleId,
+            IEnumerable<string> newlyImportedIds,
+            bool wasDirtyBeforeCin,
+            bool selectGenericTab)
+        {
+            RefreshAfterCinInventoryChanged(focusGenericModuleId, newlyImportedIds);
+            if (selectGenericTab)
+            {
+                SelectPage(_tabGeneric);
+            }
+            if (!wasDirtyBeforeCin)
+            {
+                ClearDirty();
+            }
         }
 
         private void InstallCinDialog()
@@ -4826,6 +4872,7 @@ namespace KeyKeyPreferences
             {
                 if (ofd.ShowDialog(this) == DialogResult.OK)
                 {
+                    bool wasDirtyBeforeCin = _isDirty;
                     var importedIds = new List<string>();
                     string lastId = null;
                     for (int i = 0; i < ofd.FileNames.Length; ++i)
@@ -4839,9 +4886,7 @@ namespace KeyKeyPreferences
                     }
                     if (!string.IsNullOrEmpty(lastId))
                     {
-                        RefreshAfterCinInventoryChanged(lastId, importedIds);
-                        SelectPage(_tabGeneric);
-                        MarkDirty();
+                        ApplyCinInventoryRefreshPreservingDirty(lastId, importedIds, wasDirtyBeforeCin, true);
                     }
                 }
             }
@@ -4861,11 +4906,11 @@ namespace KeyKeyPreferences
                 return;
             }
 
+            bool wasDirtyBeforeCin = _isDirty;
             if (CinHelper.RemoveInstalledCin(_userDir, selected.Id))
             {
                 _genericDocs.Remove(selected.Id);
-                RefreshAfterCinInventoryChanged(null);
-                MarkDirty();
+                ApplyCinInventoryRefreshPreservingDirty(null, null, wasDirtyBeforeCin, false);
             }
         }
 
@@ -5999,6 +6044,118 @@ namespace KeyKeyPreferences
                 PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, "\u65E5", "\u7CB5\u8ABF:jat6");
                 if (!editPreservedToned) return false;
                 RefreshPhraseGrid();
+            }
+
+            // 7. Wave 3 C-m7: Last-module uncheck rejection must NOT mark dirty, and custom
+            //    CandidateSelectionKeys must survive PopulateControls() without resetting to preset 0.
+            var savedChecks = new bool[_chkModules.Items.Count];
+            for (int i = 0; i < _chkModules.Items.Count; ++i)
+            {
+                savedChecks[i] = _chkModules.GetItemChecked(i);
+            }
+            for (int i = 1; i < _chkModules.Items.Count; ++i)
+            {
+                if (_chkModules.GetItemChecked(i)) _chkModules.SetItemChecked(i, false);
+            }
+            if (!_chkModules.GetItemChecked(0)) _chkModules.SetItemChecked(0, true);
+            ClearDirty();
+            _chkModules.SetItemChecked(0, false);
+            bool lastModuleGuardClean = _chkModules.GetItemChecked(0) && !IsApplyEnabledForTest();
+            for (int i = 0; i < savedChecks.Length; ++i)
+            {
+                if (_chkModules.GetItemChecked(i) != savedChecks[i]) _chkModules.SetItemChecked(i, savedChecks[i]);
+            }
+            ClearDirty();
+            if (!lastModuleGuardClean) return false;
+
+            string origCantoSelKeys = _cantoneseDoc.GetString("CandidateSelectionKeys", "1234567890");
+            string origSmartSelKeys = _smartDoc.GetString("CandidateSelectionKeys", "123456789");
+            _cantoneseDoc.SetString("CandidateSelectionKeys", "qwertasdf");
+            _smartDoc.SetString("CandidateSelectionKeys", "12345");
+            _suppressDirty = true;
+            try
+            {
+                PopulateControls();
+            }
+            finally
+            {
+                _suppressDirty = false;
+            }
+            bool customSelKeysPreserved =
+                string.Equals(Convert.ToString(_cmbCantoSelKeys.SelectedItem), "qwertasdf", StringComparison.Ordinal) &&
+                string.Equals(Convert.ToString(_cmbSelKeys.SelectedItem), "12345", StringComparison.Ordinal);
+            _cantoneseDoc.SetString("CandidateSelectionKeys", origCantoSelKeys);
+            _smartDoc.SetString("CandidateSelectionKeys", origSmartSelKeys);
+            _cmbCantoSelKeys.Items.Remove("qwertasdf");
+            _cmbSelKeys.Items.Remove("12345");
+            _suppressDirty = true;
+            try
+            {
+                PopulateControls();
+            }
+            finally
+            {
+                _suppressDirty = false;
+            }
+            if (!customSelKeysPreserved) return false;
+
+            // 8. Wave 3 C-m7 & C-m8: Disk-committed .cin import via IPC/drag-drop must preserve clean
+            //    dirty state (Apply stays disabled) and unsuppress mixed-case prior ModulesSuppressedFromUI entries.
+            string tempCinSrc = Path.Combine(Path.GetTempPath(), "HKTestCase.cin");
+            try
+            {
+                File.WriteAllText(
+                    tempCinSrc,
+                    "%gen_inp\r\n%ename HKTestCase\r\n%cname 測試表\r\n%selkey 123456789\r\n%keyname begin\r\na 日\r\n%keyname end\r\n%chardef begin\r\na 日\r\n%chardef end\r\n",
+                    new UTF8Encoding(false));
+                string expectedCinId = CinHelper.ModuleIdFromFileName("HKTestCase.cin");
+                string generalPathForCin = PlistStore.PathForModule(_userDir);
+                PlistDocument origGeneralDoc = PlistStore.Load(generalPathForCin);
+                List<string> origSup = origGeneralDoc.GetArray("ModulesSuppressedFromUI");
+                List<string> seededSup = new List<string>(origSup);
+                seededSup.Add(expectedCinId.ToUpperInvariant());
+                origGeneralDoc.SetArray("ModulesSuppressedFromUI", seededSup);
+                PlistStore.SaveAtomic(generalPathForCin, origGeneralDoc);
+                _generalDoc = PlistStore.Load(generalPathForCin);
+
+                ClearDirty();
+                HandleIpcCommand("IMPORT_CIN:" + tempCinSrc);
+                bool ipcCleanApply = !IsApplyEnabledForTest();
+                bool cinInstalledAndChecked = false;
+                for (int i = 0; i < _chkModules.Items.Count; ++i)
+                {
+                    var modItem = _chkModules.Items[i] as ModuleListItem;
+                    if (modItem != null && string.Equals(modItem.Id, expectedCinId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        cinInstalledAndChecked = _chkModules.GetItemChecked(i);
+                        break;
+                    }
+                }
+                List<string> afterImportSup = PlistStore.Load(generalPathForCin).GetArray("ModulesSuppressedFromUI");
+                bool unsuppressedCaseInsensitive = !afterImportSup.Exists(
+                    x => string.Equals(x, expectedCinId, StringComparison.OrdinalIgnoreCase));
+
+                // Clean removal must keep Apply disabled; pre-existing dirty state must remain enabled.
+                ClearDirty();
+                CinHelper.RemoveInstalledCin(_userDir, expectedCinId);
+                _genericDocs.Remove(expectedCinId);
+                ApplyCinInventoryRefreshPreservingDirty(null, null, false, false);
+                bool removeCleanApply = !IsApplyEnabledForTest();
+
+                origGeneralDoc.SetArray("ModulesSuppressedFromUI", origSup);
+                PlistStore.SaveAtomic(generalPathForCin, origGeneralDoc);
+                _generalDoc = PlistStore.Load(generalPathForCin);
+                RefreshAfterCinInventoryChanged(null);
+                SelectPage(_tabGeneral);
+
+                if (!ipcCleanApply || !cinInstalledAndChecked || !unsuppressedCaseInsensitive || !removeCleanApply)
+                {
+                    return false;
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(tempCinSrc)) File.Delete(tempCinSrc); } catch { }
             }
 
             ClearDirty();

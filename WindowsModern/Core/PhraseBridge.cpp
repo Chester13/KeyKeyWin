@@ -21,7 +21,12 @@ void CopyWideString(const std::wstring& src, wchar_t* dst, int cap) {
     if (!dst || cap <= 0) {
         return;
     }
-    size_t n = (src.size() < static_cast<size_t>(cap - 1)) ? src.size() : static_cast<size_t>(cap - 1);
+    const size_t maxChars = static_cast<size_t>(cap - 1);
+    size_t n = (src.size() < maxChars) ? src.size() : maxChars;
+    // Never split a UTF-16 surrogate pair (e.g. HKSCS Plane-2 glyphs like 𨋢) on buffer truncation.
+    if (n > 0 && n < src.size() && src[n - 1] >= 0xD800 && src[n - 1] <= 0xDBFF) {
+        --n;
+    }
     if (n > 0) {
         std::wmemcpy(dst, src.data(), n);
     }
@@ -60,7 +65,7 @@ int __stdcall KeyKeyPhrase_GetRow(const wchar_t* userDbPath,
     uint32_t pLen = 0;
     std::memcpy(&pLen, raw.ptr + pos, 4);
     pos += 4;
-    if (pos + pLen + 4 > raw.len) {
+    if (pLen > raw.len - pos || 4 > raw.len - pos - pLen) {
         kk_bytes_free(raw);
         return 0;
     }
@@ -70,7 +75,7 @@ int __stdcall KeyKeyPhrase_GetRow(const wchar_t* userDbPath,
     uint32_t rLen = 0;
     std::memcpy(&rLen, raw.ptr + pos, 4);
     pos += 4;
-    if (pos + rLen > raw.len) {
+    if (rLen > raw.len - pos) {
         kk_bytes_free(raw);
         return 0;
     }
@@ -199,7 +204,7 @@ int __stdcall KeyKeyPhrase_GetExclusionRow(const wchar_t* userDbPath,
     uint32_t pLen = 0;
     std::memcpy(&pLen, raw.ptr + pos, 4);
     pos += 4;
-    if (pos + pLen + 4 > raw.len) {
+    if (pLen > raw.len - pos || 4 > raw.len - pos - pLen) {
         kk_bytes_free(raw);
         return 0;
     }
@@ -209,7 +214,7 @@ int __stdcall KeyKeyPhrase_GetExclusionRow(const wchar_t* userDbPath,
     uint32_t rLen = 0;
     std::memcpy(&rLen, raw.ptr + pos, 4);
     pos += 4;
-    if (pos + rLen > raw.len) {
+    if (rLen > raw.len - pos) {
         kk_bytes_free(raw);
         return 0;
     }

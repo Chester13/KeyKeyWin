@@ -507,8 +507,24 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     m_dragging = true;
                 }
                 if (m_dragging) {
+                    RECT wr = {};
+                    GetWindowRect(m_hwnd, &wr);
+                    int winW = (std::max)(1, static_cast<int>(wr.right - wr.left));
+                    int winH = (std::max)(1, static_cast<int>(wr.bottom - wr.top));
+                    HMONITOR mon = MonitorFromPoint(curScreen, MONITOR_DEFAULTTONEAREST);
+                    MONITORINFO mi = {};
+                    mi.cbSize = sizeof(mi);
+                    RECT work = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+                    if (mon && GetMonitorInfoW(mon, &mi) &&
+                        mi.rcWork.right > mi.rcWork.left && mi.rcWork.bottom > mi.rcWork.top) {
+                        work = mi.rcWork;
+                    }
+                    int maxX = (std::max)(static_cast<int>(work.left), static_cast<int>(work.right) - winW);
+                    int maxY = (std::max)(static_cast<int>(work.top), static_cast<int>(work.bottom) - winH);
+                    int nx = (std::clamp)(static_cast<int>(m_dragWinStart.x) + dx, static_cast<int>(work.left), maxX);
+                    int ny = (std::clamp)(static_cast<int>(m_dragWinStart.y) + dy, static_cast<int>(work.top), maxY);
                     SetWindowPos(m_hwnd, HWND_TOPMOST,
-                                 m_dragWinStart.x + dx, m_dragWinStart.y + dy,
+                                 nx, ny,
                                  0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
                     return 0;
                 }

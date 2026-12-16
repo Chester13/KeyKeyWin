@@ -3162,6 +3162,80 @@ int main(int argc, char* argv[]) {
             KeyKeyEngineRuntime::EvictSharedInstance();
         }
 
+        // 29f. Wave 3 B-20 & B-22: AppContainer subfile ACL self-healing in DataTables\Generic &
+        //      OVIMMandarinPackage, plus UTF-16 surrogate-safe PhraseBridge CopyWideString truncation.
+        {
+            std::filesystem::path b20User = tempUser / "wave3_b20_subfile";
+            Expect(KeyKeyEngineRuntime::EnsureDirectoryAppContainerAccessible(b20User.wstring()),
+                   "Section 29f: Initialized AppContainer ACLs on b20User");
+            Expect(KeyKeyEngineRuntime::IsUserDirectoryAppContainerConfigured(b20User.wstring()),
+                   "Section 29f: Freshly configured b20User reports configured=true");
+
+            auto stripAppContainerDacl = [](const std::filesystem::path& filePath) -> bool {
+                PSECURITY_DESCRIPTOR sd = nullptr;
+                // Protected DACL granting Everyone FullControl while explicitly omitting S-1-15-2-1.
+                if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        L"D:P(A;;FA;;;WD)", SDDL_REVISION_1, &sd, nullptr) || !sd) {
+                    return false;
+                }
+                BOOL daclPresent = FALSE;
+                BOOL daclDefaulted = FALSE;
+                PACL pDacl = nullptr;
+                bool ok = false;
+                if (GetSecurityDescriptorDacl(sd, &daclPresent, &pDacl, &daclDefaulted) && daclPresent) {
+                    std::wstring p = filePath.wstring();
+                    DWORD rc = SetNamedSecurityInfoW(
+                        &p[0], SE_FILE_OBJECT,
+                        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                        nullptr, nullptr, pDacl, nullptr);
+                    ok = (rc == ERROR_SUCCESS);
+                }
+                LocalFree(sd);
+                return ok;
+            };
+
+            std::filesystem::path droppedCin = b20User / "DataTables" / "Generic" / "manual_drop.cin";
+            {
+                std::ofstream f(droppedCin, std::ios::binary);
+                f << "%gen_inp\n";
+            }
+            Expect(stripAppContainerDacl(droppedCin),
+                   "Section 29f: Stripped S-1-15-2-1 from manually dropped DataTables\\Generic\\.cin");
+            Expect(!KeyKeyEngineRuntime::IsUserDirectoryAppContainerConfigured(b20User.wstring()),
+                   "Section 29f: IsUserDirectoryAppContainerConfigured detects unconfigured subfile in DataTables\\Generic (B-20)");
+            Expect(KeyKeyEngineRuntime::EnsureDirectoryAppContainerAccessible(b20User.wstring()) &&
+                       KeyKeyEngineRuntime::IsUserDirectoryAppContainerConfigured(b20User.wstring()),
+                   "Section 29f: EnsureDirectoryAppContainerAccessible heals DataTables\\Generic subfile cleanly");
+
+            std::filesystem::path droppedMand = b20User / "OVIMMandarinPackage" / "legacy.db";
+            {
+                std::ofstream f(droppedMand, std::ios::binary);
+                f << "legacy";
+            }
+            Expect(stripAppContainerDacl(droppedMand),
+                   "Section 29f: Stripped S-1-15-2-1 from manually dropped OVIMMandarinPackage subfile");
+            Expect(!KeyKeyEngineRuntime::IsUserDirectoryAppContainerConfigured(b20User.wstring()),
+                   "Section 29f: IsUserDirectoryAppContainerConfigured detects unconfigured subfile in OVIMMandarinPackage (B-20)");
+            Expect(KeyKeyEngineRuntime::EnsureDirectoryAppContainerAccessible(b20User.wstring()) &&
+                       KeyKeyEngineRuntime::IsUserDirectoryAppContainerConfigured(b20User.wstring()),
+                   "Section 29f: EnsureDirectoryAppContainerAccessible heals OVIMMandarinPackage subfile cleanly");
+
+            // B-22: Surrogate-safe CopyWideString on HKSCS Plane-2 glyph 𨋢 (U+282E2 = \uD860\uDEE2)
+            std::filesystem::path b22Db = tempUser / "wave3_b22_surrogate.db";
+            const std::wstring plane2Phrase = L"\u642D\U000282E2"; // 搭𨋢 (3 UTF-16 code units)
+            Expect(KeyKeyPhrase_AddOrUpdate(b22Db.c_str(), plane2Phrase.c_str(), L"\u7CB5:daap,lip") != 0,
+                   "Section 29f: Inserted HKSCS Plane-2 phrase 搭𨋢 into user phrase DB");
+            wchar_t truncBuf[3] = {L'X', L'X', L'X'};
+            wchar_t readBuf[64] = {};
+            Expect(KeyKeyPhrase_GetRow(b22Db.c_str(), 0, truncBuf, 3, readBuf, 64) != 0 &&
+                       std::wstring(truncBuf) == L"\u642D",
+                   "Section 29f: CopyWideString(cap=3) backs off before high surrogate 0xD860 instead of splitting 𨋢 (B-22)");
+            wchar_t fullBuf[4] = {};
+            Expect(KeyKeyPhrase_GetRow(b22Db.c_str(), 0, fullBuf, 4, readBuf, 64) != 0 &&
+                       std::wstring(fullBuf) == plane2Phrase,
+                   "Section 29f: CopyWideString(cap=4) preserves complete Plane-2 surrogate pair 搭𨋢");
+        }
+
         SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", nullptr);
         SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", nullptr);
     }

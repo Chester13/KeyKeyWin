@@ -762,16 +762,18 @@ if (-not $isAdmin) {
     $parentOwnsTarget = [string]::Equals($effectiveSid, $callerSid, [StringComparison]::OrdinalIgnoreCase)
 
     $callerKeyKeyDir = ""
-    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -TargetUserSid `"$effectiveSid`""
+    $argList = "-NoProfile -ExecutionPolicy Bypass -File " +
+        [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($PSCommandPath) +
+        " -TargetUserSid " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($effectiveSid)
     if ($hasExplicitAppData) {
-        $argList += " -TargetUserAppData `"$TargetUserAppData`""
+        $argList += " -TargetUserAppData " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($TargetUserAppData)
         if ($parentOwnsTarget) {
             $callerKeyKeyDir = Join-Path $TargetUserAppData "KeyKey"
         }
     } elseif ($parentOwnsTarget) {
         $callerCanonicalAppData = Resolve-RoamingAppDataForSid -Sid $callerSid
         $effectiveCallerAppData = if (-not [string]::IsNullOrWhiteSpace($callerCanonicalAppData)) { $callerCanonicalAppData } else { $env:APPDATA }
-        $argList += " -TargetUserAppData `"$effectiveCallerAppData`""
+        $argList += " -TargetUserAppData " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($effectiveCallerAppData)
         $callerKeyKeyDir = Join-Path $effectiveCallerAppData "KeyKey"
     }
     # Wave 2B C-M7 / C-M8: Forward -SkipLanguageListUpdate ONLY if explicitly requested by caller so
@@ -780,10 +782,10 @@ if (-not $isAdmin) {
         $argList += " -SkipLanguageListUpdate"
     }
     if ($explicitInstallDir) {
-        $argList += " -InstallDir `"$InstallDir`""
+        $argList += " -InstallDir " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($InstallDir)
     }
     if (-not [string]::IsNullOrWhiteSpace($QuarantineRoot)) {
-        $argList += " -QuarantineRoot `"$QuarantineRoot`""
+        $argList += " -QuarantineRoot " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($QuarantineRoot)
     }
     if ($RemoveUserData) {
         $argList += " -RemoveUserData"
@@ -874,16 +876,61 @@ if (-not [string]::IsNullOrWhiteSpace($InstallDir)) {
 $regsvr64 = Join-Path $env:SystemRoot "System32\regsvr32.exe"
 $regsvr32 = Join-Path $env:SystemRoot "SysWOW64\regsvr32.exe"
 
-$dll64List = @()
-$dll32List = @()
-if ($runtimeDir -and (Test-Path $runtimeDir)) {
-    $dll64List += Join-Path $runtimeDir "KeyKeyTSF64.dll"
-    $dll32List += Join-Path $runtimeDir "KeyKeyTSF32.dll"
+function Resolve-ActiveRegisteredTsfDlls {
+    param(
+        [string]$ActiveRuntimeDir,
+        [string]$RootInstallDir,
+        [string]$DllName,
+        [Microsoft.Win32.RegistryView]$RegView,
+        [string]$ClsidStr
+    )
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $resolved = New-Object 'System.Collections.Generic.List[string]'
+    $tryAdd = {
+        param([string]$Candidate)
+        if ([string]::IsNullOrWhiteSpace($Candidate)) { return }
+        try {
+            $full = [System.IO.Path]::GetFullPath($Candidate)
+            if ((Test-Path -LiteralPath $full) -and $seen.Add($full)) {
+                [void]$resolved.Add($full)
+            }
+        } catch { }
+    }
+
+    # 1. Prefer currently registered HKLM\SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32 target
+    $hklm = $null
+    $sub = $null
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $RegView)
+        $sub = $hklm.OpenSubKey("SOFTWARE\Classes\CLSID\$ClsidStr\InprocServer32", $false)
+        if ($sub) {
+            & $tryAdd ([string]$sub.GetValue("", ""))
+        }
+    } catch { } finally {
+        if ($sub) { $sub.Dispose() }
+        if ($hklm) { $hklm.Dispose() }
+    }
+
+    # 2. Prefer ActiveRuntimeDir DLL if distinct from registry target
+    if (-not [string]::IsNullOrWhiteSpace($ActiveRuntimeDir) -and (Test-Path -LiteralPath $ActiveRuntimeDir)) {
+        & $tryAdd (Join-Path $ActiveRuntimeDir $DllName)
+    }
+
+    # 3. Fallback: if neither registry nor ActiveRuntimeDir yielded an existing DLL, pick ONLY the newest
+    #    single matching DLL under $InstallDir (avoiding redundant regsvr32 /u spawns across retired runtime-* folders).
+    if ($resolved.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($RootInstallDir) -and (Test-Path -LiteralPath $RootInstallDir)) {
+        $newest = Get-ChildItem -LiteralPath $RootInstallDir -Recurse -Filter $DllName -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending |
+            Select-Object -First 1
+        if ($newest) {
+            & $tryAdd $newest.FullName
+        }
+    }
+    return $resolved.ToArray()
 }
-if ($InstallDir -and (Test-Path $InstallDir)) {
-    $dll64List += (Get-ChildItem $InstallDir -Recurse -Filter "KeyKeyTSF64.dll" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
-    $dll32List += (Get-ChildItem $InstallDir -Recurse -Filter "KeyKeyTSF32.dll" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
-}
+
+$dll64List = @(Resolve-ActiveRegisteredTsfDlls -ActiveRuntimeDir $runtimeDir -RootInstallDir $InstallDir -DllName "KeyKeyTSF64.dll" -RegView ([Microsoft.Win32.RegistryView]::Registry64) -ClsidStr $tipClsid)
+$dll32List = @(Resolve-ActiveRegisteredTsfDlls -ActiveRuntimeDir $runtimeDir -RootInstallDir $InstallDir -DllName "KeyKeyTSF32.dll" -RegView ([Microsoft.Win32.RegistryView]::Registry32) -ClsidStr $tipClsid)
 
 # Resolve target user and disable the user TIP before regsvr32 /u removes HKLM TSF profile metadata (reverse of install order).
 $targetCtx = Resolve-TargetUserContext -RequestedSid $TargetUserSid -RequestedAppData $TargetUserAppData
@@ -892,20 +939,20 @@ if (-not $SkipLanguageListUpdate) {
     Disable-KeyKeyUserTip -ResolvedSid $targetCtx.Sid -UserKeyKeyDir $userDataDir
 }
 
-foreach ($d in ($dll64List | Where-Object { $_ } | Select-Object -Unique)) {
-    if (Test-Path $d) {
-        $proc = Start-Process -FilePath $regsvr64 -ArgumentList "/s /u `"$d`"" -Wait -PassThru
+foreach ($d in $dll64List) {
+    if (Test-Path -LiteralPath $d) {
+        $proc = Start-Process -FilePath $regsvr64 -ArgumentList ("/s /u " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($d)) -Wait -PassThru
         if ($proc.ExitCode -ne 0) {
             throw "[Uninstall-KeyKeyWin] Failed to unregister 64-bit TSF DLL '$d' (regsvr32 exit code $($proc.ExitCode)). Aborting before deleting files or uninstall metadata."
         }
     }
 }
-foreach ($d in ($dll32List | Where-Object { $_ } | Select-Object -Unique)) {
-    if (Test-Path $d) {
-        if (-not (Test-Path $regsvr32)) {
+foreach ($d in $dll32List) {
+    if (Test-Path -LiteralPath $d) {
+        if (-not (Test-Path -LiteralPath $regsvr32)) {
             throw "[Uninstall-KeyKeyWin] Cannot unregister 32-bit TSF DLL '$d' because '$regsvr32' was not found."
         }
-        $proc = Start-Process -FilePath $regsvr32 -ArgumentList "/s /u `"$d`"" -Wait -PassThru
+        $proc = Start-Process -FilePath $regsvr32 -ArgumentList ("/s /u " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($d)) -Wait -PassThru
         if ($proc.ExitCode -ne 0) {
             throw "[Uninstall-KeyKeyWin] Failed to unregister 32-bit TSF DLL '$d' (regsvr32 exit code $($proc.ExitCode)). Aborting before deleting files or uninstall metadata."
         }

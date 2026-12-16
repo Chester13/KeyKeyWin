@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Assembles the self-contained Windows 11 portable bundle (dist\KeyKeyWin), single-file GUI
-    installer (dist\KeyKeyWin-Setup-1.0.1.exe), portable zip, and SHA256SUMS.txt.
+    installer (dist\KeyKeyWin-Setup-1.0.2.exe), portable zip, and SHA256SUMS.txt.
 #>
 [CmdletBinding()]
 param(
@@ -10,7 +10,7 @@ param(
     [string]$BuildX86 = "",
     [string]$DataDir = "",
     [string]$OutDir = "",
-    [string]$ReleaseVersion = "1.0.1"
+    [string]$ReleaseVersion = "1.0.2"
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,18 +50,29 @@ foreach ($f in $requiredFiles) {
     }
 }
 
-# SSOT version consistency gate: fail staging if any primary version owner or public mirror drifts from $ReleaseVersion.
+# SSOT version consistency gate: fail staging if ANY of the 19 version owners or public mirrors drifts from $ReleaseVersion.
 $verEsc = [regex]::Escape($ReleaseVersion)
+$verCommaEsc = [regex]::Escape((($ReleaseVersion -replace '\.', ',') + ",0"))
 $verChecks = @(
     @{ Path = "CMakeLists.txt";                               Pattern = "project\(KeyKeyWin VERSION $verEsc " },
     @{ Path = "EngineRust\Cargo.toml";                        Pattern = "(?m)^version\s*=\s*""$verEsc""" },
+    @{ Path = "EngineRust\Cargo.lock";                        Pattern = "name\s*=\s*""keykey_engine""\r?\nversion\s*=\s*""$verEsc""" },
+    @{ Path = "EngineRust\src\bin\cooker.rs";                 Pattern = """$verEsc-win11-2026""" },
+    @{ Path = "EngineRust\src\klm.rs";                        Pattern = "String::from\(""$verEsc-win11""\)" },
+    @{ Path = "Tools\BuildDatabase.py";                       Pattern = "default=""$verEsc-win11-2026""" },
     @{ Path = "Packaging\Windows\Install-KeyKeyWin.ps1";      Pattern = """DisplayVersion""\s+-Value\s+""$verEsc""" },
-    @{ Path = "WindowsModern\Installer\KeyKeySetup.cs";       Pattern = "AssemblyFileVersion\(""$verEsc\.0""\)" },
-    @{ Path = "WindowsModern\Installer\KeyKeyUninstall.cs";   Pattern = "AssemblyFileVersion\(""$verEsc\.0""\)" },
+    @{ Path = "Packaging\Windows\Stage-Distribution.ps1";     Pattern = "\[string\]\`$ReleaseVersion\s*=\s*""$verEsc""" },
+    @{ Path = "WindowsModern\Core\KeyKeyPhraseHelper.rc";     Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
+    @{ Path = "WindowsModern\TSF\KeyKeyTSF.rc";               Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
+    @{ Path = "WindowsModern\Installer\KeyKeySetup.cs";       Pattern = "AssemblyVersion\(""$verEsc\.0""\)[\s\S]*AssemblyFileVersion\(""$verEsc\.0""\)[\s\S]*AssemblyInformationalVersion\(""$verEsc-win11-2026""\)[\s\S]*const string ReleaseVersion\s*=\s*""$verEsc""" },
+    @{ Path = "WindowsModern\Installer\KeyKeyUninstall.cs";   Pattern = "AssemblyVersion\(""$verEsc\.0""\)[\s\S]*AssemblyFileVersion\(""$verEsc\.0""\)[\s\S]*AssemblyInformationalVersion\(""$verEsc-win11-2026""\)" },
+    @{ Path = "WindowsModern\Installer\app.manifest";         Pattern = "assemblyIdentity\s+version=""$verEsc\.0""" },
+    @{ Path = "WindowsModern\Preferences\Program.cs";         Pattern = "AssemblyVersion\(""$verEsc\.0""\)[\s\S]*AssemblyFileVersion\(""$verEsc\.0""\)[\s\S]*AssemblyInformationalVersion\(""$verEsc-win11-2026""\)" },
+    @{ Path = "WindowsModern\Preferences\app.manifest";       Pattern = "assemblyIdentity\s+version=""$verEsc\.0""" },
     @{ Path = "WindowsModern\Preferences\PreferencesForm.cs"; Pattern = "Text\s*=\s*""KeyKey  $verEsc""" },
-    @{ Path = "README.md";                                    Pattern = "KeyKeyWin-Setup-$verEsc\.exe" },
-    @{ Path = "README.zh-HK.md";                              Pattern = "KeyKeyWin-Setup-$verEsc\.exe" },
-    @{ Path = "docs\assets\badge-release.svg";                Pattern = "v$verEsc" }
+    @{ Path = "README.md";                                    Pattern = "releases/download/v$verEsc/KeyKeyWin-Setup-$verEsc\.exe[\s\S]*KeyKeyWin-Portable-$verEsc-win11\.zip" },
+    @{ Path = "README.zh-HK.md";                              Pattern = "releases/download/v$verEsc/KeyKeyWin-Setup-$verEsc\.exe[\s\S]*KeyKeyWin-Portable-$verEsc-win11\.zip" },
+    @{ Path = "docs\assets\badge-release.svg";                Pattern = "aria-label=""Release: v$verEsc""[\s\S]*<title>Release: v$verEsc</title>[\s\S]*>v$verEsc</text>" }
 )
 foreach ($vc in $verChecks) {
     $fp = Join-Path $RepoRoot $vc.Path

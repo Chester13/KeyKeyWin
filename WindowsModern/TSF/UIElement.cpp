@@ -31,9 +31,14 @@ void KeyKeyCandidateUIElement::updateCandidates(const std::vector<std::wstring>&
                                                 UINT pageLocalHighlight) {
     m_candidates = allCandidates;
     m_pageSize = (pageSize > 0) ? pageSize : 8;
+    if (m_candidates.empty()) {
+        m_currentPage = 0;
+        m_selection = 0;
+        return;
+    }
     m_currentPage = currentPage;
     m_selection = currentPage * m_pageSize + pageLocalHighlight;
-    if (m_selection >= m_candidates.size() && !m_candidates.empty()) {
+    if (m_selection >= m_candidates.size()) {
         m_selection = static_cast<UINT>(m_candidates.size() - 1);
     }
 }
@@ -44,6 +49,14 @@ void KeyKeyCandidateUIElement::setShownState(bool shown) {
 
 void KeyKeyCandidateUIElement::setShowCallback(ShowCallback cb) {
     m_onShowChanged = std::move(cb);
+}
+
+void KeyKeyCandidateUIElement::setBehaviorCallbacks(SelectCallback onSelect,
+                                                    ActionCallback onFinalize,
+                                                    ActionCallback onAbort) {
+    m_onSelect = std::move(onSelect);
+    m_onFinalize = std::move(onFinalize);
+    m_onAbort = std::move(onAbort);
 }
 
 void KeyKeyCandidateUIElement::setDocumentMgr(ITfDocumentMgr* docMgr) {
@@ -66,8 +79,9 @@ STDMETHODIMP KeyKeyCandidateUIElement::QueryInterface(REFIID riid, void** ppvObj
     *ppvObj = nullptr;
     if (IsEqualIID(riid, IID_IUnknown) ||
         IsEqualIID(riid, IID_ITfUIElement) ||
-        IsEqualIID(riid, IID_ITfCandidateListUIElement)) {
-        *ppvObj = static_cast<ITfCandidateListUIElement*>(this);
+        IsEqualIID(riid, IID_ITfCandidateListUIElement) ||
+        IsEqualIID(riid, IID_ITfCandidateListUIElementBehavior)) {
+        *ppvObj = static_cast<ITfCandidateListUIElementBehavior*>(this);
         AddRef();
         return S_OK;
     }
@@ -175,11 +189,14 @@ STDMETHODIMP KeyKeyCandidateUIElement::GetPageIndex(UINT* pIndex, UINT uSize, UI
     UINT total = static_cast<UINT>(m_candidates.size());
     UINT pageCount = (total == 0) ? 0 : ((total + m_pageSize - 1) / m_pageSize);
     *puPageCnt = pageCount;
-    if (pIndex && uSize > 0) {
-        UINT toWrite = (std::min)(uSize, pageCount);
-        for (UINT i = 0; i < toWrite; ++i) {
-            pIndex[i] = i * m_pageSize;
-        }
+    if (!pIndex) {
+        return S_OK;
+    }
+    if (uSize < pageCount) {
+        return E_INVALIDARG;
+    }
+    for (UINT i = 0; i < pageCount; ++i) {
+        pIndex[i] = i * m_pageSize;
     }
     return S_OK;
 }
@@ -193,6 +210,32 @@ STDMETHODIMP KeyKeyCandidateUIElement::GetCurrentPage(UINT* puPage) {
         return E_INVALIDARG;
     }
     *puPage = m_currentPage;
+    return S_OK;
+}
+
+STDMETHODIMP KeyKeyCandidateUIElement::SetSelection(UINT nIndex) {
+    if (nIndex >= m_candidates.size()) {
+        return E_INVALIDARG;
+    }
+    m_selection = nIndex;
+    m_currentPage = (m_pageSize > 0) ? (nIndex / m_pageSize) : 0;
+    if (m_onSelect) {
+        m_onSelect(nIndex);
+    }
+    return S_OK;
+}
+
+STDMETHODIMP KeyKeyCandidateUIElement::Finalize() {
+    if (m_onFinalize) {
+        m_onFinalize();
+    }
+    return S_OK;
+}
+
+STDMETHODIMP KeyKeyCandidateUIElement::Abort() {
+    if (m_onAbort) {
+        m_onAbort();
+    }
     return S_OK;
 }
 

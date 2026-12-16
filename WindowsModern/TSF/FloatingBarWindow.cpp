@@ -110,7 +110,7 @@ BOOL CALLBACK DismissSiblingBarProc(HWND hwnd, LPARAM lp) {
     wchar_t cls[64] = {};
     if (GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) > 0 &&
         wcscmp(cls, FloatingBarWindow::kWindowClassName) == 0) {
-        PostMessageW(hwnd, FloatingBarWindow::kMsgHideSiblingBar, 0, 0);
+        PostMessageW(hwnd, FloatingBarWindow::kMsgHideSiblingBar, static_cast<WPARAM>(GetCurrentProcessId()), 0);
     }
     return TRUE;
 }
@@ -272,7 +272,10 @@ POINT FloatingBarWindow::resolveClampedPosition(
     const bool hasSaved = !(savedPosX == -1 && savedPosY == -1);
     const int margin = ScaleByDpi(16, dpi);
     if (hasSaved) {
-        RECT work = QueryActiveMonitorWorkArea(POINT{savedPosX, savedPosY}, true);
+        // Probe monitor by bar center point (not top-left) so dragging across a multi-monitor seam
+        // transitions smoothly once half the bar crosses instead of snapping back by widthPx at 1px overlap.
+        POINT centerPt{savedPosX + widthPx / 2, savedPosY + heightPx / 2};
+        RECT work = QueryActiveMonitorWorkArea(centerPt, true);
         int maxX = (std::max)(static_cast<int>(work.left), static_cast<int>(work.right) - widthPx);
         int maxY = (std::max)(static_cast<int>(work.top), static_cast<int>(work.bottom) - heightPx);
         int x = (std::clamp)(savedPosX, static_cast<int>(work.left), maxX);
@@ -935,9 +938,16 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ERASEBKGND:
             return 1;
 
-        case kMsgHideSiblingBar:
+        case kMsgHideSiblingBar: {
+            const DWORD senderPid = static_cast<DWORD>(wp);
+            // Ignore stale cross-process hide messages when focus has already bounced back to our process;
+            // same-process sibling bars (senderPid == GetCurrentProcessId() or legacy wp == 0) always dismiss.
+            if (senderPid != 0 && senderPid != GetCurrentProcessId() && isCurrentProcessForegroundEffective()) {
+                return 0;
+            }
             hide();
             return 0;
+        }
 
         case WM_TIMER:
             if (wp == kTimerForegroundWatch) {

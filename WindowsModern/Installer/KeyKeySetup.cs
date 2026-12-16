@@ -36,14 +36,15 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
-[assembly: AssemblyInformationalVersion("1.0.1-win11-2026")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyInformationalVersion("1.0.2-win11-2026")]
 
 namespace KeyKeyInstaller
 {
     internal static class KeyKeySetupProgram
     {
+        public const string ReleaseVersion = "1.0.2";
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
         private const string TipIdHk = TsfHotSwapInterop.TipIdHk;
@@ -99,9 +100,14 @@ namespace KeyKeyInstaller
                 return RunElevatedWorker(installDir, targetSid, targetAppData, stageId);
             }
 
-            string callerSid = "";
-            try { callerSid = WindowsIdentity.GetCurrent().User.Value; } catch { }
-            string callerAppData = WinFormsDpiHelper.ResolveCanonicalRoamingAppData();
+            string callerSid = !string.IsNullOrWhiteSpace(targetSid) ? targetSid : "";
+            if (string.IsNullOrWhiteSpace(callerSid))
+            {
+                try { callerSid = WindowsIdentity.GetCurrent().User.Value; } catch { }
+            }
+            string callerAppData = !string.IsNullOrWhiteSpace(targetAppData)
+                ? targetAppData
+                : WinFormsDpiHelper.ResolveCanonicalRoamingAppData();
 
             if (quiet)
             {
@@ -655,7 +661,7 @@ namespace KeyKeyInstaller
 
             // Ensure chosen primary IM is never suppressed
             var sup = generalDoc.GetArray("ModulesSuppressedFromUI");
-            sup.RemoveAll(x => string.Equals(x, effectivePrimary, StringComparison.Ordinal));
+            sup.RemoveAll(x => string.Equals(x, effectivePrimary, StringComparison.OrdinalIgnoreCase));
             generalDoc.SetArray("ModulesSuppressedFromUI", sup);
 
             PlistStore.SaveAtomic(generalPath, generalDoc);
@@ -750,39 +756,7 @@ namespace KeyKeyInstaller
 
         internal static string QuoteArg(string val)
         {
-            if (string.IsNullOrEmpty(val)) return "\"\"";
-            var sb = new StringBuilder();
-            sb.Append('"');
-            int backslashes = 0;
-            for (int i = 0; i < val.Length; ++i)
-            {
-                char ch = val[i];
-                if (ch == '\\')
-                {
-                    backslashes++;
-                }
-                else if (ch == '"')
-                {
-                    sb.Append('\\', backslashes * 2 + 1);
-                    sb.Append('"');
-                    backslashes = 0;
-                }
-                else
-                {
-                    if (backslashes > 0)
-                    {
-                        sb.Append('\\', backslashes);
-                        backslashes = 0;
-                    }
-                    sb.Append(ch);
-                }
-            }
-            if (backslashes > 0)
-            {
-                sb.Append('\\', backslashes * 2);
-            }
-            sb.Append('"');
-            return sb.ToString();
+            return TsfHotSwapInterop.QuoteCommandLineArg(val);
         }
 
         private static int RunSelfTest(string isolatedDir)
@@ -1501,7 +1475,7 @@ namespace KeyKeyInstaller
                 root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
                 root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-                // Royal-plum hero banner (intrinsic AutoSize — never clips title or subtitle at any DPI)
+                // Royal-plum hero banner (intrinsic AutoSize; never clips title or subtitle at any DPI)
                 var bannerGrid = new GradientBannerTablePanel
                 {
                     Dock = DockStyle.Fill,
@@ -1847,18 +1821,18 @@ namespace KeyKeyInstaller
             private void ApplyLocalization()
             {
                 Text = T("安裝 KeyKey for Windows 11", "安装 KeyKey for Windows 11", "KeyKey for Windows 11 Setup");
-                _lblBannerTitle.Text = "KeyKey for Windows 11  (v1.0.1)";
+                _lblBannerTitle.Text = "KeyKey for Windows 11  (v" + ReleaseVersion + ")";
                 _lblBannerSub.Text = T(
-                    "向經典 KeyKey 致敬 — 粵語優先的全套繁體中文輸入法",
-                    "向经典 KeyKey 致敬 — 粤语优先的全套繁体中文输入法",
-                    "Classic KeyKey reborn for Windows 11 — Cantonese-first Traditional Chinese IME");
+                    "向經典 KeyKey 致敬：粵語優先的全套繁體中文輸入法",
+                    "向经典 KeyKey 致敬：粤语优先的全套繁体中文输入法",
+                    "Classic KeyKey reborn for Windows 11: Cantonese-first Traditional Chinese IME");
 
                 _lblWelcomeLead.Text = T(
                     "歡迎安裝 KeyKey！安裝完成後按 Win + Space 即可切換使用，無需重新登入。",
                     "欢迎安装 KeyKey！安装完成后按 Win + Space 即可切换使用，无需重新登录。",
-                    "Welcome to KeyKey! After setup completes, press Win + Space to start typing immediately — no sign-out required.");
+                    "Welcome to KeyKey! After setup completes, press Win + Space to start typing immediately, with no sign-out required.");
                 _txtLicense.Text = T(
-                    "KeyKey for Windows 11（v1.0.1）\r\n" +
+                    "KeyKey for Windows 11（v" + ReleaseVersion + "）\r\n" +
                     "KeyKeyWin 由 Keith Li 創作\r\n" +
                     "授權條款：MIT 開源軟件（完全離線、零追蹤、無廣告）\r\n\r\n" +
                     "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
@@ -1870,9 +1844,9 @@ namespace KeyKeyInstaller
                     "• Rime Cantonese / CanCLID 粵語詞庫（CC-BY-4.0）\r\n" +
                     "• YuetYam 粵語頻率與五筆畫資料集（CC0-1.0）\r\n" +
                     "• Jackchows 香港倉頡五代碼表（MIT）及 OpenVanilla 倉頡／速成三代與注音碼表（MIT）\r\n" +
-                    "• McBopomofo 繁體中文語料庫（MIT）、OpenFormosa 雙詞語料（CC0-1.0）及 OpenCC 繁簡詞表（Apache-2.0）",
+                    "• McBopomofo 繁體中文語料庫（MIT）、OpenFormosa / ChiaKey-Lexicon 雙詞語料（CC0-1.0 / CC-BY-4.0）及 OpenCC 繁簡詞表（Apache-2.0）",
 
-                    "KeyKey for Windows 11（v1.0.1）\r\n" +
+                    "KeyKey for Windows 11（v" + ReleaseVersion + "）\r\n" +
                     "KeyKeyWin 由 Keith Li 创作\r\n" +
                     "许可协议：MIT 开源软件（完全离线、零追踪、无广告）\r\n\r\n" +
                     "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
@@ -1884,24 +1858,24 @@ namespace KeyKeyInstaller
                     "• Rime Cantonese / CanCLID 粤语词库（CC-BY-4.0）\r\n" +
                     "• YuetYam 粤语频率与五笔画数据集（CC0-1.0）\r\n" +
                     "• Jackchows 香港仓颉五代码表（MIT）及 OpenVanilla 仓颉／速成三代与注音码表（MIT）\r\n" +
-                    "• McBopomofo 繁体中文语料库（MIT）、OpenFormosa 双词语料（CC0-1.0）及 OpenCC 繁简词表（Apache-2.0）",
+                    "• McBopomofo 繁体中文语料库（MIT）、OpenFormosa / ChiaKey-Lexicon 双词语料（CC0-1.0 / CC-BY-4.0）及 OpenCC 繁简词表（Apache-2.0）",
 
-                    "KeyKey for Windows 11 (v1.0.1)\r\n" +
+                    "KeyKey for Windows 11 (v" + ReleaseVersion + ")\r\n" +
                     "KeyKeyWin created by Keith Li\r\n" +
                     "License: MIT Open-Source Software (100% offline, zero telemetry)\r\n\r\n" +
                     "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
                     "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (next page or send candidate).\r\n" +
                     "• Hong Kong Quick 5 & Cangjie 5, classic KeyKey Quick 3 & Cangjie 3, and 5-Stroke.\r\n" +
-                    "• Authentic Generic .cin table support — double-click any valid .cin file in Explorer to import.\r\n" +
+                    "• Authentic Generic .cin table support: double-click any valid .cin file in Explorer to import.\r\n" +
                     "• Classic Associated Phrases, Reverse Lookup, Symbol Picker, and Smart Bopomofo Phonetic.\r\n\r\n" +
                     "Open-Source Lexicon & Corpus Attributions (see THIRD_PARTY_NOTICES.md):\r\n" +
                     "• Rime Cantonese / CanCLID (CC-BY-4.0) · YuetYam Cantonese & 5-Stroke (CC0-1.0)\r\n" +
                     "• Jackchows Cangjie 5 Hong Kong (MIT) · OpenVanilla Cangjie/Quick 3 & BPMF (MIT)\r\n" +
-                    "• McBopomofo (MIT) · OpenFormosa (CC0-1.0) · OpenCC (Apache-2.0)");
+                    "• McBopomofo (MIT) · OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0) · OpenCC (Apache-2.0)");
 
                 _grpIm.Text = T("選擇您的預設主要輸入法（可隨時在偏好設定新增或切換）", "选择您的默认主要输入法（可随时在偏好设置新增或切换）", "Choose Your Default Primary Input Method");
-                _rbYale.Text = T("智慧粵語 — 耶魯拼音 (Yale，推薦)", "智慧粤语 — 耶鲁拼音 (Yale，推荐)", "Smart Cantonese — Yale (Recommended)");
-                _rbJyutping.Text = T("智慧粵語 — 香港粵拼 (Jyutping)", "智慧粤语 — 香港粤拼 (Jyutping)", "Smart Cantonese — LSHK Jyutping");
+                _rbYale.Text = T("智慧粵語：耶魯拼音 (Yale，推薦)", "智慧粤语：耶鲁拼音 (Yale，推荐)", "Smart Cantonese: Yale (Recommended)");
+                _rbJyutping.Text = T("智慧粵語：香港粵拼 (Jyutping)", "智慧粤语：香港粤拼 (Jyutping)", "Smart Cantonese: LSHK Jyutping");
                 _rbQuick5.Text = T("速成五代（香港，預設常用字置頂）", "速成五代（香港，默认常用字置顶）", "Quick 5 (HK, MRU enabled)");
                 _rbCj5.Text = T("倉頡五代（香港字形）", "仓颉五代（香港字形）", "Cangjie 5 (HK glyphs)");
                 _rbQuick3.Text = T("速成三代（經典 KeyKey）", "速成三代（经典 KeyKey）", "Quick 3 (Classic KeyKey)");
@@ -2131,8 +2105,8 @@ namespace KeyKeyInstaller
                 try
                 {
                     WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
-                    int[] steps = new[] { 1, 3 };
-                    string[] names = new[] { "step1_welcome", "step3_finish" };
+                    int[] steps = new[] { 0, 1, 3 };
+                    string[] names = new[] { "step0_welcome", "step1_personalize", "step3_finish" };
                     for (int i = 0; i < steps.Length; ++i)
                     {
                         ShowStep(steps[i]);

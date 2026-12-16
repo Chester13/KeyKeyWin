@@ -640,5 +640,44 @@ namespace KeyKeyWinNative
         {
             CreateNewDirectoryWithSecurity(dirPath, BuildAdminOnlyDirectorySecurity());
         }
+
+        // Canonical Win32 CommandLineToArgvW argument quoter (handles spaces, embedded quotes, and
+        // trailing backslashes like C:\KeyKey\ without escaping the closing quote).
+        public static string QuoteCommandLineArg(string val)
+        {
+            if (string.IsNullOrEmpty(val)) return "\"\"";
+            var sb = new StringBuilder();
+            sb.Append('"');
+            int backslashes = 0;
+            for (int i = 0; i < val.Length; ++i)
+            {
+                char ch = val[i];
+                if (ch == '\\')
+                {
+                    backslashes++;
+                }
+                else if (ch == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(ch);
+                }
+            }
+            if (backslashes > 0)
+            {
+                sb.Append('\\', backslashes * 2);
+            }
+            sb.Append('"');
+            return sb.ToString();
+        }
     }
 }

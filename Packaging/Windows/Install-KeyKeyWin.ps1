@@ -405,7 +405,7 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 
 if (-not $isAdmin) {
     if ($NoElevate) {
-        throw "Administrator privileges are required to register Windows 11 TSF DLLs into HKCR/Program Files."
+        throw "Administrator privileges are required to register Windows 11 TSF DLLs into HKLM\SOFTWARE\Classes and Program Files."
     }
     $callerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $hasExplicitSid = -not [string]::IsNullOrWhiteSpace($TargetUserSid)
@@ -414,16 +414,19 @@ if (-not $isAdmin) {
     $parentOwnsTarget = [string]::Equals($effectiveSid, $callerSid, [StringComparison]::OrdinalIgnoreCase)
 
     $callerKeyKeyDir = ""
-    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -InstallDir `"$InstallDir`" -TargetUserSid `"$effectiveSid`""
+    $argList = "-NoProfile -ExecutionPolicy Bypass -File " +
+        [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($PSCommandPath) +
+        " -InstallDir " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($InstallDir) +
+        " -TargetUserSid " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($effectiveSid)
     if ($hasExplicitAppData) {
-        $argList += " -TargetUserAppData `"$TargetUserAppData`""
+        $argList += " -TargetUserAppData " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($TargetUserAppData)
         if ($parentOwnsTarget) {
             $callerKeyKeyDir = Join-Path $TargetUserAppData "KeyKey"
         }
     } elseif ($parentOwnsTarget) {
         $callerCanonicalAppData = Resolve-RoamingAppDataForSid -Sid $callerSid
         $effectiveCallerAppData = if (-not [string]::IsNullOrWhiteSpace($callerCanonicalAppData)) { $callerCanonicalAppData } else { $env:APPDATA }
-        $argList += " -TargetUserAppData `"$effectiveCallerAppData`""
+        $argList += " -TargetUserAppData " + [KeyKeyWinNative.TsfHotSwapInterop]::QuoteCommandLineArg($effectiveCallerAppData)
         $callerKeyKeyDir = Join-Path $effectiveCallerAppData "KeyKey"
     }
     if ($SkipLanguageListUpdate -or $parentOwnsTarget) {
@@ -998,7 +1001,7 @@ $quietUninstallCmd = if (Test-Path -LiteralPath $uninstallExe) {
 
 New-Item -Path $uninstKey -Force | Out-Null
 Set-ItemProperty -Path $uninstKey -Name "DisplayName" -Value "KeyKey for Windows 11"
-Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.1"
+Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.2"
 Set-ItemProperty -Path $uninstKey -Name "Publisher" -Value "Keith Li"
 Set-ItemProperty -Path $uninstKey -Name "DisplayIcon" -Value "$prefExe,0"
 Set-ItemProperty -Path $uninstKey -Name "InstallLocation" -Value $InstallDir

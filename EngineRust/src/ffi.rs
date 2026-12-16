@@ -598,6 +598,25 @@ pub extern "C" fn kk_session_handle_key(
 }
 
 #[no_mangle]
+pub extern "C" fn kk_session_highlight_candidate(
+    s: *mut KkSession,
+    rt: *mut KkRuntime,
+    global_idx: usize,
+) -> KkBytes {
+    catch_unwind(AssertUnwindSafe(|| {
+        if s.is_null() || rt.is_null() {
+            return KkBytes::empty();
+        }
+        let snap = unsafe {
+            (*s).0
+                .highlight_candidate_at_global_index(&mut (*rt).0, global_idx)
+        };
+        KkBytes::from_vec(encode_snapshot(&snap))
+    }))
+    .unwrap_or_else(|_| KkBytes::empty())
+}
+
+#[no_mangle]
 pub extern "C" fn kk_session_select_candidate(
     s: *mut KkSession,
     rt: *mut KkRuntime,

@@ -114,6 +114,7 @@ KeyKeyTextService::~KeyKeyTextService() {
     }
     if (m_uiElement) {
         m_uiElement->setShowCallback(nullptr);
+        m_uiElement->setBehaviorCallbacks(nullptr, nullptr, nullptr);
         m_uiElement->setDocumentMgr(nullptr);
         m_uiElement->Release();
         m_uiElement = nullptr;
@@ -279,6 +280,7 @@ STDMETHODIMP KeyKeyTextService::Deactivate() {
     endUIElementIfNeeded();
     if (m_uiElement) {
         m_uiElement->setShowCallback(nullptr);
+        m_uiElement->setBehaviorCallbacks(nullptr, nullptr, nullptr);
         m_uiElement->setDocumentMgr(nullptr);
         m_uiElement->Release();
         m_uiElement = nullptr;
@@ -2775,12 +2777,36 @@ void KeyKeyTextService::ensureUIElementCreated() {
             m_uiElement->setShowCallback([this](bool wantShow) {
                 onUiElementShowChanged(wantShow);
             });
+            m_uiElement->setBehaviorCallbacks(
+                [this](UINT globalIndex) {
+                    if (!m_session || !m_session->isCandidateVisible()) return;
+                    ITfContext* ctx = getFocusedContext();
+                    KeyKeyStepResult res = m_session->highlightCandidateAtGlobalIndex(static_cast<size_t>(globalIndex));
+                    applyStepResult(ctx, res, true);
+                    if (ctx) ctx->Release();
+                },
+                [this]() {
+                    if (!m_session || !m_session->isCandidateVisible()) return;
+                    ITfContext* ctx = getFocusedContext();
+                    KeyKeyStepResult res = m_session->selectCandidateAtPageIndex(
+                        m_lastCandidateWindowData.highlightedIndex);
+                    applyStepResult(ctx, res, true);
+                    if (ctx) ctx->Release();
+                },
+                [this]() {
+                    if (!m_session || !m_session->isCandidateVisible()) return;
+                    ITfContext* ctx = getFocusedContext();
+                    KeyKeyStepResult res = m_session->cancelCandidates();
+                    applyStepResult(ctx, res, true);
+                    if (ctx) ctx->Release();
+                });
         }
     }
 }
 
 void KeyKeyTextService::onUiElementShowChanged(bool wantShow) {
     m_hostWantsUiElementWindow = wantShow;
+    bool actuallyShown = false;
     if (!wantShow) {
         m_candidateWindow.hide();
     } else if (m_candidateSessionActive &&
@@ -2792,7 +2818,13 @@ void KeyKeyTextService::onUiElementShowChanged(bool wantShow) {
             : (m_hasValidCaretRect ? m_lastCaretRect : fallbackCaretRect());
         if (ensureCandidateWindow()) {
             m_candidateWindow.updateAndShow(m_lastCandidateWindowData, anchor);
+            actuallyShown = true;
         }
+    } else {
+        m_candidateWindow.hide();
+    }
+    if (m_uiElement) {
+        m_uiElement->setShownState(actuallyShown);
     }
 }
 
@@ -3051,11 +3083,13 @@ void KeyKeyTextService::updateCandidatePresentation(const KeyKeyStepResult& resu
                         BOOL elemShown = TRUE;
                         m_uiElement->IsShown(&elemShown);
                         m_hostWantsUiElementWindow = (showWindow != FALSE) && (elemShown != FALSE);
-                        m_uiElement->setShownState(m_hostWantsUiElementWindow);
                     }
                     uiMgr->Release();
                 }
             }
+            const bool showOwnPopupInit =
+                m_hostWantsUiElementWindow && !IsSecureMode(m_activateFlags) && !IsUiElementOnlyMode(m_activateFlags);
+            m_uiElement->setShownState(showOwnPopupInit);
         } else if (m_uiElementActive && m_threadMgr) {
             ITfUIElementMgr* uiMgr = nullptr;
             if (SUCCEEDED(m_threadMgr->QueryInterface(IID_ITfUIElementMgr, reinterpret_cast<void**>(&uiMgr))) && uiMgr) {
@@ -3065,7 +3099,12 @@ void KeyKeyTextService::updateCandidatePresentation(const KeyKeyStepResult& resu
         }
     }
 
-    if (m_hostWantsUiElementWindow && !IsSecureMode(m_activateFlags) && !IsUiElementOnlyMode(m_activateFlags) && ensureCandidateWindow()) {
+    const bool showOwnPopup =
+        m_hostWantsUiElementWindow && !IsSecureMode(m_activateFlags) && !IsUiElementOnlyMode(m_activateFlags);
+    if (m_uiElement) {
+        m_uiElement->setShownState(showOwnPopup);
+    }
+    if (showOwnPopup && ensureCandidateWindow()) {
         m_candidateWindow.updateAndShow(m_lastCandidateWindowData, effectiveAnchor);
     } else {
         m_candidateWindow.hide();

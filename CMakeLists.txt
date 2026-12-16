@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
-project(KeyKeyWin VERSION 1.0.1 LANGUAGES CXX)
+project(KeyKeyWin VERSION 1.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -85,9 +85,29 @@ add_dependencies(KeyKeyRustLib KeyKeyRustEngine)
 # ---------------------------------------------------------------------------
 # 2. KeyKeyCore static C++17 facade (`WindowsModern/Core` + Rust staticlib)
 # ---------------------------------------------------------------------------
+# Compile PhraseBridge.cpp once into a shared OBJECT library reused by KeyKeyCore
+# and KeyKeyPhraseHelper.dll (eliminating duplicate compilation while keeping .def exports).
+add_library(KeyKeyPhraseBridgeObj OBJECT
+    "${CMAKE_SOURCE_DIR}/WindowsModern/Core/PhraseBridge.cpp"
+)
+target_include_directories(KeyKeyPhraseBridgeObj PRIVATE
+    "${CMAKE_SOURCE_DIR}/WindowsModern/Core"
+)
+target_compile_definitions(KeyKeyPhraseBridgeObj PRIVATE
+    WIN32
+    _WIN32
+    UNICODE
+    _UNICODE
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+)
+if(MSVC)
+    target_compile_options(KeyKeyPhraseBridgeObj PRIVATE "/FI${CMAKE_SOURCE_DIR}/WindowsModern/Core/KeyKeyBuildConfig.h" /utf-8 /W3 /wd4996 /EHsc)
+endif()
+
 add_library(KeyKeyCore STATIC
     "${CMAKE_SOURCE_DIR}/WindowsModern/Core/KeyKeyEngine.cpp"
-    "${CMAKE_SOURCE_DIR}/WindowsModern/Core/PhraseBridge.cpp"
+    $<TARGET_OBJECTS:KeyKeyPhraseBridgeObj>
 )
 target_include_directories(KeyKeyCore PUBLIC
     "${CMAKE_SOURCE_DIR}/WindowsModern/Core"
@@ -122,7 +142,7 @@ endif()
 # 3. User Phrase C-ABI DLL (KeyKeyPhraseHelper.dll) for KeyKeyPreferences.exe
 # ---------------------------------------------------------------------------
 add_library(KeyKeyPhraseHelper SHARED
-    "${CMAKE_SOURCE_DIR}/WindowsModern/Core/PhraseBridge.cpp"
+    $<TARGET_OBJECTS:KeyKeyPhraseBridgeObj>
     "${CMAKE_SOURCE_DIR}/WindowsModern/Core/KeyKeyPhraseHelper.def"
     "${CMAKE_SOURCE_DIR}/WindowsModern/Core/KeyKeyPhraseHelper.rc"
 )
@@ -251,6 +271,7 @@ if(KEYKEY_IS_X64)
                 "${INST_SRC_DIR}/TsfHotSwapInterop.cs"
                 "${PREF_SRC_DIR}/WinFormsDpiHelper.cs"
             DEPENDS
+                KeyKeyPhraseHelper
                 "${CMAKE_SOURCE_DIR}/WindowsModern/Resources/KeyKey.ico"
                 "${INST_SRC_DIR}/app.manifest"
                 "${INST_SRC_DIR}/KeyKeyUninstall.cs"

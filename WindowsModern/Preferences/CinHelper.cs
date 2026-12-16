@@ -546,7 +546,7 @@ namespace KeyKeyPreferences
                 string generalPath = PlistStore.PathForModule(userDir);
                 PlistDocument generalDoc = PlistStore.Load(generalPath);
                 List<string> suppressed = generalDoc.GetArray("ModulesSuppressedFromUI");
-                if (suppressed.RemoveAll(x => string.Equals(x, info.ModuleId, StringComparison.Ordinal)) > 0)
+                if (suppressed.RemoveAll(x => string.Equals(x, info.ModuleId, StringComparison.OrdinalIgnoreCase)) > 0)
                 {
                     generalDoc.SetArray("ModulesSuppressedFromUI", suppressed);
                     PlistStore.SaveAtomic(generalPath, generalDoc);
@@ -778,9 +778,8 @@ namespace KeyKeyPreferences
             if (string.Equals(currentPrimary, moduleId, StringComparison.OrdinalIgnoreCase))
             {
                 string fallback = PickFirstRemainingEnabledModule(userDir, suppressed);
-                if (suppressed.Contains(fallback))
+                if (suppressed.RemoveAll(x => string.Equals(x, fallback, StringComparison.OrdinalIgnoreCase)) > 0)
                 {
-                    suppressed.RemoveAll(x => string.Equals(x, fallback, StringComparison.Ordinal));
                     generalDoc.SetArray("ModulesSuppressedFromUI", suppressed);
                 }
                 generalDoc.SetString("PrimaryInputMethod", fallback);
@@ -816,11 +815,12 @@ namespace KeyKeyPreferences
             {
                 candidates.Add(remainingCins[i].ModuleId);
             }
+            var supSet = new HashSet<string>(suppressed, StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < candidates.Count; ++i)
             {
                 string id = candidates[i];
-                bool isSup = suppressed.Contains(id) ||
-                             (id == "TraditionalMandarin" && suppressed.Contains("TraditionalMandarins"));
+                bool isSup = supSet.Contains(id) ||
+                             (id == "TraditionalMandarin" && supSet.Contains("TraditionalMandarins"));
                 if (!isSup)
                 {
                     return id;

@@ -13,39 +13,24 @@ namespace KeyKeyWin {
 
 namespace {
 
-float MeasureUtf16PrefixWidth(IDWriteFactory* dwriteFactory,
-                              IDWriteTextFormat* textFmt,
-                              const std::wstring& text,
-                              size_t prefixLen) {
-    if (!dwriteFactory || !textFmt || text.empty() || prefixLen == 0) {
+float HitTestLayoutOffset(IDWriteTextLayout* layout,
+                          const DWRITE_TEXT_METRICS& tm,
+                          size_t textLen,
+                          size_t index) {
+    if (!layout || textLen == 0 || index == 0) {
         return 0.0f;
     }
-    size_t clamped = (std::min)(prefixLen, text.size());
-    IDWriteTextLayout* layout = nullptr;
-    HRESULT hr = dwriteFactory->CreateTextLayout(
-        text.c_str(),
-        static_cast<UINT32>(text.size()),
-        textFmt,
-        4096.0f,
-        256.0f,
-        &layout);
-    if (FAILED(hr) || !layout) {
-        return 0.0f;
+    if (index >= textLen) {
+        return tm.widthIncludingTrailingWhitespace;
     }
     float x = 0.0f;
     float y = 0.0f;
     DWRITE_HIT_TEST_METRICS htm = {};
-    if (clamped >= text.size()) {
-        DWRITE_TEXT_METRICS tm = {};
-        if (SUCCEEDED(layout->GetMetrics(&tm))) {
-            x = tm.widthIncludingTrailingWhitespace;
-        }
-    } else if (SUCCEEDED(layout->HitTestTextPosition(
-                   static_cast<UINT32>(clamped), FALSE, &x, &y, &htm))) {
-        // x holds exact leading edge of glyph at `clamped`
+    if (SUCCEEDED(layout->HitTestTextPosition(
+            static_cast<UINT32>(index), FALSE, &x, &y, &htm))) {
+        return x;
     }
-    layout->Release();
-    return x;
+    return 0.0f;
 }
 
 } // namespace
@@ -174,11 +159,11 @@ void InputBufferWindow::computeLayout(UINT dpi, int& outWidth, int& outHeight) {
                 if (SUCCEEDED(layout->GetMetrics(&tm))) {
                     textWidth = tm.widthIncludingTrailingWhitespace;
                     textHeight = (std::max)(textHeight, tm.height);
+                    cursorOffset = HitTestLayoutOffset(
+                        layout, tm, m_data.composingText.size(), m_data.cursorIndex);
                 }
                 layout->Release();
             }
-            cursorOffset = MeasureUtf16PrefixWidth(
-                m_dwriteFactory, textFmt, m_data.composingText, m_data.cursorIndex);
             textFmt->Release();
         }
     }
@@ -221,6 +206,19 @@ void InputBufferWindow::updateAndShow(const InputBufferWindowData& data, const R
         work = mi.rcWork;
     }
 
+    // Wave 3 B-21: Cap long preedit cards to the active monitor work area width so the floating buffer
+    // never overflows off-screen, and keep the purple cursor anchor within the card bounds.
+    const int maxWorkWidth = (std::max)(
+        ScaleByDpi(120, dpi),
+        static_cast<int>(work.right - work.left) - ScaleByDpi(16, dpi));
+    if (width > maxWorkWidth) {
+        width = maxWorkWidth;
+        m_windowWidthPx = width;
+        const int padX = ScaleByDpi(8, dpi);
+        const int maxCursorX = (std::max)(padX, width - padX - m_cursorWidthPx);
+        m_cursorXClientPx = (std::clamp)(m_cursorXClientPx, padX, maxCursorX);
+    }
+
     int x = anchorCaretRect.left;
     int y = anchorCaretRect.top;
     if (x + width > work.right) {
@@ -240,7 +238,11 @@ void InputBufferWindow::updateAndShow(const InputBufferWindowData& data, const R
     m_windowY = y;
 
     UiPalette pal = ResolveUiPalette(m_data.themeMode);
-    m_hasNativeDwmBorder = ApplyWin11WindowChrome(m_hwnd, pal.isDark, &pal.border);
+    const bool lightCard = (!pal.isDark || m_data.themeMode == "Classic");
+    const D2D1_COLOR_F cardBorder = lightCard
+        ? D2D1::ColorF(0.62f, 0.62f, 0.68f, 1.0f)
+        : pal.border;
+    m_hasNativeDwmBorder = ApplyWin11WindowChrome(m_hwnd, !lightCard, &cardBorder);
 
     SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (m_renderTarget) {
@@ -387,8 +389,8 @@ void InputBufferWindow::renderToTarget(ID2D1RenderTarget* rt,
                 }
                 size_t s0 = span.first;
                 size_t s1 = (std::min)(m_data.composingText.size(), span.first + span.second);
-                float x0 = static_cast<float>(padX) + MeasureUtf16PrefixWidth(m_dwriteFactory, textFmt, m_data.composingText, s0);
-                float x1 = static_cast<float>(padX) + MeasureUtf16PrefixWidth(m_dwriteFactory, textFmt, m_data.composingText, s1);
+                float x0 = static_cast<float>(padX) + HitTestLayoutOffset(layout, tm, m_data.composingText.size(), s0);
+                float x1 = static_cast<float>(padX) + HitTestLayoutOffset(layout, tm, m_data.composingText.size(), s1);
                 if (x1 > x0 + 1.0f) {
                     bool isReadingSpan = (rLen > 0 && s0 >= rStart && s1 <= rStart + rLen);
                     rt->DrawLine(
@@ -400,8 +402,10 @@ void InputBufferWindow::renderToTarget(ID2D1RenderTarget* rt,
             }
 
             // Draw vertical KeyKey purple block cursor at `cursorIndex`.
-            float cx = static_cast<float>(padX) + MeasureUtf16PrefixWidth(
-                m_dwriteFactory, textFmt, m_data.composingText, m_data.cursorIndex) + 1.0f;
+            float rawCx = static_cast<float>(padX) + HitTestLayoutOffset(
+                layout, tm, m_data.composingText.size(), m_data.cursorIndex) + 1.0f;
+            float maxCx = (std::max)(static_cast<float>(padX), widthPx - static_cast<float>(padX + cursorW));
+            float cx = (std::min)(rawCx, maxCx);
             if (brCursor) {
                 float curTop = static_cast<float>((std::max)(3, padY - 1));
                 float curBot = heightPx - static_cast<float>((std::max)(3, padY - 1));

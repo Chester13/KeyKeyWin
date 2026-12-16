@@ -59,8 +59,15 @@ jobs:
       - name: Stage Windows 11 single-file Setup, portable ZIP & SHA256SUMS
         shell: pwsh
         run: |
-          $ver = "1.0.1"
+          $cmakeTxt = Get-Content -LiteralPath "CMakeLists.txt" -Raw -Encoding UTF8
+          if ($cmakeTxt -notmatch 'project\(KeyKeyWin VERSION (\d+\.\d+\.\d+)\s') {
+            throw "Unable to parse KeyKeyWin project version from CMakeLists.txt"
+          }
+          $ver = $Matches[1]
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match '^v(.+)$') {
+            if ($Matches[1] -ne $ver) {
+              throw "Git tag version '$($Matches[1])' does not match CMakeLists.txt version '$ver'"
+            }
             $ver = $Matches[1]
           }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1 -ReleaseVersion $ver

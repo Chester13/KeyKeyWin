@@ -900,6 +900,7 @@ public:
     std::vector<std::pair<GUID, TF_PRESERVEDKEY>> preservedKeySpecs;
     ITfLangBarItem* activeLangBarItem = nullptr;
     ITfUIElement* activeUIElement = nullptr;
+    ITfDocumentMgr* focusedDocMgr = nullptr;
     BOOL initialBeginShow = TRUE;
     int beginUIElementCount = 0;
     int updateUIElementCount = 0;
@@ -954,7 +955,8 @@ public:
     STDMETHODIMP EnumDocumentMgrs(IEnumTfDocumentMgrs**) override { return E_NOTIMPL; }
     STDMETHODIMP GetFocus(ITfDocumentMgr** ppdimFocus) override {
         if (!ppdimFocus) return E_INVALIDARG;
-        *ppdimFocus = nullptr;
+        *ppdimFocus = focusedDocMgr;
+        if (focusedDocMgr) focusedDocMgr->AddRef();
         return S_OK;
     }
     STDMETHODIMP SetFocus(ITfDocumentMgr*) override { return S_OK; }
@@ -5092,6 +5094,234 @@ int main(int argc, char* argv[]) {
                 w1Svc->Deactivate();
                 w1Svc->Release();
                 KeyKeyEngineRuntime::EvictSharedInstance();
+            }
+
+            // Section 18: Wave 3 B-14, B-19, B-21 regression checks
+            {
+                // 18a. B-14: Cross-process kMsgHideSiblingBar guard & popup drag clamping
+                FloatingBarWindow fbW3;
+                Expect(fbW3.ensureCreated(GetModuleHandleW(nullptr)), "Section 18a: FloatingBarWindow created");
+                fbW3.setForegroundOverrideForTest(1);
+                FloatingBarState stW3;
+                stW3.imDisplayName = L"\u667A\u6167\u7CB5\u8A9E";
+                stW3.badgeGlyph = L"\u7CB5";
+                fbW3.show(stW3, 120, 120);
+                Expect(fbW3.isVisible(), "Section 18a: FloatingBarWindow visible");
+                SendMessageW(fbW3.hwnd(), FloatingBarWindow::kMsgHideSiblingBar,
+                             static_cast<WPARAM>(GetCurrentProcessId() ^ 0x1234u), 0);
+                Expect(fbW3.isVisible(),
+                       "Section 18a: Stale cross-process kMsgHideSiblingBar ignored while process is foreground (B-14)");
+                fbW3.setForegroundOverrideForTest(0);
+                SendMessageW(fbW3.hwnd(), FloatingBarWindow::kMsgHideSiblingBar,
+                             static_cast<WPARAM>(GetCurrentProcessId() ^ 0x1234u), 0);
+                Expect(!fbW3.isVisible(),
+                       "Section 18a: Cross-process kMsgHideSiblingBar hides bar once process is not foreground (B-14)");
+                fbW3.destroy();
+
+                CandidateWindow candW3;
+                Expect(candW3.ensureCreated(GetModuleHandleW(nullptr)), "Section 18a: CandidateWindow created for drag clamp");
+                CandidateWindowData cdW3;
+                cdW3.candidates = {L"\u9999", L"\u6E2F"};
+                cdW3.selectionKeys = {L'1', L'2'};
+                cdW3.pageCount = 1;
+                RECT anchorW3 = {120, 120, 122, 142};
+                candW3.updateAndShow(cdW3, anchorW3);
+                SendMessageW(candW3.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(4, 4));
+                SendMessageW(candW3.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(-20000, -20000));
+                SendMessageW(candW3.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(-20000, -20000));
+                RECT candAfterDrag = {};
+                GetWindowRect(candW3.hwnd(), &candAfterDrag);
+                HMONITOR monW3 = MonitorFromPoint(POINT{candAfterDrag.left, candAfterDrag.top}, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO miW3 = {};
+                miW3.cbSize = sizeof(miW3);
+                GetMonitorInfoW(monW3, &miW3);
+                Expect(candAfterDrag.left >= miW3.rcWork.left && candAfterDrag.top >= miW3.rcWork.top,
+                       "Section 18a: CandidateWindow mouse drag stays clamped inside monitor work area (B-14)");
+                candW3.destroy();
+
+                // 18b. B-19: KeyKeyCandidateUIElement empty clamp, GetPageIndex E_INVALIDARG, and ITfCandidateListUIElementBehavior
+                auto* uiEl = new KeyKeyCandidateUIElement();
+                uiEl->updateCandidates({}, 2, 10, 5);
+                UINT uiCnt = 99, uiSel = 99, uiPage = 99;
+                Expect(SUCCEEDED(uiEl->GetCount(&uiCnt)) && uiCnt == 0 &&
+                           SUCCEEDED(uiEl->GetSelection(&uiSel)) && uiSel == 0 &&
+                           SUCCEEDED(uiEl->GetCurrentPage(&uiPage)) && uiPage == 0,
+                       "Section 18b: Empty candidate list resets selection and currentPage to 0 (B-19)");
+
+                uiEl->updateCandidates({L"\u4E00", L"\u4E8C", L"\u4E09", L"\u56DB", L"\u4E94"}, 0, 2, 1);
+                UINT pageCnt = 0;
+                Expect(uiEl->GetPageIndex(nullptr, 0, &pageCnt) == S_OK && pageCnt == 3,
+                       "Section 18b: GetPageIndex(nullptr) reports page count 3 with S_OK (B-19)");
+                UINT smallPages[2] = {};
+                Expect(uiEl->GetPageIndex(smallPages, 2, &pageCnt) == E_INVALIDARG && pageCnt == 3,
+                       "Section 18b: GetPageIndex undersized buffer returns E_INVALIDARG (B-19)");
+                UINT fullPages[3] = {};
+                Expect(uiEl->GetPageIndex(fullPages, 3, &pageCnt) == S_OK &&
+                           fullPages[0] == 0 && fullPages[1] == 2 && fullPages[2] == 4,
+                       "Section 18b: GetPageIndex populates exact page start indices {0, 2, 4}");
+
+                ITfCandidateListUIElementBehavior* beh = nullptr;
+                Expect(SUCCEEDED(uiEl->QueryInterface(IID_ITfCandidateListUIElementBehavior, reinterpret_cast<void**>(&beh))) &&
+                           beh != nullptr,
+                       "Section 18b: QueryInterface exposes ITfCandidateListUIElementBehavior (B-19)");
+                if (beh) {
+                    UINT selectedOut = 999;
+                    int finalizedCount = 0;
+                    int abortedCount = 0;
+                    uiEl->setBehaviorCallbacks(
+                        [&](UINT idx) { selectedOut = idx; },
+                        [&]() { ++finalizedCount; },
+                        [&]() { ++abortedCount; });
+                    Expect(beh->SetSelection(99) == E_INVALIDARG,
+                           "Section 18b: ITfCandidateListUIElementBehavior::SetSelection rejects out-of-range index");
+                    Expect(beh->SetSelection(3) == S_OK && selectedOut == 3 &&
+                               SUCCEEDED(uiEl->GetSelection(&uiSel)) && uiSel == 3 &&
+                               SUCCEEDED(uiEl->GetCurrentPage(&uiPage)) && uiPage == 1,
+                           "Section 18b: ITfCandidateListUIElementBehavior::SetSelection updates selection/page & invokes callback");
+                    Expect(beh->Finalize() == S_OK && finalizedCount == 1 &&
+                               beh->Abort() == S_OK && abortedCount == 1,
+                           "Section 18b: ITfCandidateListUIElementBehavior::Finalize & Abort invoke callbacks");
+                    beh->Release();
+                }
+                uiEl->Release();
+
+                // End-to-end KeyKeyTextService + KeyKeyEngineSession UILess behavior test (B-19):
+                // Verifies Show(TRUE) keeps IsShown() == FALSE under TF_TMF_UIELEMENTENABLEDONLY,
+                // SetSelection(1) highlights without committing, and Finalize() commits ONLY syllable 1 once
+                // on multi-syllable SmartCantonese ("heunggong") instead of double-committing both syllables.
+                {
+                    MockThreadMgr uiLessTm;
+                    MockEditableTfContext uiLessCtx;
+                    MockSingleContextDocMgr uiLessDoc(&uiLessCtx);
+                    uiLessTm.focusedDocMgr = &uiLessDoc;
+
+                    auto* uiLessSvc = new KeyKeyTextService();
+                    Expect(SUCCEEDED(uiLessSvc->ActivateEx(&uiLessTm, 1, TF_TMF_UIELEMENTENABLEDONLY)),
+                           "Section 18b-e2e: ActivateEx succeeds in TF_TMF_UIELEMENTENABLEDONLY mode");
+                    uiLessSvc->selectInputMethodFromLangBar("SmartCantonese");
+
+                    KeyKeyStepResult lastStep;
+                    const char* sikfaan = "sikfaan";
+                    for (const char* p = sikfaan; *p; ++p) {
+                        lastStep = uiLessSvc->engineSessionForTest()->handleOVKey(static_cast<unsigned int>(*p), 0);
+                        uiLessSvc->applyStepResultForTest(&uiLessCtx, lastStep);
+                    }
+                    Expect(uiLessTm.activeUIElement != nullptr && lastStep.candidateVisible &&
+                               lastStep.allCandidates.size() >= 2,
+                           "Section 18b-e2e: Multi-syllable SmartCantonese opens active UIElement with >= 2 candidates");
+                    // Pick unambiguous 1-syllable @C:sik candidate "識" (U+8B58) at global index >= 1
+                    // (skipping 2-syllable compound phrases like "食飯" that span both syllables).
+                    UINT pickIdx = 1;
+                    bool foundTarget = false;
+                    for (size_t ci = 1; ci < lastStep.allCandidates.size(); ++ci) {
+                        if (lastStep.allCandidates[ci] == L"\u8B58") {
+                            pickIdx = static_cast<UINT>(ci);
+                            foundTarget = true;
+                            break;
+                        }
+                    }
+                    if (!foundTarget) {
+                        for (size_t ci = 1; ci < lastStep.allCandidates.size(); ++ci) {
+                            if (lastStep.allCandidates[ci].size() == 1) {
+                                pickIdx = static_cast<UINT>(ci);
+                                break;
+                            }
+                        }
+                    }
+                    std::wstring expectedFirstCand = lastStep.allCandidates[pickIdx];
+
+                    BOOL shownUnderUiLess = TRUE;
+                    Expect(SUCCEEDED(uiLessTm.activeUIElement->IsShown(&shownUnderUiLess)) && shownUnderUiLess == FALSE &&
+                               !uiLessSvc->candidateWindowForTest().isVisible(),
+                           "Section 18b-e2e: Initial IsShown() is FALSE and native popup stays hidden under UIElementOnly");
+                    Expect(SUCCEEDED(uiLessTm.activeUIElement->Show(TRUE)) &&
+                               SUCCEEDED(uiLessTm.activeUIElement->IsShown(&shownUnderUiLess)) &&
+                               shownUnderUiLess == FALSE &&
+                               !uiLessSvc->candidateWindowForTest().isVisible(),
+                           "Section 18b-e2e: Show(TRUE) under UIElementOnly keeps IsShown() == FALSE and native popup hidden");
+
+                    ITfCandidateListUIElementBehavior* liveBeh = nullptr;
+                    Expect(SUCCEEDED(uiLessTm.activeUIElement->QueryInterface(
+                               IID_ITfCandidateListUIElementBehavior, reinterpret_cast<void**>(&liveBeh))) &&
+                               liveBeh != nullptr,
+                           "Section 18b-e2e: Active UIElement exposes ITfCandidateListUIElementBehavior");
+                    if (liveBeh) {
+                        const int updatesBefore = uiLessTm.updateUIElementCount;
+                        const size_t commitsBefore = uiLessCtx.backend.committedHistory.size();
+                        Expect(liveBeh->SetSelection(pickIdx) == S_OK,
+                               "Section 18b-e2e: SetSelection(pickIdx) returns S_OK");
+                        UINT liveSel = 9999;
+                        Expect(SUCCEEDED(uiLessSvc->candidateUIElementForTest()->GetSelection(&liveSel)) &&
+                                   liveSel == pickIdx &&
+                                   uiLessTm.updateUIElementCount > updatesBefore &&
+                                   uiLessCtx.backend.committedHistory.size() == commitsBefore &&
+                                   uiLessSvc->engineSessionForTest()->isCandidateVisible(),
+                               "Section 18b-e2e: SetSelection(pickIdx) highlights target index & updates UIElement WITHOUT committing");
+
+                        // Single Finalize() pins syllable 1 once and advances to syllable 2 (no double-commit).
+                        Expect(liveBeh->Finalize() == S_OK, "Section 18b-e2e: First Finalize() returns S_OK");
+                        KeyKeyStepResult afterFin1 = uiLessSvc->engineSessionForTest()->snapshotState();
+                        const bool fin1Ok = (uiLessCtx.backend.committedHistory.size() == commitsBefore &&
+                                             afterFin1.candidateVisible &&
+                                             afterFin1.composingText.rfind(expectedFirstCand, 0) == 0);
+                        if (!fin1Ok) {
+                            std::cerr << "[DIAG 18b-e2e fin1] pickIdx=" << pickIdx
+                                      << " foundTarget=" << foundTarget
+                                      << " commitsDelta=" << (uiLessCtx.backend.committedHistory.size() - commitsBefore)
+                                      << " candVis=" << afterFin1.candidateVisible
+                                      << " compLen=" << afterFin1.composingText.size()
+                                      << " comp0=0x" << std::hex << (afterFin1.composingText.empty() ? 0 : static_cast<unsigned>(afterFin1.composingText[0]))
+                                      << " exp0=0x" << (expectedFirstCand.empty() ? 0 : static_cast<unsigned>(expectedFirstCand[0]))
+                                      << std::dec << "\n";
+                        }
+                        Expect(fin1Ok,
+                               "Section 18b-e2e: First Finalize() pins selected syllable 1 once and keeps syllable 2 candidates active");
+
+                        // Second Finalize() commits the complete 2-syllable Cantonese phrase cleanly.
+                        Expect(liveBeh->Finalize() == S_OK, "Section 18b-e2e: Second Finalize() returns S_OK");
+                        const bool fin2Ok = (uiLessCtx.backend.committedHistory.size() == commitsBefore + 1 &&
+                                             uiLessCtx.backend.committedHistory.back().rfind(expectedFirstCand, 0) == 0 &&
+                                             !uiLessSvc->engineSessionForTest()->isCandidateVisible() &&
+                                             uiLessTm.activeUIElement == nullptr &&
+                                             uiLessTm.endUIElementCount >= 1);
+                        if (!fin2Ok) {
+                            std::cerr << "[DIAG 18b-e2e fin2] commitsDelta=" << (uiLessCtx.backend.committedHistory.size() - commitsBefore)
+                                      << " candVis=" << uiLessSvc->engineSessionForTest()->isCandidateVisible()
+                                      << " activeUI=" << (uiLessTm.activeUIElement != nullptr)
+                                      << " endUI=" << uiLessTm.endUIElementCount << "\n";
+                        }
+                        Expect(fin2Ok,
+                               "Section 18b-e2e: Second Finalize() commits full 2-syllable phrase and ends UIElement");
+                        liveBeh->Release();
+                    }
+
+                    uiLessTm.focusedDocMgr = nullptr;
+                    uiLessSvc->Deactivate();
+                    uiLessSvc->Release();
+                }
+
+                // 18c. B-21: InputBufferWindow caps excessively long preedit to active monitor work area width
+                InputBufferWindow ibW3;
+                Expect(ibW3.ensureCreated(GetModuleHandleW(nullptr)), "Section 18c: InputBufferWindow created");
+                InputBufferWindowData ibdW3;
+                ibdW3.composingText.assign(300, L'\u9999');
+                ibdW3.cursorIndex = 300;
+                ibdW3.readingRangeUtf16 = {0, 300};
+                ibdW3.solidHighlightRanges.push_back({0, 150});
+                ibdW3.themeMode = "Classic";
+                ibdW3.fontSizePt = 20;
+                RECT ibAnchor = {80, 80, 82, 104};
+                ibW3.updateAndShow(ibdW3, ibAnchor);
+                RECT ibWr = {};
+                GetWindowRect(ibW3.hwnd(), &ibWr);
+                HMONITOR ibMon = MonitorFromPoint(POINT{80, 80}, MONITOR_DEFAULTTONEAREST);
+                MONITORINFO ibMi = {};
+                ibMi.cbSize = sizeof(ibMi);
+                GetMonitorInfoW(ibMon, &ibMi);
+                Expect((ibWr.right - ibWr.left) <= (ibMi.rcWork.right - ibMi.rcWork.left) &&
+                           ibW3.cursorAnchorRect().left <= ibWr.right,
+                       "Section 18c: InputBufferWindow caps 300-char preedit width within monitor work area & keeps cursor in-bounds (B-21)");
+                ibW3.destroy();
             }
 
             SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", tempUser.wstring().c_str());

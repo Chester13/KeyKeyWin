@@ -141,13 +141,14 @@ SOFTWARE.
 
 ---
 
-## 6. OpenFormosa Common Voice 25 Traditional Chinese Bigrams (`CC0-1.0`)
+## 6. OpenFormosa Common Voice 25 Traditional Chinese Bigrams (`CC0-1.0` via `ChiaKey-Lexicon`, `CC-BY-4.0`)
 
-- **Upstream:** `chiakich/ChiaKey-Lexicon` (commit `53ffead237c292ae75ad3e62efb13351e0ee980a`)
-- **Files Used:**
+- **Upstream:** `chiakich/ChiaKey-Lexicon` (commit `53ffead237c292ae75ad3e62efb13351e0ee980a`; repository packaging attributed under `CC-BY-4.0`)
+- **Files Used (Strictly Single-File SHA-256 Pin):**
   - `sources/openformosa-common-voice-25-zh-tw/bigrams.tsv` (SHA-256: `c08cc0c7d04eca2a0a893cf2586b4977920c655366f5627966fad6c5896475b8`)
-- **License:** CC0 1.0 Universal (Public Domain Dedication)
+- **License:** CC0 1.0 Universal (Public Domain Dedication) for the OpenFormosa Common Voice 25 dataset; repository attribution credited to `chiakich/ChiaKey-Lexicon` (`CC-BY-4.0`). All sibling folders under `chiakich/ChiaKey-Lexicon` (including `ODbL-1.0` and `CC BY-NC` datasets) are strictly excluded.
   - License text: https://creativecommons.org/publicdomain/zero/1.0/
+  - Repository license: https://creativecommons.org/licenses/by/4.0/
 
 ---
 
@@ -227,5 +228,5 @@ END OF TERMS AND CONDITIONS
 The following upstream datasets and repositories are **strictly excluded** from KeyKeyWin to maintain clean **MIT** redistribution compatibility:
 - Legacy `BSD-3-Clause` upstream archives and binary seed blobs (no legacy source trees or `KeyKeySource.db` files are included).
 - `LGPL-3.0` / `LGPL-2.1+` / `GPL-3.0`: `CanCLID/rime-cantonese-schemes`, `rime/rime-stroke`, `rime/rime-cangjie`, `rime/rime-essay`, `chewing/libchewing-data`.
-- `ODbL-1.0`: `rime/rime-cantonese` `jyut6ping3.maps.dict.yaml`.
-- Non-Commercial / Share-Alike: `words.hk` (`wordshk.txt`), `CC BY-NC`, `CC BY-SA`.
+- `ODbL-1.0`: `rime/rime-cantonese` `jyut6ping3.maps.dict.yaml`, `chiakich/ChiaKey-Lexicon` `chiaki-tw-homophone-bigram-clean` sibling folder.
+- Non-Commercial / Share-Alike: `words.hk` (`wordshk.txt`), `chiakich/ChiaKey-Lexicon` `chiaki-tw-homophone-bigram` and `chiaki-tw-pmi-bigram` sibling folders, `CC BY-NC`, `CC BY-SA`.

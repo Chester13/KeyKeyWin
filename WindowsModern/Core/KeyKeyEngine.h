@@ -277,6 +277,7 @@ public:
                                  const std::string& directText = "");
 
     // Mouse click or UILess selection on candidate list.
+    KeyKeyStepResult highlightCandidateAtGlobalIndex(size_t globalIndex);
     KeyKeyStepResult selectCandidateAtPageIndex(size_t pageLocalIndex);
     KeyKeyStepResult changeCandidatePage(bool nextPage);
     KeyKeyStepResult cancelCandidates();

@@ -61,6 +61,7 @@ int32_t kk_session_is_candidate_visible(const KkSession* s);
 KkBytes kk_session_residue_text(const KkSession* s, const KkRuntime* rt);
 KkBytes kk_session_handle_key(KkSession* s, KkRuntime* rt, uint32_t key_code, uint32_t mods,
                               const uint8_t* direct_ptr, size_t direct_len);
+KkBytes kk_session_highlight_candidate(KkSession* s, KkRuntime* rt, size_t global_idx);
 KkBytes kk_session_select_candidate(KkSession* s, KkRuntime* rt, size_t page_local_idx);
 KkBytes kk_session_change_page(KkSession* s, KkRuntime* rt, int32_t next_page);
 KkBytes kk_session_cancel_candidates(KkSession* s, KkRuntime* rt);

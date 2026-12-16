@@ -2132,6 +2132,36 @@ impl EngineSession {
         )
     }
 
+    pub fn highlight_candidate_at_global_index(
+        &mut self,
+        rt: &mut EngineRuntime,
+        global_idx: usize,
+    ) -> StepSnapshot {
+        self.sync_active_im(rt);
+        self.beep = false;
+        self.tooltip.clear();
+        self.committed.clear();
+        self.state_changed = false;
+
+        let total = self.candidates.total_len();
+        if !self.candidates.is_visible() || global_idx >= total {
+            return self.snapshot(rt, false);
+        }
+        if self.one_key_mode {
+            self.one_key_locked = true;
+            self.cand_sel_keys = self.one_key_sel_keys();
+        }
+        self.lock_generic_live_compose_if_any();
+        if let CandidateState::Cantonese { focused: f, .. } = &mut self.candidates {
+            *f = true;
+        }
+        let pp = self.per_page();
+        self.cand_page = global_idx / pp;
+        self.cand_highlight = global_idx % pp;
+        self.state_changed = true;
+        self.snapshot(rt, true)
+    }
+
     pub fn select_candidate_at_page_index(
         &mut self,
         rt: &mut EngineRuntime,
@@ -8224,6 +8254,10 @@ go 哥
             "@C:sik".to_string(),
             vec![("食".to_string(), -1.5, 0.0), ("識".to_string(), -2.0, 0.0)],
         );
+        unigrams.insert(
+            "@C:faan".to_string(),
+            vec![("飯".to_string(), -1.5, 0.0), ("返".to_string(), -2.0, 0.0)],
+        );
         let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
             version: "2.3.1-wave2a".to_string(),
             unigrams,
@@ -8326,6 +8360,42 @@ go 哥
         );
         let sp2 = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
         assert_eq!(sp2.committed_text, "食", "Second Space must commit highlighted Cantonese candidate");
+
+        // 6. B-19: `highlight_candidate_at_global_index` updates page & highlight without committing,
+        //    and a single `select_candidate_at_page_index` commits only the selected syllable once
+        //    on multi-syllable SmartCantonese (`sikfaan`).
+        for b in b"sikfaan" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let pre_hl = sess.snapshot(&rt, true);
+        assert!(pre_hl.candidate_visible && pre_hl.all_candidates.len() >= 2);
+        let expected_first = pre_hl.all_candidates[1].clone();
+        let hl_step = sess.highlight_candidate_at_global_index(&mut rt, 1);
+        assert!(
+            hl_step.handled
+                && hl_step.committed_text.is_empty()
+                && hl_step.candidate_visible
+                && hl_step.candidate_in_control
+                && hl_step.current_page == 0
+                && hl_step.highlighted_candidate_index == 1,
+            "highlight_candidate_at_global_index(1) must move highlight without committing"
+        );
+        let fin1 = sess.select_candidate_at_page_index(&mut rt, hl_step.highlighted_candidate_index);
+        assert!(
+            fin1.handled && fin1.committed_text.is_empty() && fin1.candidate_visible,
+            "First Finalize on multi-syllable SmartCantonese must pin syllable 1 and advance to syllable 2 (not double-commit)"
+        );
+        assert!(
+            fin1.composing_text.starts_with(&expected_first),
+            "Pinned syllable 1 ({}) must appear at start of composing_text ({})",
+            expected_first,
+            fin1.composing_text
+        );
+        let fin2 = sess.select_candidate_at_page_index(&mut rt, fin1.highlighted_candidate_index);
+        assert!(
+            fin2.handled && !fin2.candidate_visible && fin2.committed_text.starts_with(&expected_first),
+            "Second Finalize must commit full 2-syllable SmartCantonese phrase cleanly"
+        );
 
         drop(sess);
         drop(rt);

@@ -29,9 +29,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
-[assembly: AssemblyInformationalVersion("1.0.1-win11-2026")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyInformationalVersion("1.0.2-win11-2026")]
 
 namespace KeyKeyInstaller
 {
@@ -676,39 +676,7 @@ namespace KeyKeyInstaller
 
         internal static string QuoteArg(string val)
         {
-            if (string.IsNullOrEmpty(val)) return "\"\"";
-            var sb = new StringBuilder();
-            sb.Append('"');
-            int backslashes = 0;
-            for (int i = 0; i < val.Length; ++i)
-            {
-                char ch = val[i];
-                if (ch == '\\')
-                {
-                    backslashes++;
-                }
-                else if (ch == '"')
-                {
-                    sb.Append('\\', backslashes * 2 + 1);
-                    sb.Append('"');
-                    backslashes = 0;
-                }
-                else
-                {
-                    if (backslashes > 0)
-                    {
-                        sb.Append('\\', backslashes);
-                        backslashes = 0;
-                    }
-                    sb.Append(ch);
-                }
-            }
-            if (backslashes > 0)
-            {
-                sb.Append('\\', backslashes * 2);
-            }
-            sb.Append('"');
-            return sb.ToString();
+            return TsfHotSwapInterop.QuoteCommandLineArg(val);
         }
 
         private static string ResolveInstalledDir()
@@ -1429,12 +1397,18 @@ namespace KeyKeyInstaller
             private readonly WinFormsDpiHelper.DpiFontBag _fonts = new WinFormsDpiHelper.DpiFontBag();
             private readonly bool _isSimulatedTest;
             private float _scale;
+            private Icon _appIcon;
 
             public ProgressDialog(string lang, float? testDpiScale = null)
                 : base(testDpiScale.HasValue)
             {
                 _isSimulatedTest = testDpiScale.HasValue;
                 Text = T(lang, "正在解除安裝 KeyKey...", "正在卸载 KeyKey...", "Uninstalling KeyKey...");
+                _appIcon = WinFormsDpiHelper.LoadAppIcon(typeof(WinFormsDpiHelper).Assembly);
+                if (_appIcon != null)
+                {
+                    Icon = _appIcon;
+                }
                 AutoScaleMode = AutoScaleMode.None;
                 _scale = WinFormsDpiHelper.GetDpiScale(this, testDpiScale);
                 Font = _fonts.Create("Microsoft JhengHei UI", 9.5f, _scale, FontStyle.Regular);
@@ -1516,6 +1490,11 @@ namespace KeyKeyInstaller
                 base.Dispose(disposing);
                 if (disposing)
                 {
+                    if (_appIcon != null)
+                    {
+                        _appIcon.Dispose();
+                        _appIcon = null;
+                    }
                     _fonts.Dispose();
                 }
             }

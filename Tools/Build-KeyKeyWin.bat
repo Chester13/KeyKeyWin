@@ -3,10 +3,14 @@ setlocal
 set "ARCH=%~1"
 if "%ARCH%"=="" set "ARCH=x64"
 
-set "VS_ROOT=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools"
-if not exist "%VS_ROOT%\VC\Auxiliary\Build\vcvarsall.bat" (
-    set "VS_ROOT="
+set "VS_ROOT="
+if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
     for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_ROOT=%%i"
+)
+if not defined VS_ROOT (
+    if exist "C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" (
+        set "VS_ROOT=C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools"
+    )
 )
 if not defined VS_ROOT (
     echo ERROR: No Visual Studio installation with the MSVC x86/x64 C++ toolset was found. 1>&2

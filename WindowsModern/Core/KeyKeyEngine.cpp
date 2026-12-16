@@ -48,7 +48,7 @@ public:
     WireReader& operator=(const WireReader&) = delete;
 
     bool readU8(uint8_t& out) {
-        if (!m_bytes.ptr || m_pos + 1 > m_bytes.len) return false;
+        if (!m_bytes.ptr || m_pos >= m_bytes.len) return false;
         out = m_bytes.ptr[m_pos++];
         return true;
     }
@@ -61,14 +61,14 @@ public:
     }
 
     bool readU32(uint32_t& out) {
-        if (!m_bytes.ptr || m_pos + 4 > m_bytes.len) return false;
+        if (!m_bytes.ptr || m_pos > m_bytes.len || 4 > m_bytes.len - m_pos) return false;
         std::memcpy(&out, m_bytes.ptr + m_pos, 4);
         m_pos += 4;
         return true;
     }
 
     bool readI32(int32_t& out) {
-        if (!m_bytes.ptr || m_pos + 4 > m_bytes.len) return false;
+        if (!m_bytes.ptr || m_pos > m_bytes.len || 4 > m_bytes.len - m_pos) return false;
         std::memcpy(&out, m_bytes.ptr + m_pos, 4);
         m_pos += 4;
         return true;
@@ -77,7 +77,7 @@ public:
     bool readString(std::string& out) {
         uint32_t len = 0;
         if (!readU32(len)) return false;
-        if (!m_bytes.ptr || m_pos + len > m_bytes.len) return false;
+        if (!m_bytes.ptr || m_pos > m_bytes.len || len > m_bytes.len - m_pos) return false;
         out.assign(reinterpret_cast<const char*>(m_bytes.ptr + m_pos), len);
         m_pos += len;
         return true;
@@ -1101,6 +1101,53 @@ bool KeyKeyEngineRuntime::IsUserDirectoryAppContainerConfigured(const std::wstri
             }
         }
         if (rootEc) {
+            configured = false;
+        }
+    }
+
+    // 5. Wave 3 B-20: Inspect existing subfiles inside DataTables\Generic (must remain AppContainer RX + Medium-IL)
+    //    and OVIMMandarinPackage (must remain AppContainer RW+Delete + Low-IL) so manually dropped files self-heal.
+    if (configured) {
+        std::error_code genEc;
+        for (std::filesystem::recursive_directory_iterator it(std::filesystem::path(genericDir), genEc), end;
+             !genEc && it != end; it.increment(genEc)) {
+            const AppContainerSecuritySummary entrySec = InspectPathAppContainerSecurity(
+                it->path().wstring(), appPackagesSid, lowLabelSid, mediumLabelSid);
+            if (!entrySec.queryOk || entrySec.hasDeny ||
+                !hasBits(entrySec.effectiveAllowMask, kDirRoReq) ||
+                (entrySec.effectiveAllowMask & (FILE_WRITE_DATA | DELETE)) != 0 ||
+                entrySec.hasAnyLowLabel ||
+                !entrySec.hasMediumLabel) {
+                configured = false;
+                break;
+            }
+        }
+        if (genEc) {
+            configured = false;
+        }
+    }
+    if (configured) {
+        const DWORD kMandSubDirReq = FILE_READ_DATA | FILE_WRITE_DATA | FILE_EXECUTE | DELETE;
+        std::error_code mandSubEc;
+        for (std::filesystem::recursive_directory_iterator it(std::filesystem::path(mandarinDir), mandSubEc), end;
+             !mandSubEc && it != end; it.increment(mandSubEc)) {
+            std::error_code entryEc;
+            const bool isSubDir = it->is_directory(entryEc);
+            if (entryEc) {
+                configured = false;
+                break;
+            }
+            const AppContainerSecuritySummary entrySec = InspectPathAppContainerSecurity(
+                it->path().wstring(), appPackagesSid, lowLabelSid, mediumLabelSid);
+            const DWORD reqMask = isSubDir ? kMandSubDirReq : kFileRwReq;
+            if (!entrySec.queryOk || entrySec.hasDeny ||
+                !hasBits(entrySec.effectiveAllowMask, reqMask) ||
+                !entrySec.hasEffectiveLowLabel) {
+                configured = false;
+                break;
+            }
+        }
+        if (mandSubEc) {
             configured = false;
         }
     }
@@ -2231,6 +2278,13 @@ KeyKeyStepResult KeyKeyEngineSession::handleOVKey(unsigned int keyCode,
         res.committedText = std::move(converted);
     }
     return res;
+}
+
+KeyKeyStepResult KeyKeyEngineSession::highlightCandidateAtGlobalIndex(size_t globalIndex) {
+    KeyKeyStepResult res;
+    if (!m_runtime || !m_rustSession || !m_runtime->m_rustRuntime) return res;
+    std::lock_guard<std::recursive_mutex> lock(m_runtime->m_mutex);
+    return DecodeStepSnapshot(kk_session_highlight_candidate(m_rustSession, m_runtime->m_rustRuntime, globalIndex));
 }
 
 KeyKeyStepResult KeyKeyEngineSession::selectCandidateAtPageIndex(size_t pageLocalIndex) {

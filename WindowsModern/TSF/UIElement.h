@@ -12,9 +12,11 @@
 
 namespace KeyKeyWin {
 
-class KeyKeyCandidateUIElement final : public ITfCandidateListUIElement {
+class KeyKeyCandidateUIElement final : public ITfCandidateListUIElementBehavior {
 public:
     using ShowCallback = std::function<void(bool show)>;
+    using SelectCallback = std::function<void(UINT globalIndex)>;
+    using ActionCallback = std::function<void()>;
 
     KeyKeyCandidateUIElement();
     ~KeyKeyCandidateUIElement();
@@ -25,6 +27,7 @@ public:
                           UINT pageLocalHighlight);
     void setShownState(bool shown);
     void setShowCallback(ShowCallback cb);
+    void setBehaviorCallbacks(SelectCallback onSelect, ActionCallback onFinalize, ActionCallback onAbort);
 
     void setDocumentMgr(ITfDocumentMgr* docMgr);
 
@@ -49,6 +52,11 @@ public:
     STDMETHODIMP SetPageIndex(UINT* pIndex, UINT uPageCnt) override;
     STDMETHODIMP GetCurrentPage(UINT* puPage) override;
 
+    // ITfCandidateListUIElementBehavior
+    STDMETHODIMP SetSelection(UINT nIndex) override;
+    STDMETHODIMP Finalize() override;
+    STDMETHODIMP Abort() override;
+
 private:
     volatile LONG m_refCount;
     ITfDocumentMgr* m_docMgr = nullptr;
@@ -58,6 +66,9 @@ private:
     UINT m_selection = 0;
     BOOL m_shown = FALSE;
     ShowCallback m_onShowChanged;
+    SelectCallback m_onSelect;
+    ActionCallback m_onFinalize;
+    ActionCallback m_onAbort;
 };
 
 } // namespace KeyKeyWin
