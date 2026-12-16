@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
     Assembles the self-contained Windows 11 portable bundle (dist\KeyKeyWin), single-file GUI
-    installer (dist\KeyKeyWin-Setup-1.0.4.exe), portable zip, and SHA256SUMS.txt.
+    installer (dist\KeyKeyWin-Setup-1.0.5.exe), portable zip, and SHA256SUMS.txt.
 #>
 [CmdletBinding()]
 param(
@@ -10,7 +10,7 @@ param(
     [string]$BuildX86 = "",
     [string]$DataDir = "",
     [string]$OutDir = "",
-    [string]$ReleaseVersion = "1.0.4"
+    [string]$ReleaseVersion = "1.0.5"
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,6 +34,7 @@ $requiredFiles = @(
     (Join-Path $BuildX86 "KeyKeyTSF32.dll"),
     (Join-Path $BuildX64 "KeyKeyPhraseHelper.dll"),
     (Join-Path $BuildX64 "KeyKeyPreferences.exe"),
+    (Join-Path $BuildX64 "KeyKeyUIHost.exe"),
     (Join-Path $BuildX64 "KeyKeyUninstall.exe"),
     (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm"),
     (Join-Path $scriptDir "Install-KeyKeyWin.cmd"),
@@ -51,7 +52,7 @@ foreach ($f in $requiredFiles) {
     }
 }
 
-# SSOT version consistency gate: fail staging if ANY of the 20 version owners or public mirrors drifts from $ReleaseVersion.
+# SSOT version consistency gate: fail staging if ANY of the 22 version owners or public mirrors drifts from $ReleaseVersion.
 $verEsc = [regex]::Escape($ReleaseVersion)
 $verCommaEsc = [regex]::Escape((($ReleaseVersion -replace '\.', ',') + ",0"))
 $verChecks = @(
@@ -66,6 +67,8 @@ $verChecks = @(
     @{ Path = "Packaging\Windows\ReleaseNotes.md";            Pattern = "(?m)^## KeyKey for Windows 11 v$verEsc\r?$[\s\S]*^### \u7E41\u9AD4\u4E2D\u6587\r?$[\s\S]*^### English\r?$[\s\S]*KeyKeyWin-Setup-$verEsc\.exe[\s\S]*KeyKeyWin-Portable-$verEsc-win11\.zip" },
     @{ Path = "WindowsModern\Core\KeyKeyPhraseHelper.rc";     Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
     @{ Path = "WindowsModern\TSF\KeyKeyTSF.rc";               Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
+    @{ Path = "WindowsModern\TSF\KeyKeyUIHost.rc";            Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
+    @{ Path = "WindowsModern\TSF\KeyKeyUIHost.manifest";      Pattern = "assemblyIdentity\s+version=""$verEsc\.0""" },
     @{ Path = "WindowsModern\Installer\KeyKeySetup.cs";       Pattern = "AssemblyVersion\(""$verEsc\.0""\)[\s\S]*AssemblyFileVersion\(""$verEsc\.0""\)[\s\S]*AssemblyInformationalVersion\(""$verEsc-win11-2026""\)[\s\S]*const string ReleaseVersion\s*=\s*""$verEsc""" },
     @{ Path = "WindowsModern\Installer\KeyKeyUninstall.cs";   Pattern = "AssemblyVersion\(""$verEsc\.0""\)[\s\S]*AssemblyFileVersion\(""$verEsc\.0""\)[\s\S]*AssemblyInformationalVersion\(""$verEsc-win11-2026""\)" },
     @{ Path = "WindowsModern\Installer\app.manifest";         Pattern = "assemblyIdentity\s+version=""$verEsc\.0""" },
@@ -134,6 +137,7 @@ Copy-Item (Join-Path $BuildX64 "KeyKeyTSF64.dll") -Destination $OutDir -Force
 Copy-Item (Join-Path $BuildX86 "KeyKeyTSF32.dll") -Destination $OutDir -Force
 Copy-Item (Join-Path $BuildX64 "KeyKeyPhraseHelper.dll") -Destination $OutDir -Force
 Copy-Item (Join-Path $BuildX64 "KeyKeyPreferences.exe") -Destination $OutDir -Force
+Copy-Item (Join-Path $BuildX64 "KeyKeyUIHost.exe") -Destination $OutDir -Force
 Copy-Item (Join-Path $BuildX64 "KeyKeyUninstall.exe") -Destination $OutDir -Force
 Copy-Item (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm") -Destination (Join-Path $OutDir "Databases\KeyKeyLexicon.klm") -Force
 
@@ -144,7 +148,7 @@ Copy-Item (Join-Path $RepoRoot "WindowsModern\Installer\TsfHotSwapInterop.cs") -
 Copy-Item (Join-Path $RepoRoot "LICENSE.txt") -Destination $OutDir -Force
 Copy-Item (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") -Destination $OutDir -Force
 
-foreach ($binName in @("KeyKeyTSF64.dll", "KeyKeyTSF32.dll", "KeyKeyPhraseHelper.dll", "KeyKeyPreferences.exe", "KeyKeyUninstall.exe")) {
+foreach ($binName in @("KeyKeyTSF64.dll", "KeyKeyTSF32.dll", "KeyKeyPhraseHelper.dll", "KeyKeyPreferences.exe", "KeyKeyUIHost.exe", "KeyKeyUninstall.exe")) {
     Invoke-OptionalCodeSign -TargetPath (Join-Path $OutDir $binName)
 }
 

@@ -19,52 +19,6 @@
 
 namespace KeyKeyWin {
 
-namespace {
-
-constexpr UINT kMenuIdToggleAlpha = 1001;
-constexpr UINT kMenuIdToggleFullWidth = 1002;
-constexpr UINT kMenuIdToggleSimplified = 1003;
-constexpr UINT kMenuIdOpenSymbols = 1004;
-constexpr UINT kMenuIdOpenPhraseEditor = 1005;
-constexpr UINT kMenuIdOpenPreferences = 1006;
-constexpr UINT kMenuIdOpenGeneric = 1007;
-constexpr UINT kMenuIdToggleFloatingBar = 1008;
-constexpr UINT kMenuIdToggleMiniMode = 1009;
-constexpr UINT kMenuIdOpenPunctKeyboard = 1010;
-constexpr UINT kMenuIdCheckUpdates = 1011;
-constexpr UINT kMenuIdInputMethodBase = 2000;
-
-enum class TrayLang { ZhHk, ZhCn, En };
-
-TrayLang ResolveTrayLang(const std::string& raw) {
-    if (KeyKeyEngineRuntime::IsEnglishUiLocaleTag(raw)) {
-        return TrayLang::En;
-    }
-    if (KeyKeyEngineRuntime::IsSimplifiedChineseUiLocaleTag(raw)) {
-        return TrayLang::ZhCn;
-    }
-    return TrayLang::ZhHk;
-}
-
-const wchar_t* Tr(TrayLang lang, const wchar_t* hk, const wchar_t* cn, const wchar_t* en) {
-    switch (lang) {
-        case TrayLang::ZhCn: return cn;
-        case TrayLang::En: return en;
-        default: return hk;
-    }
-}
-
-wchar_t ResolveConverterKeyUpper(const std::string& raw) {
-    for (char ch : raw) {
-        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
-            return static_cast<wchar_t>((ch >= 'a' && ch <= 'z') ? (ch - 'a' + 'A') : ch);
-        }
-    }
-    return 0;
-}
-
-} // namespace
-
 KeyKeyLangBarButton::KeyKeyLangBarButton(KeyKeyTextService* owner)
     : m_refCount(1)
     , m_owner(owner) {
@@ -155,210 +109,36 @@ STDMETHODIMP KeyKeyLangBarButton::GetTooltipString(BSTR* pbstrToolTip) {
     return *pbstrToolTip ? S_OK : E_OUTOFMEMORY;
 }
 
-std::vector<KeyKeyLangBarButton::MenuEntrySpec> KeyKeyLangBarButton::buildMenuSpecs(bool includeMiniMode, bool includeInputMethods) const {
-    std::vector<MenuEntrySpec> specs;
+KeyKeyPopupMenuSnapshot KeyKeyLangBarButton::captureMenuSnapshot() const {
     if (!m_owner) {
-        return specs;
+        return {};
     }
+    return m_owner->capturePopupMenuSnapshot();
+}
 
-    if (includeInputMethods) {
-        auto ims = m_owner->availableInputMethods();
-        std::string primary = m_owner->primaryInputMethod();
-        UINT idx = 0;
-        for (const auto& im : ims) {
-            if (im.suppressed && im.identifier != primary) {
-                ++idx;
-                continue;
-            }
-            MenuEntrySpec entry;
-            entry.id = kMenuIdInputMethodBase + idx;
-            entry.radioChecked = (im.identifier == primary);
-            entry.text = im.localizedName;
-            specs.push_back(std::move(entry));
-            ++idx;
-        }
-
-        MenuEntrySpec sep1;
-        sep1.separator = true;
-        specs.push_back(sep1);
+std::vector<KeyKeyPopupMenuEntrySpec> KeyKeyLangBarButton::buildMenuSpecs(bool includeMiniMode, bool includeInputMethods) const {
+    if (!m_owner) {
+        return {};
     }
-
-    const TrayLang lang = ResolveTrayLang(m_owner->uiLanguage());
-    const wchar_t scKey = ResolveConverterKeyUpper(m_owner->chineseConverterToggleKey());
-
-    if (!m_owner->isCapsLockAlphanumericMode()) {
-        MenuEntrySpec alpha;
-        alpha.id = kMenuIdToggleAlpha;
-        alpha.text = m_owner->isAlphanumericMode()
-            ? Tr(lang, L"\u5207\u63DB\u81F3\u4E2D\u6587\u6A21\u5F0F (Shift)", L"\u5207\u6362\u5230\u4E2D\u6587\u6A21\u5F0F (Shift)", L"Switch to Chinese Mode (Shift)")
-            : Tr(lang, L"\u5207\u63DB\u81F3\u82F1\u6587\u6A21\u5F0F (Shift)", L"\u5207\u6362\u5230\u82F1\u6587\u6A21\u5F0F (Shift)", L"Switch to English Mode (Shift)");
-        specs.push_back(std::move(alpha));
-    }
-
-    MenuEntrySpec sc;
-    sc.id = kMenuIdToggleSimplified;
-    sc.checked = m_owner->isSimplifiedChineseEnabled();
-    if (scKey != 0) {
-        sc.text = std::wstring(Tr(lang, L"\u7C21\u9AD4\u4E2D\u6587\u8F38\u51FA (Ctrl+Alt+", L"\u7B80\u4F53\u4E2D\u6587\u8F93\u51FA (Ctrl+Alt+", L"Simplified Chinese Output (Ctrl+Alt+")) + scKey + L")";
-    } else {
-        sc.text = Tr(lang, L"\u7C21\u9AD4\u4E2D\u6587\u8F38\u51FA", L"\u7B80\u4F53\u4E2D\u6587\u8F93\u51FA", L"Simplified Chinese Output");
-    }
-    specs.push_back(std::move(sc));
-
-    MenuEntrySpec fw;
-    fw.id = kMenuIdToggleFullWidth;
-    fw.checked = m_owner->isFullWidthMode();
-    fw.text = Tr(lang, L"\u5168\u5F62\u6A21\u5F0F (Shift+Space)", L"\u5168\u89D2\u6A21\u5F0F (Shift+Space)", L"Full-Width Mode (Shift+Space)");
-    specs.push_back(std::move(fw));
-
-    MenuEntrySpec sep2;
-    sep2.separator = true;
-    specs.push_back(sep2);
-
-    MenuEntrySpec sym;
-    sym.id = kMenuIdOpenSymbols;
-    sym.grayed = !m_owner->isSymbolPickerAvailable();
-    sym.text = Tr(lang, L"\u7B26\u865F\u8868 / \u7F50\u982D\u8A0A\u606F (Ctrl+Alt+.)", L"\u7B26\u53F7\u8868 / \u5E38\u7528\u7247\u8BED (Ctrl+Alt+.)", L"Symbols & Snippets (Ctrl+Alt+.)");
-    specs.push_back(std::move(sym));
-
-    MenuEntrySpec kbd;
-    kbd.id = kMenuIdOpenPunctKeyboard;
-    kbd.grayed = !m_owner->isPunctuationKeyboardAvailable();
-    kbd.text = Tr(lang, L"\u6A19\u9EDE\u7B26\u865F\u9375\u76E4 (Ctrl+Alt+,)", L"\u6807\u70B9\u7B26\u53F7\u952E\u76D8 (Ctrl+Alt+,)", L"Punctuation Keyboard (Ctrl+Alt+,)");
-    specs.push_back(std::move(kbd));
-
-    MenuEntrySpec gen;
-    gen.id = kMenuIdOpenGeneric;
-    gen.text = Tr(lang, L"\u901A\u7528\u8F38\u5165\u6CD5 / \u532F\u5165 .cin...", L"\u901A\u7528\u8F93\u5165\u6CD5 / \u5BFC\u5165 .cin...", L"Generic & Import .cin...");
-    specs.push_back(std::move(gen));
-
-    MenuEntrySpec phrase;
-    phrase.id = kMenuIdOpenPhraseEditor;
-    phrase.text = Tr(lang, L"\u8A5E\u5F59\u7DE8\u8F2F\u5668...", L"\u8BCD\u6C47\u7F16\u8F91\u5668...", L"User Phrase Editor...");
-    specs.push_back(std::move(phrase));
-
-    MenuEntrySpec sep3;
-    sep3.separator = true;
-    specs.push_back(sep3);
-
-    MenuEntrySpec floatBar;
-    floatBar.id = kMenuIdToggleFloatingBar;
-    floatBar.checked = m_owner->isFloatingBarEnabled();
-    floatBar.text = Tr(lang, L"\u986F\u793A\u6D6E\u52D5\u8A9E\u8A00\u5217", L"\u663E\u793A\u6D6E\u52A8\u8BED\u8A00\u680F", L"Show Floating Language Bar");
-    specs.push_back(std::move(floatBar));
-
-    if (includeMiniMode) {
-        MenuEntrySpec mini;
-        mini.id = kMenuIdToggleMiniMode;
-        mini.checked = m_owner->isFloatingBarMiniMode();
-        mini.text = Tr(lang, L"\u8FF7\u4F60\u6A21\u5F0F", L"\u8FF7\u4F60\u6A21\u5F0F", L"Mini Mode");
-        specs.push_back(std::move(mini));
-    }
-
-    MenuEntrySpec upd;
-    upd.id = kMenuIdCheckUpdates;
-    upd.text = Tr(lang, L"\u6AA2\u67E5\u66F4\u65B0...", L"\u68C0\u67E5\u66F4\u65B0...", L"Check for Updates...");
-    specs.push_back(std::move(upd));
-
-    MenuEntrySpec pref;
-    pref.id = kMenuIdOpenPreferences;
-    pref.text = Tr(lang, L"\u504F\u597D\u8A2D\u5B9A...", L"\u504F\u597D\u8BBE\u7F6E...", L"Preferences...");
-    specs.push_back(std::move(pref));
-
-    return specs;
+    return BuildKeyKeyMenuSpecs(captureMenuSnapshot(), includeMiniMode, includeInputMethods);
 }
 
 HMENU KeyKeyLangBarButton::buildWin32PopupMenu(bool includeMiniMode, bool includeInputMethods) const {
     if (!m_owner) {
         return nullptr;
     }
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) {
-        return nullptr;
-    }
-
-    auto specs = buildMenuSpecs(includeMiniMode, includeInputMethods);
-    UINT firstImId = 0;
-    UINT lastImId = 0;
-    UINT checkedImId = 0;
-
-    for (const auto& entry : specs) {
-        if (entry.separator) {
-            AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-            continue;
-        }
-        UINT flags = MF_STRING;
-        if (entry.grayed) {
-            flags |= MF_GRAYED;
-        }
-        if (entry.checked) {
-            flags |= MF_CHECKED;
-        }
-        AppendMenuW(hMenu, flags, entry.id, entry.text.c_str());
-        if (entry.id >= kMenuIdInputMethodBase) {
-            if (firstImId == 0) {
-                firstImId = entry.id;
-            }
-            lastImId = entry.id;
-            if (entry.radioChecked) {
-                checkedImId = entry.id;
-            }
-        }
-    }
-
-    if (firstImId != 0 && checkedImId != 0) {
-        CheckMenuRadioItem(hMenu, firstImId, lastImId, checkedImId, MF_BYCOMMAND);
-    }
-    return hMenu;
+    return BuildKeyKeyWin32PopupMenu(captureMenuSnapshot(), includeMiniMode, includeInputMethods);
 }
 
 HMENU KeyKeyLangBarButton::buildInputMethodPopupMenu() const {
     if (!m_owner) {
         return nullptr;
     }
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) {
-        return nullptr;
-    }
-    auto ims = m_owner->availableInputMethods();
-    std::string primary = m_owner->primaryInputMethod();
-    UINT idx = 0;
-    UINT firstImId = 0;
-    UINT lastImId = 0;
-    UINT checkedImId = 0;
-    for (const auto& im : ims) {
-        if (im.suppressed && im.identifier != primary) {
-            ++idx;
-            continue;
-        }
-        UINT id = kMenuIdInputMethodBase + idx;
-        AppendMenuW(hMenu, MF_STRING, id, im.localizedName.c_str());
-        if (firstImId == 0) {
-            firstImId = id;
-        }
-        lastImId = id;
-        if (im.identifier == primary) {
-            checkedImId = id;
-        }
-        ++idx;
-    }
-    if (firstImId != 0 && checkedImId != 0) {
-        CheckMenuRadioItem(hMenu, firstImId, lastImId, checkedImId, MF_BYCOMMAND);
-    }
-    const TrayLang lang = ResolveTrayLang(m_owner->uiLanguage());
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, kMenuIdOpenGeneric,
-                Tr(lang, L"\u7BA1\u7406\u8F38\u5165\u6CD5 / \u532F\u5165 .cin...",
-                   L"\u7BA1\u7406\u8F93\u5165\u6CD5 / \u5BFC\u5165 .cin...",
-                   L"Manage Input Methods / Import .cin..."));
-    return hMenu;
+    return BuildKeyKeyInputMethodPopupMenu(captureMenuSnapshot());
 }
 
 bool KeyKeyLangBarButton::IsPreferencesLaunchMenuId(UINT wID) {
-    return wID == kMenuIdOpenGeneric ||
-           wID == kMenuIdOpenPhraseEditor ||
-           wID == kMenuIdOpenPreferences ||
-           wID == kMenuIdCheckUpdates;
+    return IsKeyKeyPreferencesLaunchMenuId(wID);
 }
 
 HRESULT KeyKeyLangBarButton::executeMenuCommand(UINT wID) {
@@ -388,29 +168,15 @@ STDMETHODIMP KeyKeyLangBarButton::OnClick(TfLBIClick click, POINT pt, const RECT
             return S_OK;
         }
         HINSTANCE hInst = g_hInstance ? g_hInstance : GetModuleHandleW(nullptr);
-        HWND menuHwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            L"STATIC",
-            L"",
-            WS_POPUP,
-            pt.x, pt.y, 1, 1,
-            nullptr, nullptr, hInst, nullptr);
-        if (menuHwnd) {
-            SetForegroundWindow(menuHwnd);
-            UINT cmd = static_cast<UINT>(TrackPopupMenuEx(
-                hMenu,
-                TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-                pt.x, pt.y,
-                menuHwnd,
-                nullptr));
-            PostMessageW(menuHwnd, WM_NULL, 0, 0);
-            DestroyWindow(menuHwnd);
-            DestroyMenu(hMenu);
-            if (cmd != 0) {
-                OnMenuSelect(cmd);
-            }
-        } else {
-            DestroyMenu(hMenu);
+        UINT cmd = RunKeyKeyModalPopupMenu(
+            hInst,
+            hMenu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            pt,
+            false,
+            &IsKeyKeyPreferencesLaunchMenuId);
+        if (cmd != 0) {
+            OnMenuSelect(cmd);
         }
     }
     return S_OK;
@@ -448,37 +214,7 @@ STDMETHODIMP KeyKeyLangBarButton::OnMenuSelect(UINT wID) {
     if (!m_owner) {
         return S_OK;
     }
-    if (wID >= kMenuIdInputMethodBase) {
-        size_t idx = wID - kMenuIdInputMethodBase;
-        auto ims = m_owner->availableInputMethods();
-        if (idx < ims.size()) {
-            m_owner->selectInputMethodFromLangBar(ims[idx].identifier);
-        }
-        return S_OK;
-    }
-    switch (wID) {
-        case kMenuIdToggleAlpha:      m_owner->toggleAlphanumericFromLangBar(); break;
-        case kMenuIdToggleFullWidth:  m_owner->toggleFullWidthFromLangBar(); break;
-        case kMenuIdToggleSimplified: m_owner->toggleSimplifiedFromLangBar(); break;
-        case kMenuIdOpenSymbols:
-            if (m_owner->isSymbolPickerAvailable()) {
-                m_owner->openSymbolPopupFromLangBar();
-            }
-            break;
-        case kMenuIdOpenPunctKeyboard:
-            if (m_owner->isPunctuationKeyboardAvailable()) {
-                m_owner->openPunctuationKeyboardFromLangBar();
-            }
-            break;
-        case kMenuIdOpenGeneric:        m_owner->launchPreferencesApp(L"/generic"); break;
-        case kMenuIdOpenPhraseEditor:   m_owner->launchPreferencesApp(L"/phrases"); break;
-        case kMenuIdCheckUpdates:       m_owner->launchPreferencesApp(L"/update"); break;
-        case kMenuIdOpenPreferences:    m_owner->launchPreferencesApp(L""); break;
-        case kMenuIdToggleFloatingBar:  m_owner->toggleFloatingBarVisibilityFromUi(); break;
-        case kMenuIdToggleMiniMode:     m_owner->toggleFloatingBarMiniModeFromUi(); break;
-        default: break;
-    }
-    return S_OK;
+    return m_owner->executePopupMenuCommand(wID);
 }
 
 HICON KeyKeyLangBarButton::CreateModeGlyphIcon(const std::wstring& glyph, bool lightTaskbar) {

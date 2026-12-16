@@ -20,11 +20,14 @@
 #include "../WindowsModern/TSF/LangBarButton.h"
 #include "../WindowsModern/TSF/UIElement.h"
 #include "../WindowsModern/TSF/ThemeHelper.h"
+#include "../WindowsModern/TSF/UiHostClient.h"
 
+#include <aclapi.h>
 #include <msctf.h>
 #include <ctffunc.h>
 #include <inputscope.h>
 #include <olectl.h>
+#include <sddl.h>
 #include <wincodec.h>
 
 #include <algorithm>
@@ -895,6 +898,7 @@ class MockThreadMgr final
     , public ITfUIElementMgr {
 public:
     DWORD activeFlags = 0;
+    bool disableLangBarItemMgr = false;
     int threadMgrSinkCount = 0;
     int threadFocusSinkCount = 0;
     int activeProfileSinkCount = 0;
@@ -938,7 +942,7 @@ public:
             *ppv = static_cast<ITfSource*>(this);
         } else if (IsEqualIID(riid, IID_ITfKeystrokeMgr)) {
             *ppv = static_cast<ITfKeystrokeMgr*>(this);
-        } else if (IsEqualIID(riid, IID_ITfLangBarItemMgr)) {
+        } else if (!disableLangBarItemMgr && IsEqualIID(riid, IID_ITfLangBarItemMgr)) {
             *ppv = static_cast<ITfLangBarItemMgr*>(this);
         } else if (IsEqualIID(riid, IID_ITfUIElementMgr)) {
             *ppv = static_cast<ITfUIElementMgr*>(this);
@@ -1637,9 +1641,558 @@ void DumpNativeTsfUiAuditPngs(const std::filesystem::path& auditDir,
     wic->Release();
 }
 
+bool IsCurrentProcessTokenLpac() {
+    HANDLE hTok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok) || !hTok) {
+        return false;
+    }
+    DWORD isAc = 0;
+    DWORD cb = 0;
+    const bool okAc = GetTokenInformation(hTok, TokenIsAppContainer, &isAc, sizeof(isAc), &cb) && isAc != 0;
+
+    // On Windows 10/11, NtQueryInformationToken(TokenIsLessPrivilegedAppContainer) returns
+    // STATUS_INVALID_INFO_CLASS; the kernel identifies LPAC tokens via TokenSecurityAttributes
+    // containing WIN://NOALLAPPPKG == 1 (UINT64).
+    bool okLpac = false;
+    DWORD secBytes = 0;
+    GetTokenInformation(hTok, TokenSecurityAttributes, nullptr, 0, &secBytes);
+    if (secBytes > 0) {
+        std::vector<uint8_t> secBuf(secBytes);
+        if (GetTokenInformation(hTok, TokenSecurityAttributes, secBuf.data(), secBytes, &secBytes)) {
+            struct KkUnicodeString {
+                USHORT Length;
+                USHORT MaximumLength;
+                PWSTR Buffer;
+            };
+            struct KkTokenSecurityAttributeV1 {
+                KkUnicodeString Name;
+                USHORT ValueType;
+                USHORT Reserved;
+                ULONG Flags;
+                ULONG ValueCount;
+                union {
+                    PLONG64 pInt64;
+                    PULONG64 pUint64;
+                    void* pRaw;
+                } Values;
+            };
+            struct KkTokenSecurityAttributesInfo {
+                USHORT Version;
+                USHORT Reserved;
+                ULONG AttributeCount;
+                KkTokenSecurityAttributeV1* pAttributeV1;
+            };
+            const auto* info = reinterpret_cast<const KkTokenSecurityAttributesInfo*>(secBuf.data());
+            if (info->Version == 1 && info->pAttributeV1) {
+                for (ULONG i = 0; i < info->AttributeCount; ++i) {
+                    const auto& attr = info->pAttributeV1[i];
+                    if (attr.Name.Buffer && attr.Name.Length > 0) {
+                        std::wstring attrName(attr.Name.Buffer, attr.Name.Length / sizeof(wchar_t));
+                        if (_wcsicmp(attrName.c_str(), L"WIN://NOALLAPPPKG") == 0) {
+                            if ((attr.ValueType == 2 /* UINT64 */ || attr.ValueType == 1 /* INT64 */) &&
+                                attr.ValueCount >= 1 && attr.Values.pUint64 && attr.Values.pUint64[0] != 0) {
+                                okLpac = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CloseHandle(hTok);
+    return okAc && okLpac;
+}
+
+bool CaptureWindowOpaqueRatio(HWND hwnd, COLORREF forbiddenBg, double& outNonZeroRatio, double& outNonBgRatio) {
+    outNonZeroRatio = 0.0;
+    outNonBgRatio = 0.0;
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    RECT rc = {};
+    if (!GetWindowRect(hwnd, &rc)) return false;
+    int w = rc.right - rc.left;
+    int h = rc.bottom - rc.top;
+    if (w <= 8 || h <= 8) return false;
+
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC hdcScreen = GetDC(nullptr);
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    void* bits = nullptr;
+    HBITMAP hbm = hdcMem ? CreateDIBSection(hdcMem, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (!hdcMem || !hbm || !bits) {
+        if (hbm) DeleteObject(hbm);
+        if (hdcMem) DeleteDC(hdcMem);
+        if (hdcScreen) ReleaseDC(nullptr, hdcScreen);
+        return false;
+    }
+    std::memset(bits, 0, static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    HGDIOBJ oldObj = SelectObject(hdcMem, hbm);
+    BOOL printed = PrintWindow(hwnd, hdcMem, 2 /* PW_RENDERFULLCONTENT */);
+    if (!printed) {
+        printed = PrintWindow(hwnd, hdcMem, 0);
+    }
+    SelectObject(hdcMem, oldObj);
+
+    const uint32_t* px = static_cast<const uint32_t*>(bits);
+    const uint8_t bgR = GetRValue(forbiddenBg);
+    const uint8_t bgG = GetGValue(forbiddenBg);
+    const uint8_t bgB = GetBValue(forbiddenBg);
+    size_t total = 0;
+    size_t nonZero = 0;
+    size_t nonBg = 0;
+    for (int y = 4; y < h - 4; ++y) {
+        for (int x = 4; x < w - 4; ++x) {
+            uint32_t v = px[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)];
+            uint8_t b = static_cast<uint8_t>(v & 0xFFu);
+            uint8_t g = static_cast<uint8_t>((v >> 8) & 0xFFu);
+            uint8_t r = static_cast<uint8_t>((v >> 16) & 0xFFu);
+            ++total;
+            if ((v & 0x00FFFFFFu) != 0) {
+                ++nonZero;
+            }
+            if (r != bgR || g != bgG || b != bgB) {
+                ++nonBg;
+            }
+        }
+    }
+    DeleteObject(hbm);
+    DeleteDC(hdcMem);
+    if (hdcScreen) ReleaseDC(nullptr, hdcScreen);
+    if (!printed || total == 0) return false;
+    outNonZeroRatio = static_cast<double>(nonZero) / static_cast<double>(total);
+    outNonBgRatio = static_cast<double>(nonBg) / static_cast<double>(total);
+    return true;
+}
+
+bool CaptureWindowPrintClientOpaque(HWND hwnd,
+                                    COLORREF sentinelBg,
+                                    double& outNonZeroRatio,
+                                    double& outNonSentinelRatio,
+                                    size_t& outDistinctColors) {
+    outNonZeroRatio = 0.0;
+    outNonSentinelRatio = 0.0;
+    outDistinctColors = 0;
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    RECT rc = {};
+    if (!GetClientRect(hwnd, &rc)) return false;
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    if (w <= 8 || h <= 8) return false;
+
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC hdcScreen = GetDC(nullptr);
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    void* bits = nullptr;
+    HBITMAP hbm = hdcMem ? CreateDIBSection(hdcMem, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (!hdcMem || !hbm || !bits) {
+        if (hbm) DeleteObject(hbm);
+        if (hdcMem) DeleteDC(hdcMem);
+        if (hdcScreen) ReleaseDC(nullptr, hdcScreen);
+        return false;
+    }
+
+    const uint32_t sentinelBgr =
+        static_cast<uint32_t>(GetBValue(sentinelBg)) |
+        (static_cast<uint32_t>(GetGValue(sentinelBg)) << 8) |
+        (static_cast<uint32_t>(GetRValue(sentinelBg)) << 16) |
+        0xFF000000u;
+    uint32_t* px = static_cast<uint32_t*>(bits);
+    const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    for (size_t i = 0; i < pixelCount; ++i) {
+        px[i] = sentinelBgr;
+    }
+
+    HGDIOBJ oldObj = SelectObject(hdcMem, hbm);
+    SendMessageW(hwnd, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(hdcMem), PRF_CLIENT);
+    SelectObject(hdcMem, oldObj);
+
+    size_t total = 0;
+    size_t nonZero = 0;
+    size_t nonSentinel = 0;
+    std::set<uint32_t> distinctRgb;
+    for (int y = 2; y < h - 2; ++y) {
+        for (int x = 2; x < w - 2; ++x) {
+            const uint32_t rgb = px[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] & 0x00FFFFFFu;
+            ++total;
+            if (rgb != 0) ++nonZero;
+            if (rgb != (sentinelBgr & 0x00FFFFFFu)) ++nonSentinel;
+            if (distinctRgb.size() < 64) distinctRgb.insert(rgb);
+        }
+    }
+
+    DeleteObject(hbm);
+    DeleteDC(hdcMem);
+    if (hdcScreen) ReleaseDC(nullptr, hdcScreen);
+    if (total == 0) return false;
+    outNonZeroRatio = static_cast<double>(nonZero) / static_cast<double>(total);
+    outNonSentinelRatio = static_cast<double>(nonSentinel) / static_cast<double>(total);
+    outDistinctColors = distinctRgb.size();
+    return true;
+}
+
+int RunLpacD2DChild(int anchorX, int anchorY) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    int exitCode = 0;
+    if (!IsCurrentProcessTokenLpac() || IsCurrentProcessExactMediumIntegrity()) {
+        CoUninitialize();
+        return 11;
+    }
+
+    CandidateWindow cw;
+    if (!cw.ensureCreated(GetModuleHandleW(nullptr), nullptr)) {
+        CoUninitialize();
+        return 12;
+    }
+    CandidateWindowData data;
+    data.candidates = {L"\u4F60", L"\u674E", L"\u7406", L"\u91CC", L"\u79AE"};
+    data.selectionKeys = {L'1', L'2', L'3', L'4', L'5'};
+    data.highlightedIndex = 0;
+    data.currentPage = 0;
+    data.pageCount = 1;
+    data.horizontal = false;
+    data.fontSizePt = 14;
+    data.themeMode = "Light";
+    RECT caret = {anchorX, anchorY, anchorX + 2, anchorY + 24};
+    cw.updateAndShow(data, caret);
+    if (cw.hwnd()) {
+        UpdateWindow(cw.hwnd());
+    }
+    MSG msg = {};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    if (!cw.isVisible() || !cw.hasRenderTargetForTest()) {
+        exitCode = 13;
+    } else {
+        double pcNonZero = 0.0;
+        double pcNonSentinel = 0.0;
+        size_t distinctColors = 0;
+        if (!CaptureWindowPrintClientOpaque(cw.hwnd(), RGB(0, 103, 192),
+                                            pcNonZero, pcNonSentinel, distinctColors) ||
+            pcNonZero < 0.95 || pcNonSentinel < 0.95 || distinctColors < 8) {
+            exitCode = 14;
+        } else {
+            const DWORD cloaked = GetWindowCloakedStateSafe(cw.hwnd());
+            if (cloaked == 0) {
+                double pwNonZero = 0.0;
+                double pwNonBg = 0.0;
+                if (!CaptureWindowOpaqueRatio(cw.hwnd(), RGB(0, 103, 192), pwNonZero, pwNonBg) ||
+                    pwNonZero < 0.90 || pwNonBg < 0.90) {
+                    exitCode = 15;
+                }
+            } else if (!IsPopupRestrictedOrSelfCloaked(cw.hwnd())) {
+                exitCode = 16;
+            }
+        }
+    }
+
+    cw.destroy();
+    EvictSharedDirect2DFactories();
+    CoUninitialize();
+    return exitCode;
+}
+
+int RunLpacUiHostChild(const std::wstring& testClass, int anchorX, int anchorY) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (!IsCurrentProcessTokenLpac()) {
+        CoUninitialize();
+        return 21;
+    }
+
+    UiHostClient::SetHostWindowClassOverrideForTest(testClass.c_str());
+    int clickedIndex = -1;
+    UiHostClient client;
+    if (!client.ensureCallbackWindow(GetModuleHandleW(nullptr),
+                                     [&](UiHostCallbackType type, LPARAM lp) {
+                                         if (type == UiHostCallbackType::CandidateClick) {
+                                             clickedIndex = static_cast<int>(lp);
+                                         }
+                                     })) {
+        CoUninitialize();
+        return 22;
+    }
+
+    if (!client.isHostAvailable()) {
+        client.destroy();
+        CoUninitialize();
+        return 23;
+    }
+
+    CandidateWindowData data;
+    data.candidates = {L"\u4F60", L"\u674E", L"\u7406"};
+    data.selectionKeys = {L'1', L'2', L'3'};
+    data.highlightedIndex = 0;
+    data.currentPage = 0;
+    data.pageCount = 1;
+    data.horizontal = false;
+    data.fontSizePt = 14;
+    data.themeMode = "Light";
+    RECT caret = {anchorX, anchorY, anchorX + 2, anchorY + 24};
+    if (!client.sendUpdateCandidate(data, caret, false)) {
+        client.destroy();
+        CoUninitialize();
+        return 24;
+    }
+
+    const ULONGLONG deadline = GetTickCount64() + 10000ULL;
+    while (clickedIndex < 0 && GetTickCount64() < deadline) {
+        MSG msg = {};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (clickedIndex < 0) {
+            Sleep(15);
+        }
+    }
+
+    client.sendHideAll();
+    client.destroy();
+    CoUninitialize();
+    return (clickedIndex == 1) ? 0 : (clickedIndex < 0 ? 25 : 26);
+}
+
+bool GrantLpacReadExecuteAcl(const std::wstring& path) {
+    PSID sidAc = nullptr;
+    PSID sidLpac = nullptr;
+    if (!ConvertStringSidToSidW(L"S-1-15-2-1", &sidAc) || !ConvertStringSidToSidW(L"S-1-15-2-2", &sidLpac)) {
+        if (sidAc) LocalFree(sidAc);
+        if (sidLpac) LocalFree(sidLpac);
+        return false;
+    }
+
+    PACL oldDacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    DWORD rc = GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                     nullptr, nullptr, &oldDacl, nullptr, &sd);
+    bool ok = false;
+    if (rc == ERROR_SUCCESS) {
+        EXPLICIT_ACCESS_W ea[2] = {};
+        for (int i = 0; i < 2; ++i) {
+            ea[i].grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
+            ea[i].grfAccessMode = GRANT_ACCESS;
+            ea[i].grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+            ea[i].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+            ea[i].Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+            ea[i].Trustee.ptstrName = reinterpret_cast<LPWSTR>(i == 0 ? sidAc : sidLpac);
+        }
+        PACL newDacl = nullptr;
+        if (SetEntriesInAclW(2, ea, oldDacl, &newDacl) == ERROR_SUCCESS && newDacl) {
+            ok = (SetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+                                        DACL_SECURITY_INFORMATION, nullptr, nullptr, newDacl, nullptr) == ERROR_SUCCESS);
+            LocalFree(newDacl);
+        }
+        if (sd) LocalFree(sd);
+    }
+    LocalFree(sidAc);
+    LocalFree(sidLpac);
+    return ok;
+}
+
+struct LpacProcessGuard {
+    PROCESS_INFORMATION pi = {};
+    std::wstring profileName;
+    PSID appContainerSid = nullptr;
+    bool launched = false;
+
+    void closeHandles() {
+        if (pi.hThread) { CloseHandle(pi.hThread); pi.hThread = nullptr; }
+        if (pi.hProcess) { CloseHandle(pi.hProcess); pi.hProcess = nullptr; }
+    }
+    void cleanupProfile() {
+        if (appContainerSid) { FreeSid(appContainerSid); appContainerSid = nullptr; }
+        if (!profileName.empty()) {
+            HMODULE hUserEnv = LoadLibraryW(L"userenv.dll");
+            if (hUserEnv) {
+                using DeleteProfileFn = HRESULT(WINAPI*)(PCWSTR);
+                auto pDelete = reinterpret_cast<DeleteProfileFn>(GetProcAddress(hUserEnv, "DeleteAppContainerProfile"));
+                if (pDelete) {
+                    (void)pDelete(profileName.c_str());
+                }
+                FreeLibrary(hUserEnv);
+            }
+            profileName.clear();
+        }
+    }
+    ~LpacProcessGuard() {
+        closeHandles();
+        cleanupProfile();
+    }
+};
+
+bool SpawnLpacChildProcess(const std::wstring& exePath,
+                           const std::wstring& cmdArgs,
+                           const std::wstring& profileName,
+                           LpacProcessGuard& outGuard,
+                           bool withBaselineLpacUiCaps = false) {
+    HMODULE hUserEnv = LoadLibraryW(L"userenv.dll");
+    if (!hUserEnv) return false;
+    using CreateProfileFn = HRESULT(WINAPI*)(PCWSTR, PCWSTR, PCWSTR, PSID_AND_ATTRIBUTES, DWORD, PSID*);
+    using DeriveSidFn = HRESULT(WINAPI*)(PCWSTR, PSID*);
+    auto pCreate = reinterpret_cast<CreateProfileFn>(GetProcAddress(hUserEnv, "CreateAppContainerProfile"));
+    auto pDerive = reinterpret_cast<DeriveSidFn>(GetProcAddress(hUserEnv, "DeriveAppContainerSidFromAppContainerName"));
+    if (!pCreate || !pDerive) {
+        FreeLibrary(hUserEnv);
+        return false;
+    }
+
+    PSID acSid = nullptr;
+    HRESULT hr = pCreate(profileName.c_str(), L"KeyKeyWin LPAC Test", L"KeyKeyWin LPAC Test",
+                         nullptr, 0, &acSid);
+    if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
+        hr = pDerive(profileName.c_str(), &acSid);
+    }
+    FreeLibrary(hUserEnv);
+    if (FAILED(hr) || !acSid) {
+        return false;
+    }
+    outGuard.profileName = profileName;
+    outGuard.appContainerSid = acSid;
+
+    std::vector<SID_AND_ATTRIBUTES> capEntries;
+    std::vector<std::pair<PSID*, DWORD>> capAllocations;
+    auto freeDerivedSids = [&]() {
+        for (auto& pair : capAllocations) {
+            if (pair.first) {
+                for (DWORD i = 0; i < pair.second; ++i) {
+                    if (pair.first[i]) LocalFree(pair.first[i]);
+                }
+                LocalFree(pair.first);
+            }
+        }
+        capAllocations.clear();
+        capEntries.clear();
+    };
+    if (withBaselineLpacUiCaps) {
+        HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
+        using DeriveCapFn = BOOL(WINAPI*)(LPCWSTR, PSID**, DWORD*, PSID**, DWORD*);
+        auto pDeriveCap = hKernelBase
+            ? reinterpret_cast<DeriveCapFn>(GetProcAddress(hKernelBase, "DeriveCapabilitySidsFromName"))
+            : nullptr;
+        if (pDeriveCap) {
+            const wchar_t* kUiCaps[] = {L"registryRead", L"lpacFonts", L"lpacCom", L"lpacAppExperience"};
+            for (const wchar_t* capName : kUiCaps) {
+                PSID* grpSids = nullptr;
+                DWORD grpCnt = 0;
+                PSID* capSids = nullptr;
+                DWORD capCnt = 0;
+                if (pDeriveCap(capName, &grpSids, &grpCnt, &capSids, &capCnt)) {
+                    if (grpSids) {
+                        capAllocations.push_back({grpSids, grpCnt});
+                    }
+                    if (capSids) {
+                        capAllocations.push_back({capSids, capCnt});
+                        for (DWORD i = 0; i < capCnt; ++i) {
+                            if (capSids[i]) {
+                                SID_AND_ATTRIBUTES sa = {};
+                                sa.Sid = capSids[i];
+                                sa.Attributes = SE_GROUP_ENABLED;
+                                capEntries.push_back(sa);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    SIZE_T attrSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &attrSize);
+    std::vector<uint8_t> attrBuf(attrSize);
+    auto* attrList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+    if (!InitializeProcThreadAttributeList(attrList, 2, 0, &attrSize)) {
+        freeDerivedSids();
+        return false;
+    }
+
+    SECURITY_CAPABILITIES secCaps = {};
+    secCaps.AppContainerSid = acSid;
+    secCaps.Capabilities = capEntries.empty() ? nullptr : capEntries.data();
+    secCaps.CapabilityCount = static_cast<DWORD>(capEntries.size());
+    DWORD lpacPolicy = 1; // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_POLICY_BLOCK
+    constexpr DWORD_PTR kAttrSecCaps = 0x00020009;       // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
+    constexpr DWORD_PTR kAttrAllAppPkgPolicy = 0x0002000F; // PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY
+
+    bool attrsOk = UpdateProcThreadAttribute(attrList, 0, kAttrSecCaps, &secCaps, sizeof(secCaps), nullptr, nullptr) &&
+                   UpdateProcThreadAttribute(attrList, 0, kAttrAllAppPkgPolicy, &lpacPolicy, sizeof(lpacPolicy), nullptr, nullptr);
+    if (!attrsOk) {
+        DeleteProcThreadAttributeList(attrList);
+        freeDerivedSids();
+        return false;
+    }
+
+    STARTUPINFOEXW siex = {};
+    siex.StartupInfo.cb = sizeof(siex);
+    siex.lpAttributeList = attrList;
+    std::wstring fullCmd = L"\"" + exePath + L"\" " + cmdArgs;
+    std::vector<wchar_t> cmdMut(fullCmd.begin(), fullCmd.end());
+    cmdMut.push_back(L'\0');
+
+    BOOL created = CreateProcessW(
+        exePath.c_str(),
+        cmdMut.data(),
+        nullptr,
+        nullptr,
+        FALSE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+        nullptr,
+        nullptr,
+        &siex.StartupInfo,
+        &outGuard.pi);
+    DeleteProcThreadAttributeList(attrList);
+    freeDerivedSids();
+    outGuard.launched = (created != FALSE);
+    return outGuard.launched;
+}
+
+HWND FindVisibleWindowByClassAndPid(const wchar_t* className, DWORD targetPid) {
+    struct SearchCtx {
+        const wchar_t* cls;
+        DWORD pid;
+        HWND found;
+    } ctx = {className, targetPid, nullptr};
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<SearchCtx*>(lp);
+        if (!IsWindowVisible(hwnd)) return TRUE;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid != c->pid) return TRUE;
+        wchar_t clsBuf[128] = {};
+        if (GetClassNameW(hwnd, clsBuf, ARRAYSIZE(clsBuf)) > 0 && wcscmp(clsBuf, c->cls) == 0) {
+            c->found = hwnd;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.found;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc >= 4 && std::string(argv[1]) == "--lpac-d2d-child") {
+        return RunLpacD2DChild(std::atoi(argv[2]), std::atoi(argv[3]));
+    }
+    if (argc >= 5 && std::string(argv[1]) == "--lpac-uihost-child") {
+        std::wstring testClass = KeyKeyEngineRuntime::Utf8ToWide(argv[2]);
+        return RunLpacUiHostChild(testClass, std::atoi(argv[3]), std::atoi(argv[4]));
+    }
     if (argc < 3) {
         std::cerr << "Usage: KeyKeyTsfTests <path_to_KeyKeyTSF_dll> <cooked_data_dir> [--dump-ui-audit <out_dir>]" << std::endl;
         return 1;
@@ -1987,6 +2540,7 @@ int main(int argc, char* argv[]) {
         const RECT& lastCandRect = cw.itemRects().back();
         LPARAM candClickPt = MAKELPARAM((lastCandRect.left + lastCandRect.right) / 2,
                                         (lastCandRect.top + lastCandRect.bottom) / 2);
+        SendMessageW(cw.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, candClickPt);
         SendMessageW(cw.hwnd(), WM_LBUTTONUP, 0, candClickPt);
         Expect(clickedCandIdx == 8, "Wrapped horizontal candidate on trailing row is mouse-clickable");
         cw.destroy();
@@ -4831,21 +5385,27 @@ int main(int argc, char* argv[]) {
                 Expect(DllCanUnloadNow() == S_FALSE,
                        "Section 16c: DllCanUnloadNow returns S_FALSE while deactivated service is still referenced");
 
-                HANDLE hEvict = CreateEventW(nullptr, TRUE, TRUE, KeyKeyEngineRuntime::kRuntimeEvictEventName);
-                Expect(hEvict != nullptr, "Section 16c: Created signaled Local\\KeyKeyWin_EvictRuntimeEvent");
+                std::wstring evictName16c = L"Local\\KeyKeyWin_EvictTest_" + std::to_wstring(GetCurrentProcessId()) + L"_16c";
+                SetEnvironmentVariableW(L"KEYKEYWIN_EVICT_EVENT_NAME", evictName16c.c_str());
+                HANDLE hEvict = CreateEventW(nullptr, TRUE, TRUE, evictName16c.c_str());
+                if (hEvict) {
+                    SetEvent(hEvict);
+                }
+                Expect(hEvict != nullptr, "Section 16c: Created isolated signaled eviction event");
                 Expect(DllCanUnloadNow() == S_FALSE,
                        "Section 16c: DllCanUnloadNow returns S_FALSE when DllRefCount > 0 while evicting warm cache on signaled event");
 
                 std::error_code delEc;
                 bool removed = std::filesystem::remove(dstKlm, delEc);
                 Expect(removed && !delEc && !std::filesystem::exists(dstKlm),
-                       "Section 16c: Signaled Local\\KeyKeyWin_EvictRuntimeEvent + DllCanUnloadNow unmaps KeyKeyLexicon.klm immediately even for an already-inactive referenced host");
+                       "Section 16c: Signaled eviction event + DllCanUnloadNow unmaps KeyKeyLexicon.klm immediately even for an already-inactive referenced host");
 
                 fastSvc->Release();
                 if (hEvict) {
                     ResetEvent(hEvict);
                     CloseHandle(hEvict);
                 }
+                SetEnvironmentVariableW(L"KEYKEYWIN_EVICT_EVENT_NAME", nullptr);
 
                 // Also verify DllCanUnloadNow() returns S_OK once all COM refs are released
                 Expect(DllCanUnloadNow() == S_OK,
@@ -5676,6 +6236,1061 @@ int main(int argc, char* argv[]) {
                     DestroyWindow(childEditA);
                     DestroyWindow(hostFrameA);
                     DestroyWindow(hostFrameB);
+                }
+
+                // 18e. Real Windows 11 TokenIsLPAC=1 Direct2D Opaque Rendering, KeyKeyUIHost.exe End-to-End IPC,
+                //      and C++ DEFERRED.md Regressions (Press-Guard, Spoofed HideSiblingBar, ThreadFocusLoss).
+                {
+                    wchar_t selfPathBuf[MAX_PATH * 4] = {};
+                    DWORD selfLen = GetModuleFileNameW(nullptr, selfPathBuf, ARRAYSIZE(selfPathBuf));
+                    std::filesystem::path selfExePath(selfPathBuf, selfPathBuf + selfLen);
+                    std::filesystem::path selfDir = selfExePath.parent_path();
+
+                    // Prepare isolated %TEMP% directory with S-1-15-2-1 + S-1-15-2-2 RX ACLs so real TokenIsLPAC=1
+                    // child processes can load and execute KeyKeyTsfTests.exe cleanly.
+                    std::filesystem::path lpacTempDir = std::filesystem::temp_directory_path() /
+                        ("kk_lpac_test_" + std::to_string(GetCurrentProcessId()) + "_" + std::to_string(GetTickCount64()));
+                    std::error_code lpacEc;
+                    std::filesystem::remove_all(lpacTempDir, lpacEc);
+                    std::filesystem::create_directories(lpacTempDir, lpacEc);
+                    std::filesystem::path lpacExePath = lpacTempDir / selfExePath.filename();
+                    bool lpacStaged = GrantLpacReadExecuteAcl(lpacTempDir.wstring()) &&
+                                      std::filesystem::copy_file(selfExePath, lpacExePath,
+                                                                 std::filesystem::copy_options::overwrite_existing, lpacEc) &&
+                                      GrantLpacReadExecuteAcl(lpacExePath.wstring());
+                    Expect(lpacStaged, "Section 18e: Staged LPAC-readable test binary with S-1-15-2-1 and S-1-15-2-2 RX ACLs");
+
+                    // Create a solid blue RGB(0,103,192) background window at (160, 160) for live composited checks.
+                    WNDCLASSEXW bgWc = {};
+                    bgWc.cbSize = sizeof(bgWc);
+                    bgWc.hInstance = GetModuleHandleW(nullptr);
+                    bgWc.lpszClassName = L"KeyKeyWin.Test.SolidBlueBg";
+                    HBRUSH hBlueBrush = CreateSolidBrush(RGB(0, 103, 192));
+                    bgWc.hbrBackground = hBlueBrush;
+                    bgWc.lpfnWndProc = DefWindowProcW;
+                    RegisterClassExW(&bgWc);
+                    HWND bgHwnd = CreateWindowExW(
+                        WS_EX_TOOLWINDOW, bgWc.lpszClassName, L"BlueBg",
+                        WS_POPUP | WS_VISIBLE,
+                        140, 140, 420, 320, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+                    if (bgHwnd) {
+                        UpdateWindow(bgHwnd);
+                    }
+
+                    // 18e-1: Real TokenIsLPAC=1 child process (with Windows 11 LPAC UI baseline caps matching SearchHost)
+                    // renders CandidateWindow opaquely via ID2D1DCRenderTarget + DIB + BitBlt
+                    if (lpacStaged) {
+                        LpacProcessGuard d2dGuard;
+                        std::wstring profileA = L"KeyKeyWin.LpacD2DTest." + std::to_wstring(GetCurrentProcessId());
+                        bool spawned = SpawnLpacChildProcess(lpacExePath.wstring(), L"--lpac-d2d-child 180 180", profileA, d2dGuard, true);
+                        Expect(spawned, "Section 18e-1: Spawned real TokenIsLPAC=1 child process for Direct2D DC render verification");
+                        if (spawned) {
+                            DWORD waitRc = WaitForSingleObject(d2dGuard.pi.hProcess, 15000);
+                            DWORD childCode = 999;
+                            if (waitRc == WAIT_OBJECT_0) {
+                                GetExitCodeProcess(d2dGuard.pi.hProcess, &childCode);
+                            } else {
+                                TerminateProcess(d2dGuard.pi.hProcess, 998);
+                            }
+                            Expect(waitRc == WAIT_OBJECT_0 && childCode == 0,
+                                   "Section 18e-1: Real TokenIsLPAC=1 CandidateWindow created D2D DC render target and painted >90% opaque non-blank pixels (exit=" +
+                                       std::to_string(childCode) + ")");
+                        }
+                    }
+
+                    // 18e-2: Real TokenIsLPAC=1 client -> Medium-IL KeyKeyUIHost.exe end-to-end IPC, Band=1 uncloaked render, click callback, and <500ms eviction
+                    std::filesystem::path uiHostExe = selfDir / L"KeyKeyUIHost.exe";
+                    if (!std::filesystem::exists(uiHostExe)) {
+                        std::filesystem::path altX64 = selfDir.parent_path() / L"build-x64" / L"KeyKeyUIHost.exe";
+                        if (std::filesystem::exists(altX64)) {
+                            uiHostExe = altX64;
+                        }
+                    }
+                    Expect(std::filesystem::exists(uiHostExe), "Section 18e-2: Located compiled KeyKeyUIHost.exe binary");
+                    if (lpacStaged && std::filesystem::exists(uiHostExe)) {
+                        const std::wstring suffix = std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+                        const std::wstring testClass = L"KeyKeyWin.UIHost.Test_" + suffix;
+                        const std::wstring testEvict = L"Local\\KeyKeyWin_TestEvict_" + suffix;
+
+                        // Create unique manual-reset eviction event with AU+AC SDDL before spawning KeyKeyUIHost.exe
+                        SECURITY_ATTRIBUTES evSa = {};
+                        evSa.nLength = sizeof(evSa);
+                        PSECURITY_DESCRIPTOR evSd = nullptr;
+                        HANDLE hTestEvict = nullptr;
+                        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                                L"D:(A;;GA;;;BA)(A;;GA;;;SY)(A;;0x00100002;;;AU)(A;;0x00100000;;;AC)",
+                                SDDL_REVISION_1, &evSd, nullptr)) {
+                            evSa.lpSecurityDescriptor = evSd;
+                            hTestEvict = CreateEventW(&evSa, TRUE, FALSE, testEvict.c_str());
+                            LocalFree(evSd);
+                        } else {
+                            hTestEvict = CreateEventW(nullptr, TRUE, FALSE, testEvict.c_str());
+                        }
+                        Expect(hTestEvict != nullptr, "Section 18e-2: Created isolated eviction event for KeyKeyUIHost test instance");
+
+                        std::wstring hostCmd = L"\"" + uiHostExe.wstring() + L"\" --test-class " + testClass +
+                                               L" --evict-event " + testEvict + L" --no-watchdog";
+                        std::vector<wchar_t> hostCmdMut(hostCmd.begin(), hostCmd.end());
+                        hostCmdMut.push_back(L'\0');
+                        STARTUPINFOW hostSi = {};
+                        hostSi.cb = sizeof(hostSi);
+                        PROCESS_INFORMATION hostPi = {};
+                        BOOL hostCreated = CreateProcessW(
+                            uiHostExe.wstring().c_str(), hostCmdMut.data(),
+                            nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                            nullptr, uiHostExe.parent_path().wstring().c_str(),
+                            &hostSi, &hostPi);
+                        Expect(hostCreated != FALSE, "Section 18e-2: Launched live Medium-IL KeyKeyUIHost.exe broker");
+
+                        if (hostCreated) {
+                            HWND hostIpcHwnd = nullptr;
+                            const ULONGLONG ipcDeadline = GetTickCount64() + 5000ULL;
+                            while (!hostIpcHwnd && GetTickCount64() < ipcDeadline) {
+                                hostIpcHwnd = FindWindowExW(HWND_MESSAGE, nullptr, testClass.c_str(), nullptr);
+                                if (!hostIpcHwnd) Sleep(15);
+                            }
+                            Expect(hostIpcHwnd != nullptr, "Section 18e-2: KeyKeyUIHost.exe created HWND_MESSAGE IPC listener");
+
+                            LpacProcessGuard ipcGuard;
+                            std::wstring profileB = L"KeyKeyWin.LpacUiHostTest." + std::to_wstring(GetCurrentProcessId());
+                            std::wstring ipcArgs = L"--lpac-uihost-child " + testClass + L" 180 180";
+                            bool ipcSpawned = hostIpcHwnd && SpawnLpacChildProcess(lpacExePath.wstring(), ipcArgs, profileB, ipcGuard, true);
+                            Expect(ipcSpawned, "Section 18e-2: Spawned real TokenIsLPAC=1 IPC client child");
+
+                            if (ipcSpawned) {
+                                HWND hostCandHwnd = nullptr;
+                                const ULONGLONG candDeadline = GetTickCount64() + 6000ULL;
+                                while (!hostCandHwnd && GetTickCount64() < candDeadline) {
+                                    hostCandHwnd = FindVisibleWindowByClassAndPid(L"KeyKeyWin.TSF.CandidateWindow", hostPi.dwProcessId);
+                                    if (!hostCandHwnd) Sleep(20);
+                                }
+                                Expect(hostCandHwnd != nullptr,
+                                       "Section 18e-2: Real LPAC WM_COPYDATA caused Medium-IL KeyKeyUIHost.exe to display CandidateWindow");
+
+                                if (hostCandHwnd) {
+                                    const DWORD hostBand = GetWindowBandSafe(hostCandHwnd);
+                                    const DWORD hostCloak = GetWindowCloakedStateSafe(hostCandHwnd);
+                                    double hostNonZero = 0.0;
+                                    double hostNonBg = 0.0;
+                                    bool capOk = CaptureWindowOpaqueRatio(hostCandHwnd, RGB(0, 103, 192), hostNonZero, hostNonBg);
+                                    Expect((hostBand == 0 || hostBand == kZbidDesktop) &&
+                                               hostCloak == 0 &&
+                                               capOk && hostNonZero >= 0.90 && hostNonBg >= 0.90,
+                                           "Section 18e-2: KeyKeyUIHost CandidateWindow is Band=1 (ZBID_DESKTOP), uncloaked (DWMWA_CLOAKED=0), and renders >90% opaque non-blue pixels");
+
+                                    // Click center of row 1 ("李") on KeyKeyUIHost's CandidateWindow and verify callback reaches LPAC child
+                                    RECT cRc = {};
+                                    GetClientRect(hostCandHwnd, &cRc);
+                                    LPARAM midRowLp = MAKELPARAM((cRc.right - cRc.left) / 2, (cRc.bottom - cRc.top) / 2);
+                                    SendMessageW(hostCandHwnd, WM_LBUTTONDOWN, MK_LBUTTON, midRowLp);
+                                    SendMessageW(hostCandHwnd, WM_LBUTTONUP, 0, midRowLp);
+                                }
+
+                                DWORD childWait = WaitForSingleObject(ipcGuard.pi.hProcess, 10000);
+                                DWORD childRc = 999;
+                                if (childWait == WAIT_OBJECT_0) {
+                                    GetExitCodeProcess(ipcGuard.pi.hProcess, &childRc);
+                                } else {
+                                    TerminateProcess(ipcGuard.pi.hProcess, 998);
+                                }
+                                Expect(childWait == WAIT_OBJECT_0 && childRc == 0,
+                                       "Section 18e-2: KeyKeyUIHost PostMessageW callback delivered clicked candidate index 1 back into real TokenIsLPAC=1 child (exit=" +
+                                           std::to_string(childRc) + ")");
+                            }
+
+                            // Verify PunctClosed ([X] button) & HostHidPopups (client takeover) callbacks end-to-end
+                            {
+                                UiHostClient::SetHostWindowClassOverrideForTest(testClass.c_str());
+                                int punctClosedCount = 0;
+                                int hostHidCount = 0;
+                                UiHostClient clientA;
+                                UiHostClient clientB;
+                                bool clientsReady =
+                                    clientA.ensureCallbackWindow(GetModuleHandleW(nullptr),
+                                                                 [&](UiHostCallbackType t, LPARAM) {
+                                                                     if (t == UiHostCallbackType::PunctClosed) ++punctClosedCount;
+                                                                     if (t == UiHostCallbackType::HostHidPopups) ++hostHidCount;
+                                                                 }) &&
+                                    clientB.ensureCallbackWindow(GetModuleHandleW(nullptr), nullptr);
+                                Expect(clientsReady, "Section 18e-2: Created local UiHostClient pair for PunctClosed/HostHidPopups check");
+                                if (clientsReady) {
+                                    clientA.sendShowPunctKeyboard(RECT{180, 180, 182, 204}, false, "Light", "zh_HK");
+                                    HWND hostPunctHwnd = nullptr;
+                                    const ULONGLONG pDeadline = GetTickCount64() + 3000ULL;
+                                    while (!hostPunctHwnd && GetTickCount64() < pDeadline) {
+                                        hostPunctHwnd = FindVisibleWindowByClassAndPid(
+                                            PunctuationKeyboardWindow::kWindowClassName, hostPi.dwProcessId);
+                                        if (!hostPunctHwnd) Sleep(15);
+                                    }
+                                    Expect(hostPunctHwnd != nullptr,
+                                           "Section 18e-2: KeyKeyUIHost displayed remote PunctuationKeyboardWindow");
+                                    if (hostPunctHwnd) {
+                                        // Temporarily enter PerMonitorV2 DPI context so GetDpiForWindow matches PerMonitorV2 KeyKeyUIHost.exe
+                                        using SetThreadDpiCtxFn = HANDLE(WINAPI*)(HANDLE);
+                                        HMODULE hU32Dpi = GetModuleHandleW(L"user32.dll");
+                                        auto pSetDpiCtx = hU32Dpi
+                                            ? reinterpret_cast<SetThreadDpiCtxFn>(GetProcAddress(hU32Dpi, "SetThreadDpiAwarenessContext"))
+                                            : nullptr;
+                                        HANDLE prevDpiCtx = pSetDpiCtx
+                                            ? pSetDpiCtx(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)))
+                                            : nullptr;
+                                        const UINT physDpi = GetWindowDpiSafe(hostPunctHwnd, POINT{182, 180}, true);
+                                        PunctuationKeyboardWindow pkRef;
+                                        int refW = 0, refH = 0;
+                                        pkRef.configureForRenderAudit("Light", "zh_HK", physDpi, refW, refH);
+                                        const RECT refClose = pkRef.closeRect();
+                                        LPARAM closeLp = MAKELPARAM((refClose.left + refClose.right) / 2,
+                                                                    (refClose.top + refClose.bottom) / 2);
+                                        SendMessageW(hostPunctHwnd, WM_LBUTTONDOWN, MK_LBUTTON, closeLp);
+                                        SendMessageW(hostPunctHwnd, WM_LBUTTONUP, 0, closeLp);
+                                        if (pSetDpiCtx && prevDpiCtx) {
+                                            pSetDpiCtx(prevDpiCtx);
+                                        }
+                                        const ULONGLONG cbDeadline = GetTickCount64() + 2000ULL;
+                                        while (punctClosedCount == 0 && GetTickCount64() < cbDeadline) {
+                                            MSG m = {};
+                                            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                                                TranslateMessage(&m);
+                                                DispatchMessageW(&m);
+                                            }
+                                            if (punctClosedCount == 0) Sleep(10);
+                                        }
+                                        Expect(punctClosedCount == 1,
+                                               "Section 18e-2: Clicking [X] on remote PunctuationKeyboardWindow delivers UiHostCallbackType::PunctClosed");
+                                    }
+
+                                    // Client B taking over active host must notify Client A with HostHidPopups
+                                    CandidateWindowData takeOverData;
+                                    takeOverData.candidates = {L"\u4F60"};
+                                    takeOverData.selectionKeys = {L'1'};
+                                    takeOverData.pageCount = 1;
+                                    clientB.sendUpdateCandidate(takeOverData, RECT{200, 200, 202, 224}, false);
+                                    const ULONGLONG hidDeadline = GetTickCount64() + 2000ULL;
+                                    while (hostHidCount == 0 && GetTickCount64() < hidDeadline) {
+                                        MSG m = {};
+                                        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                                            TranslateMessage(&m);
+                                            DispatchMessageW(&m);
+                                        }
+                                        if (hostHidCount == 0) Sleep(10);
+                                    }
+                                    Expect(hostHidCount >= 1,
+                                           "Section 18e-2: Client takeover on KeyKeyUIHost delivers UiHostCallbackType::HostHidPopups to prior client");
+                                    clientB.sendHideAll();
+                                }
+                                clientA.destroy();
+                                clientB.destroy();
+                                UiHostClient::SetHostWindowClassOverrideForTest(nullptr);
+                            }
+
+                            // Verify fast (<500 ms) eviction exit on named eviction event
+                            const ULONGLONG evictStart = GetTickCount64();
+                            if (hTestEvict) {
+                                SetEvent(hTestEvict);
+                            }
+                            DWORD hostWait = WaitForSingleObject(hostPi.hProcess, 1500);
+                            const ULONGLONG evictMs = GetTickCount64() - evictStart;
+                            DWORD hostExit = 999;
+                            if (hostWait == WAIT_OBJECT_0) {
+                                GetExitCodeProcess(hostPi.hProcess, &hostExit);
+                            } else {
+                                TerminateProcess(hostPi.hProcess, 998);
+                            }
+                            Expect(hostWait == WAIT_OBJECT_0 && hostExit == 0 && evictMs < 500ULL,
+                                   "Section 18e-2: KeyKeyUIHost.exe exited cleanly (exit=" + std::to_string(hostExit) +
+                                       ") in " + std::to_string(evictMs) + " ms (<500 ms) when eviction event fired");
+                            CloseHandle(hostPi.hThread);
+                            CloseHandle(hostPi.hProcess);
+                        }
+                        if (hTestEvict) {
+                            CloseHandle(hTestEvict);
+                        }
+                    }
+
+                    if (bgHwnd) DestroyWindow(bgHwnd);
+                    if (hBlueBrush) DeleteObject(hBlueBrush);
+                    UnregisterClassW(bgWc.lpszClassName, GetModuleHandleW(nullptr));
+                    std::filesystem::remove_all(lpacTempDir, lpacEc);
+
+                    // 18e-3: C++ DEFERRED.md regressions (stray WM_LBUTTONUP, spoofed kMsgHideSiblingBar, thread focus loss)
+                    {
+                        CandidateWindow cwStray;
+                        int strayClicks = 0;
+                        cwStray.ensureCreated(GetModuleHandleW(nullptr), nullptr);
+                        cwStray.setCallbacks([&](size_t) { ++strayClicks; }, nullptr);
+                        CandidateWindowData strayData;
+                        strayData.candidates = {L"\u4F60", L"\u674E"};
+                        strayData.selectionKeys = {L'1', L'2'};
+                        strayData.pageCount = 1;
+                        cwStray.updateAndShow(strayData, RECT{200, 200, 202, 224});
+                        if (!cwStray.itemRects().empty()) {
+                            RECT r0 = cwStray.itemRects()[0];
+                            LPARAM pt0 = MAKELPARAM((r0.left + r0.right) / 2, (r0.top + r0.bottom) / 2);
+                            SendMessageW(cwStray.hwnd(), WM_LBUTTONUP, 0, pt0);
+                            Expect(strayClicks == 0,
+                                   "Section 18e-3: Stray WM_LBUTTONUP without prior WM_LBUTTONDOWN does not select a candidate");
+                            SendMessageW(cwStray.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, pt0);
+                            SendMessageW(cwStray.hwnd(), WM_LBUTTONUP, 0, pt0);
+                            Expect(strayClicks == 1,
+                                   "Section 18e-3: Matched WM_LBUTTONDOWN + WM_LBUTTONUP selects candidate normally");
+                        } else {
+                            Expect(false, "Section 18e-3: Missing itemRects for stray click test");
+                        }
+                        cwStray.destroy();
+
+                        FloatingBarWindow fbSpoof;
+                        fbSpoof.ensureCreated(GetModuleHandleW(nullptr), nullptr);
+                        fbSpoof.setForegroundOverrideForTest(1);
+                        FloatingBarState fbSt;
+                        fbSt.imDisplayName = L"\u7CB5\u62FC";
+                        fbSt.badgeGlyph = L"\u7CB5";
+                        fbSpoof.show(fbSt, 240, 240);
+                        SendMessageW(fbSpoof.hwnd(), FloatingBarWindow::kMsgHideSiblingBar, 0, 0);
+                        SendMessageW(fbSpoof.hwnd(), FloatingBarWindow::kMsgHideSiblingBar,
+                                     static_cast<WPARAM>(GetCurrentProcessId()), 0);
+                        SendMessageW(fbSpoof.hwnd(), FloatingBarWindow::kMsgHideSiblingBar,
+                                     static_cast<WPARAM>(GetCurrentProcessId() + 99999u), 0);
+                        Expect(fbSpoof.isVisible(),
+                               "Section 18e-3: Spoofed kMsgHideSiblingBar broadcasts cannot hide foreground FloatingBarWindow");
+                        fbSpoof.destroy();
+
+                        MockThreadMgr focusTm;
+                        MockEditableTfContext focusCtx;
+                        focusCtx.backend.provideActiveView = true;
+                        focusCtx.backend.layoutRect = RECT{220, 220, 222, 244};
+                        focusCtx.backend.blockSyncAndQueueAsync = true;
+                        MockSingleContextDocMgr focusDoc(&focusCtx);
+                        focusTm.focusedDocMgr = &focusDoc;
+
+                        auto* focusSvc = new KeyKeyTextService();
+                        Expect(SUCCEEDED(focusSvc->ActivateEx(&focusTm, 1, 0)),
+                               "Section 18e-3: ActivateEx succeeds for thread-focus async guard test");
+                        focusSvc->selectInputMethodFromLangBar("SmartCantonese");
+                        if (auto* fSess = focusSvc->engineSessionForTest()) {
+                            KeyKeyStepResult st = fSess->handleOVKey('n', 0);
+                            Expect(focusSvc->applyStepResultForTest(&focusCtx, st) == TF_S_ASYNC &&
+                                       focusCtx.backend.queuedAsyncSessions.size() == 1,
+                                   "Section 18e-3: Queued async candidate presentation step");
+                            Expect(focusTm.threadFocusSink != nullptr &&
+                                       SUCCEEDED(focusTm.threadFocusSink->OnKillThreadFocus()) &&
+                                       focusSvc->hasThreadFocusLossForTest(),
+                                   "Section 18e-3: OnKillThreadFocus marks m_hasThreadFocusLoss=true");
+                            Expect(SUCCEEDED(focusCtx.backend.drainOldestAsyncSession()) &&
+                                       !focusSvc->candidateWindowForTest().isVisible(),
+                                   "Section 18e-3: Drained async edit session does not re-show CandidateWindow while thread focus is lost");
+                            Expect(SUCCEEDED(focusTm.threadFocusSink->OnSetThreadFocus()) &&
+                                       !focusSvc->hasThreadFocusLossForTest(),
+                                   "Section 18e-3: OnSetThreadFocus clears m_hasThreadFocusLoss");
+                        } else {
+                            Expect(false, "Section 18e-3: Missing engine session for thread-focus guard test");
+                        }
+                        focusTm.focusedDocMgr = nullptr;
+                        focusSvc->Deactivate();
+                        focusSvc->Release();
+
+                        // Integrity-level helper check & local PunctuationKeyboardWindow [X] close callback
+                        Expect(GetCurrentProcessIntegrityRid() >= SECURITY_MANDATORY_MEDIUM_RID &&
+                                   (IsCurrentProcessExactMediumIntegrity() != IsCurrentProcessHighOrAboveIntegrity()),
+                               "Section 18e-3: Integrity helpers distinguish exact Medium-IL from High/System-IL cleanly");
+                        PunctuationKeyboardWindow pkClose;
+                        int pkClosed = 0;
+                        pkClose.ensureCreated(GetModuleHandleW(nullptr), nullptr);
+                        pkClose.setOnCloseRequested([&]() { ++pkClosed; });
+                        pkClose.show(RECT{200, 200, 202, 224}, false, "Light", "zh_HK");
+                        RECT cr = pkClose.closeRect();
+                        LPARAM closePt = MAKELPARAM((cr.left + cr.right) / 2, (cr.top + cr.bottom) / 2);
+                        SendMessageW(pkClose.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, closePt);
+                        SendMessageW(pkClose.hwnd(), WM_LBUTTONUP, 0, closePt);
+                        Expect(!pkClose.isVisible() && pkClosed == 1,
+                               "Section 18e-3: PunctuationKeyboardWindow [X] click hides popup and invokes onCloseRequested");
+                        pkClose.destroy();
+                    }
+                }
+
+                // 18f. TSF Popup WH_CBT Re-Entrancy Protection, Stray HWND Self-Destruct & Eviction Teardown
+                {
+                    HINSTANCE hInst18f = GetModuleHandleW(nullptr);
+                    HWND hostA = CreateWindowExW(
+                        WS_EX_TOOLWINDOW, L"STATIC", L"HostA", WS_POPUP,
+                        -32000, -32000, 100, 100, nullptr, nullptr, hInst18f, nullptr);
+                    HWND hostB = CreateWindowExW(
+                        WS_EX_TOOLWINDOW, L"STATIC", L"HostB", WS_POPUP,
+                        -32000, -31800, 100, 100, nullptr, nullptr, hInst18f, nullptr);
+
+                    // 18f-1: Synchronous WH_CBT re-entrancy during CreateWindowExW / DestroyWindow owner rebinds
+                    //        must NEVER leak duplicate FloatingBar HWNDs or break click hit-testing.
+                    struct CbtReentryCtx {
+                        FloatingBarWindow* bar = nullptr;
+                        HINSTANCE hInst = nullptr;
+                        HWND reentryOwner = nullptr;
+                        FloatingBarState state;
+                        int reentryCalls = 0;
+                        int depth = 0;
+                    };
+                    static CbtReentryCtx* g_cbtReentryCtx = nullptr;
+                    auto cbtProc = [](int code, WPARAM wp, LPARAM lp) -> LRESULT {
+                        if (g_cbtReentryCtx && g_cbtReentryCtx->depth == 0 &&
+                            (code == HCBT_CREATEWND || code == HCBT_DESTROYWND)) {
+                            HWND target = reinterpret_cast<HWND>(wp);
+                            HINSTANCE targetInst = nullptr;
+                            if (code == HCBT_CREATEWND) {
+                                auto* cbtCreate = reinterpret_cast<LPCBT_CREATEWNDW>(lp);
+                                targetInst = (cbtCreate && cbtCreate->lpcs)
+                                    ? cbtCreate->lpcs->hInstance
+                                    : reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(target, GWLP_HINSTANCE));
+                            } else {
+                                targetInst = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(target, GWLP_HINSTANCE));
+                            }
+                            wchar_t cls[64] = {};
+                            if (target && targetInst == g_cbtReentryCtx->hInst &&
+                                GetClassNameW(target, cls, ARRAYSIZE(cls)) > 0 &&
+                                wcscmp(cls, FloatingBarWindow::kWindowClassName) == 0) {
+                                g_cbtReentryCtx->depth++;
+                                g_cbtReentryCtx->reentryCalls++;
+                                g_cbtReentryCtx->bar->ensureCreated(g_cbtReentryCtx->hInst, g_cbtReentryCtx->reentryOwner);
+                                g_cbtReentryCtx->bar->show(g_cbtReentryCtx->state, 180, 180);
+                                g_cbtReentryCtx->depth--;
+                            }
+                        }
+                        return CallNextHookEx(nullptr, code, wp, lp);
+                    };
+
+                    FloatingBarWindow bar;
+                    bar.setForegroundOverrideForTest(1);
+                    int chiEngToggled = 0;
+                    FloatingBarCallbacks fbCb;
+                    fbCb.onChiEngClick = [&]() { ++chiEngToggled; };
+                    bar.setCallbacks(std::move(fbCb));
+
+                    FloatingBarState barSt;
+                    barSt.imDisplayName = L"\u7CB5\u62FC";
+                    barSt.badgeGlyph = L"\u7CB5";
+                    barSt.uiLanguage = "zh_HK";
+
+                    CbtReentryCtx ctx;
+                    ctx.bar = &bar;
+                    ctx.hInst = hInst18f;
+                    ctx.reentryOwner = hostB;
+                    ctx.state = barSt;
+                    g_cbtReentryCtx = &ctx;
+                    HHOOK hCbt = SetWindowsHookExW(WH_CBT, cbtProc, nullptr, GetCurrentThreadId());
+
+                    for (int cycle = 0; cycle < 5; ++cycle) {
+                        HWND owner = (cycle % 2 == 0) ? hostA : hostB;
+                        ctx.reentryOwner = (cycle % 2 == 0) ? hostB : hostA;
+                        Expect(bar.ensureCreated(hInst18f, owner),
+                               "Section 18f-1: ensureCreated succeeds under WH_CBT re-entrancy cycle " + std::to_string(cycle));
+                        bar.show(barSt, 180, 180);
+                    }
+                    if (hCbt) {
+                        UnhookWindowsHookEx(hCbt);
+                    }
+                    g_cbtReentryCtx = nullptr;
+
+                    struct ThreadBarCount {
+                        HINSTANCE expectedInst = nullptr;
+                        int count = 0;
+                        HWND soleHwnd = nullptr;
+                    } tbCount;
+                    tbCount.expectedInst = hInst18f;
+                    EnumThreadWindows(
+                        GetCurrentThreadId(),
+                        [](HWND hwnd, LPARAM lp) -> BOOL {
+                            auto* c = reinterpret_cast<ThreadBarCount*>(lp);
+                            wchar_t cls[64] = {};
+                            if (GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) > 0 &&
+                                wcscmp(cls, FloatingBarWindow::kWindowClassName) == 0 &&
+                                reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)) == c->expectedInst) {
+                                c->count++;
+                                c->soleHwnd = hwnd;
+                            }
+                            return TRUE;
+                        },
+                        reinterpret_cast<LPARAM>(&tbCount));
+                    Expect(ctx.reentryCalls > 0 &&
+                               bar.hwnd() != nullptr &&
+                               tbCount.count == 1 &&
+                               tbCount.soleHwnd == bar.hwnd(),
+                           "Section 18f-1: WH_CBT re-entrancy stress leaves exact 1 FloatingBar HWND (reentries=" +
+                               std::to_string(ctx.reentryCalls) + ", count=" + std::to_string(tbCount.count) + ")");
+
+                    RECT chiRc = bar.partRect(FloatingBarPart::ChiEng);
+                    LPARAM chiPt = MAKELPARAM((chiRc.left + chiRc.right) / 2, (chiRc.top + chiRc.bottom) / 2);
+                    SendMessageW(bar.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, chiPt);
+                    SendMessageW(bar.hwnd(), WM_LBUTTONUP, 0, chiPt);
+                    Expect(chiEngToggled == 1,
+                           "Section 18f-1: Synthetic WM_LBUTTONDOWN/WM_LBUTTONUP on ChiEng chip fires onChiEngClick cleanly after rebind stress");
+
+                    // 18f-2: Stray FloatingBar HWND aliasing GWLP_USERDATA == &bar must self-destruct on WM_NULL
+                    //        while leaving the real FloatingBarWindow HWND alive and visible.
+                    HWND strayHwnd = CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                        FloatingBarWindow::kWindowClassName,
+                        L"Stray",
+                        WS_POPUP,
+                        -32000, -31700, 100, 34,
+                        nullptr, nullptr, hInst18f, nullptr);
+                    Expect(strayHwnd != nullptr, "Section 18f-2: Created stray FloatingBar HWND for alias self-destruct test");
+                    if (strayHwnd) {
+                        SetWindowLongPtrW(strayHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&bar));
+                        SetWindowLongPtrW(strayHwnd, GWLP_WNDPROC, GetWindowLongPtrW(bar.hwnd(), GWLP_WNDPROC));
+                        ShowWindow(strayHwnd, SW_SHOWNOACTIVATE);
+                        SendMessageW(strayHwnd, WM_NULL, 0, 0);
+                        Expect(!IsWindow(strayHwnd) && IsWindow(bar.hwnd()) && bar.isVisible(),
+                               "Section 18f-2: Stray aliased FloatingBar HWND self-destructs on WM_NULL without disturbing real bar");
+                    }
+                    bar.destroy();
+                    if (hostA) DestroyWindow(hostA);
+                    if (hostB) DestroyWindow(hostB);
+
+                    // 18f-3: Isolated eviction event destroys local popups on OnActivated(FALSE) and
+                    //        Deactivate(), and detects .keykey_evicted / KeyKeyWin-PendingDelete- leaf dir.
+                    std::wstring evictName18f = L"Local\\KeyKeyWin_EvictTest_" + std::to_wstring(GetCurrentProcessId()) + L"_18f";
+                    SetEnvironmentVariableW(L"KEYKEYWIN_EVICT_EVENT_NAME", evictName18f.c_str());
+                    HANDLE hEv18f = CreateEventW(nullptr, TRUE, FALSE, evictName18f.c_str());
+                    Expect(hEv18f != nullptr, "Section 18f-3: Created isolated eviction event");
+
+                    // Verify TextService::OnActivated(FALSE) and Deactivate() destroy popup HWNDs when evicted
+                    ResetEvent(hEv18f);
+                    MockThreadMgr evTm;
+                    auto* evSvc = new KeyKeyTextService();
+                    Expect(SUCCEEDED(evSvc->ActivateEx(&evTm, 201, 0)),
+                           "Section 18f-3: ActivateEx succeeds for eviction teardown check");
+                    evSvc->floatingBarWindowMutableForTest().setForegroundOverrideForTest(1);
+                    evSvc->floatingBarWindowMutableForTest().ensureCreated(hInst18f, nullptr);
+                    evSvc->floatingBarWindowMutableForTest().show(barSt, 200, 200);
+                    Expect(evSvc->floatingBarWindowForTest().hwnd() != nullptr,
+                           "Section 18f-3: FloatingBar HWND exists prior to eviction OnActivated(FALSE)");
+                    SetEvent(hEv18f);
+                    evSvc->OnActivated(CLSID_KeyKeyTextService, GUID_KeyKeyProfile, FALSE);
+                    Expect(evSvc->floatingBarWindowForTest().hwnd() == nullptr,
+                           "Section 18f-3: OnActivated(FALSE) destroys local popup HWNDs when eviction is signaled");
+
+                    ResetEvent(hEv18f);
+                    evSvc->floatingBarWindowMutableForTest().ensureCreated(hInst18f, nullptr);
+                    evSvc->floatingBarWindowMutableForTest().show(barSt, 200, 200);
+                    Expect(evSvc->floatingBarWindowForTest().hwnd() != nullptr,
+                           "Section 18f-3: FloatingBar HWND recreated before eviction Deactivate()");
+                    SetEvent(hEv18f);
+                    evSvc->Deactivate();
+                    Expect(evSvc->floatingBarWindowForTest().hwnd() == nullptr,
+                           "Section 18f-3: Deactivate() destroys local popup HWNDs when eviction is signaled");
+                    evSvc->Release();
+
+                    // Verify live quarantine-moved DLL self-detects eviction (GetModuleFileNameW caches original runtime-* path,
+                    // which disappears when Remove-KeyKeyInstallTree moves the already-loaded DLL to KeyKeyWin-PendingDelete-*)
+                    // AND verify non-leaf ancestor directory named KeyKeyWin-PendingDelete-backups does NOT trigger false eviction.
+                    ResetEvent(hEv18f);
+                    Expect(!KeyKeyEngineRuntime::IsEvictionSignaled(nullptr),
+                           "Section 18f-3: Unsignaled isolated eviction event reports false for null module");
+                    std::filesystem::path srcDll18f(dllPath);
+                    if (std::filesystem::exists(srcDll18f)) {
+                        std::filesystem::path liveRtDir = tempUser / L"runtime-live-18f";
+                        std::filesystem::path quarDir = tempUser / L"KeyKeyWin-PendingDelete-18f";
+                        std::filesystem::path falseAncestorDir = tempUser / L"KeyKeyWin-PendingDelete-backups" / L"KeyKeyWin";
+                        std::filesystem::create_directories(liveRtDir, ec);
+                        std::filesystem::create_directories(quarDir, ec);
+                        std::filesystem::create_directories(falseAncestorDir, ec);
+
+                        std::filesystem::path liveDll = liveRtDir / srcDll18f.filename();
+                        std::filesystem::path movedDll = quarDir / srcDll18f.filename();
+                        std::filesystem::path safeDll = falseAncestorDir / srcDll18f.filename();
+                        std::filesystem::copy_file(srcDll18f, liveDll, std::filesystem::copy_options::overwrite_existing, ec);
+                        std::filesystem::copy_file(srcDll18f, safeDll, std::filesystem::copy_options::overwrite_existing, ec);
+
+                        // 1. Non-leaf ancestor substring must NOT falsely evict an active runtime
+                        HMODULE hSafeMod = LoadLibraryExW(safeDll.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+                        Expect(hSafeMod != nullptr && !KeyKeyEngineRuntime::IsEvictionSignaled(hSafeMod),
+                               "Section 18f-3: Non-leaf KeyKeyWin-PendingDelete-backups ancestor does NOT falsely signal eviction");
+                        if (hSafeMod) {
+                            FreeLibrary(hSafeMod);
+                        }
+
+                        // 2. Live runtime-* module reports false until .keykey_evicted marker is written
+                        HMODULE hLiveMod = LoadLibraryExW(liveDll.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+                        Expect(hLiveMod != nullptr && !KeyKeyEngineRuntime::IsEvictionSignaled(hLiveMod),
+                               "Section 18f-3: Live runtime-* module reports false before retirement marker");
+                        {
+                            std::ofstream evMarker18f(liveRtDir / L".keykey_evicted", std::ios::binary);
+                            evMarker18f << "1";
+                        }
+                        Expect(hLiveMod != nullptr && KeyKeyEngineRuntime::IsEvictionSignaled(hLiveMod),
+                               "Section 18f-3: Live runtime-* module with .keykey_evicted marker reports evicted");
+                        if (hLiveMod) {
+                            FreeLibrary(hLiveMod);
+                        }
+
+                        // 3. Module loaded directly from a KeyKeyWin-PendingDelete-* leaf directory also reports evicted
+                        std::filesystem::copy_file(srcDll18f, movedDll, std::filesystem::copy_options::overwrite_existing, ec);
+                        HMODULE hQuarMod = LoadLibraryExW(movedDll.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+                        Expect(hQuarMod != nullptr && KeyKeyEngineRuntime::IsEvictionSignaled(hQuarMod),
+                               "Section 18f-3: Module residing in KeyKeyWin-PendingDelete-* leaf dir self-detects eviction");
+                        if (hQuarMod) {
+                            FreeLibrary(hQuarMod);
+                        }
+                        std::filesystem::remove_all(liveRtDir, ec);
+                        std::filesystem::remove_all(quarDir, ec);
+                        std::filesystem::remove_all(tempUser / L"KeyKeyWin-PendingDelete-backups", ec);
+                    } else {
+                        Expect(false, "Section 18f-3: Runner dllPath argument missing on disk");
+                    }
+
+                    if (hEv18f) {
+                        ResetEvent(hEv18f);
+                        CloseHandle(hEv18f);
+                    }
+                    SetEnvironmentVariableW(L"KEYKEYWIN_EVICT_EVENT_NAME", nullptr);
+                }
+
+                // 18g: Floating Bar Settings Gear & IM menus without ITfLangBarItemMgr (m_langBarButton == nullptr),
+                //      UIHost MenuCommand dispatch after transient OnKillThreadFocus, and evicted/quarantined DLL
+                //      ActiveRuntimeDir recovery without infinite SharedInstance re-eviction.
+                {
+                    HINSTANCE hInst18g = GetModuleHandleW(nullptr);
+
+                    // 18g-1: MockThreadMgr with disableLangBarItemMgr=true omits IID_ITfLangBarItemMgr -> m_langBarButton == nullptr.
+                    //        Gear menu snapshot, executePopupMenuCommand, and Settings click hit-test must all work.
+                    MockThreadMgr gearTm;
+                    gearTm.disableLangBarItemMgr = true;
+                    auto* gearSvc = new KeyKeyTextService();
+                    Expect(SUCCEEDED(gearSvc->ActivateEx(&gearTm, 301, 0)),
+                           "Section 18g-1: ActivateEx succeeds against MockThreadMgr without ITfLangBarItemMgr");
+                    Expect(!gearSvc->hasLangBarButtonForTest(),
+                           "Section 18g-1: Verified m_langBarButton == nullptr on MockThreadMgr");
+
+                    KeyKeyPopupMenuSnapshot gearSnap = gearSvc->capturePopupMenuSnapshot();
+                    HMENU gearMenu = BuildKeyKeyWin32PopupMenu(gearSnap, true, false);
+                    HMENU imMenu = BuildKeyKeyInputMethodPopupMenu(gearSnap);
+                    Expect(!gearSnap.inputMethods.empty() && gearMenu != nullptr && imMenu != nullptr,
+                           "Section 18g-1: capturePopupMenuSnapshot and Win32 popup HMENU builders succeed without m_langBarButton");
+                    if (gearMenu) DestroyMenu(gearMenu);
+                    if (imMenu) DestroyMenu(imMenu);
+
+                    const bool simpBefore = gearSvc->isSimplifiedChineseEnabled();
+                    const bool fwBefore = gearSvc->isFullWidthMode();
+                    const bool miniBefore = gearSvc->isFloatingBarMiniMode();
+                    Expect(SUCCEEDED(gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleSimplified)) &&
+                               gearSvc->isSimplifiedChineseEnabled() != simpBefore,
+                           "Section 18g-1: executePopupMenuCommand(ToggleSimplified) works with m_langBarButton == nullptr");
+                    Expect(SUCCEEDED(gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleFullWidth)) &&
+                               gearSvc->isFullWidthMode() != fwBefore,
+                           "Section 18g-1: executePopupMenuCommand(ToggleFullWidth) works with m_langBarButton == nullptr");
+                    Expect(SUCCEEDED(gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleMiniMode)) &&
+                               gearSvc->isFloatingBarMiniMode() != miniBefore,
+                           "Section 18g-1: executePopupMenuCommand(ToggleMiniMode) works with m_langBarButton == nullptr");
+                    // Restore toggles so subsequent assertions start cleanly
+                    gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleSimplified);
+                    gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleFullWidth);
+                    gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleMiniMode);
+
+                    // Verify synthetic click on FloatingBarPart::Settings invokes onSettingsClick cleanly
+                    FloatingBarWindow gearBar;
+                    gearBar.setForegroundOverrideForTest(1);
+                    int settingsClicks = 0;
+                    POINT lastAnchor = {-1, -1};
+                    FloatingBarCallbacks gearCb;
+                    gearCb.onSettingsClick = [&](POINT anchor, bool /*openAbove*/) {
+                        ++settingsClicks;
+                        lastAnchor = anchor;
+                    };
+                    gearBar.setCallbacks(std::move(gearCb));
+                    gearBar.ensureCreated(hInst18g, nullptr);
+                    FloatingBarState gearSt;
+                    gearSt.imDisplayName = L"\u7CB5\u62FC";
+                    gearSt.badgeGlyph = L"\u7CB5";
+                    gearBar.show(gearSt, 240, 240);
+                    RECT gearRc = gearBar.partRect(FloatingBarPart::Settings);
+                    Expect(gearRc.right > gearRc.left && gearRc.bottom > gearRc.top,
+                           "Section 18g-1: FloatingBarPart::Settings has non-empty hit rect");
+                    LPARAM gearPt = MAKELPARAM((gearRc.left + gearRc.right) / 2, (gearRc.top + gearRc.bottom) / 2);
+                    SendMessageW(gearBar.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, gearPt);
+                    SendMessageW(gearBar.hwnd(), WM_LBUTTONUP, 0, gearPt);
+                    Expect(settingsClicks == 1 && lastAnchor.x >= 0 && lastAnchor.y >= 0,
+                           "Section 18g-1: Synthetic click on Settings Gear fires onSettingsClick with valid screen anchor");
+                    gearBar.destroy();
+
+                    // Verify RunKeyKeyModalPopupMenu inherits normalized host-root ownership (Band 6 LPAC contract)
+                    // while keeping menuHwnd visible + WS_EX_LAYERED so win32k!xxxSetForegroundWindow succeeds.
+                    {
+                        HWND ownerRoot18g = CreateWindowExW(
+                            WS_EX_TOOLWINDOW, L"STATIC", L"OwnerRoot18g", WS_POPUP,
+                            -32000, -32000, 100, 100, nullptr, nullptr, hInst18g, nullptr);
+                        HWND ownerChild18g = ownerRoot18g
+                            ? CreateWindowExW(0, L"STATIC", L"OwnerChild18g", WS_CHILD,
+                                              0, 0, 50, 50, ownerRoot18g, nullptr, hInst18g, nullptr)
+                            : nullptr;
+                        Expect(ownerRoot18g != nullptr && ownerChild18g != nullptr &&
+                                   NormalizePopupOwnerHwnd(ownerChild18g) == ownerRoot18g,
+                               "Section 18g-1: NormalizePopupOwnerHwnd normalizes WS_CHILD to same-PID GA_ROOT");
+
+                        struct ModalMenuProbe18g {
+                            HWND menuOwner = nullptr;
+                            HWND gwOwner = nullptr;
+                            bool visible = false;
+                            LONG_PTR exStyle = 0;
+                            int ticks = 0;
+                        };
+                        static ModalMenuProbe18g* g_menuProbe18g = nullptr;
+                        ModalMenuProbe18g menuProbe;
+                        g_menuProbe18g = &menuProbe;
+                        auto menuTimerProc = [](HWND, UINT, UINT_PTR idEvent, DWORD) {
+                            if (!g_menuProbe18g) {
+                                KillTimer(nullptr, idEvent);
+                                return;
+                            }
+                            g_menuProbe18g->ticks++;
+                            GUITHREADINFO gti = {};
+                            gti.cbSize = sizeof(gti);
+                            if (GetGUIThreadInfo(GetCurrentThreadId(), &gti) && gti.hwndMenuOwner != nullptr) {
+                                g_menuProbe18g->menuOwner = gti.hwndMenuOwner;
+                                g_menuProbe18g->gwOwner = GetWindow(gti.hwndMenuOwner, GW_OWNER);
+                                g_menuProbe18g->visible = (IsWindowVisible(gti.hwndMenuOwner) != FALSE);
+                                g_menuProbe18g->exStyle = GetWindowLongPtrW(gti.hwndMenuOwner, GWL_EXSTYLE);
+                                PostMessageW(gti.hwndMenuOwner, WM_CANCELMODE, 0, 0);
+                            }
+                            EndMenu();
+                            if (g_menuProbe18g->menuOwner != nullptr || g_menuProbe18g->ticks >= 20) {
+                                KillTimer(nullptr, idEvent);
+                            }
+                        };
+                        HMENU probeMenu18g = CreatePopupMenu();
+                        if (probeMenu18g) {
+                            AppendMenuW(probeMenu18g, MF_STRING, 101, L"ProbeItem");
+                            UINT_PTR tid18g = SetTimer(nullptr, 0, 15, menuTimerProc);
+                            RunKeyKeyModalPopupMenu(
+                                hInst18g,
+                                probeMenu18g,
+                                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                                POINT{200, 200},
+                                false,
+                                nullptr,
+                                ownerChild18g);
+                            if (tid18g != 0) {
+                                KillTimer(nullptr, tid18g);
+                            }
+                        }
+                        g_menuProbe18g = nullptr;
+                        Expect(menuProbe.menuOwner != nullptr &&
+                                   menuProbe.visible &&
+                                   (menuProbe.exStyle & WS_EX_LAYERED) != 0 &&
+                                   menuProbe.gwOwner == ownerRoot18g,
+                               "Section 18g-1: RunKeyKeyModalPopupMenu creates visible layered helper owned by normalized host root");
+                        if (ownerChild18g) DestroyWindow(ownerChild18g);
+                        if (ownerRoot18g) DestroyWindow(ownerRoot18g);
+                    }
+
+                    // 18g-2: Remote UIHost deferred-HideAll ack bitmask preserves m_remoteFloatingBarVisible across
+                    //        mid-menu OnKillThreadFocus, keeps MiniMode/Symbol docking/ToggleFloatingBar synchronized,
+                    //        and live KeyKeyUIHost.exe hides its FloatingBar on MenuCommand(ToggleFloatingBar).
+                    Expect(gearSvc->ensureUiHostClientForTest() && gearSvc->uiHostCallbackHwndForTest() != nullptr,
+                           "Section 18g-2: UiHostClient callback HWND created for MenuCommand dispatch test");
+                    {
+                        struct DeferMockState18g {
+                            bool deferFbOnHideAll = true;
+                            bool deferSymOnHideAll = false;
+                            int showFbCount = 0;
+                            bool lastUpdateOnly = false;
+                            bool lastMiniMode = false;
+                            int hideFbCount = 0;
+                            int showSymCount = 0;
+                            bool lastAnchorToBar = false;
+                            int hideAllCount = 0;
+                        };
+                        DeferMockState18g mockSt;
+                        const std::wstring mockCls18g = L"KeyKeyWin.UIHost.DeferMock_" + std::to_wstring(GetCurrentProcessId());
+                        WNDCLASSEXW mwc = {};
+                        mwc.cbSize = sizeof(mwc);
+                        mwc.hInstance = hInst18g;
+                        mwc.lpszClassName = mockCls18g.c_str();
+                        mwc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+                            if (msg == WM_NCCREATE) {
+                                auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lp);
+                                SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+                                return TRUE;
+                            }
+                            auto* st = reinterpret_cast<DeferMockState18g*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+                            if (msg == WM_COPYDATA && st) {
+                                auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+                                if (cds && cds->lpData && cds->dwData == static_cast<ULONG_PTR>(kUiHostProtocolMagic)) {
+                                    UiHostWireReader r(static_cast<const uint8_t*>(cds->lpData), cds->cbData);
+                                    UiHostCommand cmd = UiHostCommand::HideAll;
+                                    if (r.readHeader(cmd)) {
+                                        if (cmd == UiHostCommand::ShowFloatingBar) {
+                                            FloatingBarState fbSt;
+                                            int32_t sx = 0, sy = 0;
+                                            bool upd = false;
+                                            KeyKeyPopupMenuSnapshot snap;
+                                            if (r.readFloatingBarState(fbSt) && r.readI32(sx) && r.readI32(sy) &&
+                                                r.readBool(upd) && r.readMenuSnapshot(snap)) {
+                                                st->showFbCount++;
+                                                st->lastUpdateOnly = upd;
+                                                st->lastMiniMode = fbSt.miniMode;
+                                            }
+                                            return static_cast<LRESULT>(kUiHostAckHandled);
+                                        }
+                                        if (cmd == UiHostCommand::HideFloatingBar) {
+                                            st->hideFbCount++;
+                                            return static_cast<LRESULT>(kUiHostAckHandled);
+                                        }
+                                        if (cmd == UiHostCommand::ShowSymbolWindow) {
+                                            std::vector<KeyKeySymbolCategory> cats;
+                                            RECT anc = {};
+                                            bool anchorBar = false;
+                                            std::string tm, ul;
+                                            uint32_t ic = 0;
+                                            if (r.readSymbolCategories(cats) && r.readRect(anc) && r.readBool(anchorBar) &&
+                                                r.readString(tm) && r.readString(ul) && r.readU32(ic)) {
+                                                st->showSymCount++;
+                                                st->lastAnchorToBar = anchorBar;
+                                            }
+                                            return static_cast<LRESULT>(kUiHostAckHandled);
+                                        }
+                                        if (cmd == UiHostCommand::HideAll) {
+                                            st->hideAllCount++;
+                                            LRESULT ack = static_cast<LRESULT>(kUiHostAckHandled);
+                                            if (st->deferFbOnHideAll) ack |= static_cast<LRESULT>(kUiHostAckFloatingBarDeferred);
+                                            if (st->deferSymOnHideAll) ack |= static_cast<LRESULT>(kUiHostAckSymbolWindowDeferred);
+                                            return ack;
+                                        }
+                                        return static_cast<LRESULT>(kUiHostAckHandled);
+                                    }
+                                }
+                            }
+                            return DefWindowProcW(hwnd, msg, wp, lp);
+                        };
+                        RegisterClassExW(&mwc);
+                        HWND mockHost18g = CreateWindowExW(
+                            0, mockCls18g.c_str(), L"", 0, 0, 0, 0, 0,
+                            HWND_MESSAGE, nullptr, hInst18g, &mockSt);
+                        Expect(mockHost18g != nullptr, "Section 18g-2: Created in-process deferred-HideAll mock UIHost");
+                        if (mockHost18g) {
+                            UiHostClient::SetHostWindowClassOverrideForTest(mockCls18g.c_str());
+                            gearSvc->setForceRemoteUiHostForTest(true);
+                            gearSvc->OnSetFocus(TRUE);
+                            Expect(gearSvc->isRemoteFloatingBarVisibleForTest() && mockSt.showFbCount >= 1,
+                                   "Section 18g-2: OnSetFocus(TRUE) shows remote FloatingBar via mock UIHost");
+
+                            // Mid-menu OnKillThreadFocus sends HideAll -> mock returns FloatingBarDeferred bit.
+                            gearSvc->OnKillThreadFocus();
+                            Expect(gearSvc->hasThreadFocusLossForTest() &&
+                                       mockSt.hideAllCount >= 1 &&
+                                       gearSvc->isRemoteFloatingBarVisibleForTest(),
+                                   "Section 18g-2: Deferred HideAll ack preserves m_remoteFloatingBarVisible across mid-menu OnKillThreadFocus");
+
+                            // Foreground returns (OnSetThreadFocus) -> MenuCommand(ToggleMiniMode) syncs updateOnly=true,
+                            // MenuCommand(OpenSymbols) docks to FloatingBar, and ToggleFloatingBar hides remote bar.
+                            gearSvc->OnSetThreadFocus();
+                            Expect(!gearSvc->hasThreadFocusLossForTest() && gearSvc->isRemoteFloatingBarVisibleForTest(),
+                                   "Section 18g-2: OnSetThreadFocus clears focus loss while preserving remote FloatingBar visibility");
+                            const int showBeforeMini = mockSt.showFbCount;
+                            const bool miniBeforeCb = gearSvc->isFloatingBarMiniMode();
+                            SendMessageW(gearSvc->uiHostCallbackHwndForTest(),
+                                         kMsgUiHostCallback,
+                                         static_cast<WPARAM>(static_cast<uint32_t>(UiHostCallbackType::MenuCommand)),
+                                         static_cast<LPARAM>(kKeyKeyMenuIdToggleMiniMode));
+                            Expect(gearSvc->isFloatingBarMiniMode() != miniBeforeCb &&
+                                       mockSt.showFbCount > showBeforeMini &&
+                                       mockSt.lastUpdateOnly &&
+                                       mockSt.lastMiniMode == gearSvc->isFloatingBarMiniMode(),
+                                   "Section 18g-2: MenuCommand(ToggleMiniMode) after deferred HideAll syncs remote FloatingBar (updateOnly=true)");
+
+                            const int showSymBefore = mockSt.showSymCount;
+                            SendMessageW(gearSvc->uiHostCallbackHwndForTest(),
+                                         kMsgUiHostCallback,
+                                         static_cast<WPARAM>(static_cast<uint32_t>(UiHostCallbackType::MenuCommand)),
+                                         static_cast<LPARAM>(kKeyKeyMenuIdOpenSymbols));
+                            Expect(mockSt.showSymCount > showSymBefore && mockSt.lastAnchorToBar,
+                                   "Section 18g-2: MenuCommand(OpenSymbols) after deferred HideAll docks SymbolWindow to remote FloatingBar");
+                            // Close symbol window cleanly
+                            gearSvc->executePopupMenuCommand(kKeyKeyMenuIdOpenSymbols);
+
+                            const int hideFbBefore1 = mockSt.hideFbCount;
+                            SendMessageW(gearSvc->uiHostCallbackHwndForTest(),
+                                         kMsgUiHostCallback,
+                                         static_cast<WPARAM>(static_cast<uint32_t>(UiHostCallbackType::MenuCommand)),
+                                         static_cast<LPARAM>(kKeyKeyMenuIdToggleFloatingBar));
+                            Expect(!gearSvc->isFloatingBarEnabled() &&
+                                       !gearSvc->isRemoteFloatingBarVisibleForTest() &&
+                                       mockSt.hideFbCount > hideFbBefore1,
+                                   "Section 18g-2: MenuCommand(ToggleFloatingBar) sends HideFloatingBar and clears remote visibility");
+
+                            // Re-enable FloatingBar, then verify ToggleFloatingBar STILL hides remote bar even if
+                            // OnSetThreadFocus has not yet arrived after deferred HideAll.
+                            gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleFloatingBar);
+                            Expect(gearSvc->isFloatingBarEnabled() && gearSvc->isRemoteFloatingBarVisibleForTest(),
+                                   "Section 18g-2: Re-enabling FloatingBar restores remote visibility");
+                            gearSvc->OnKillThreadFocus();
+                            const int hideFbBefore2 = mockSt.hideFbCount;
+                            SendMessageW(gearSvc->uiHostCallbackHwndForTest(),
+                                         kMsgUiHostCallback,
+                                         static_cast<WPARAM>(static_cast<uint32_t>(UiHostCallbackType::MenuCommand)),
+                                         static_cast<LPARAM>(kKeyKeyMenuIdToggleFloatingBar));
+                            Expect(!gearSvc->isFloatingBarEnabled() &&
+                                       !gearSvc->isRemoteFloatingBarVisibleForTest() &&
+                                       mockSt.hideFbCount > hideFbBefore2,
+                                   "Section 18g-2: MenuCommand(ToggleFloatingBar) still sends HideFloatingBar even before OnSetThreadFocus");
+
+                            // Restore MiniMode & FloatingBar enabled state
+                            gearSvc->OnSetThreadFocus();
+                            gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleMiniMode);
+                            gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleFloatingBar);
+
+                            UiHostClient::SetHostWindowClassOverrideForTest(nullptr);
+                            gearSvc->setForceRemoteUiHostForTest(false);
+                            DestroyWindow(mockHost18g);
+                        }
+                        UnregisterClassW(mockCls18g.c_str(), hInst18g);
+                    }
+
+                    // Live KeyKeyUIHost.exe end-to-end check: remote FloatingBar shows and hides cleanly on ToggleFloatingBar
+                    {
+                        wchar_t selfPath18g[MAX_PATH] = {};
+                        GetModuleFileNameW(nullptr, selfPath18g, MAX_PATH);
+                        std::filesystem::path selfDir18g = std::filesystem::path(selfPath18g).parent_path();
+                        std::filesystem::path uiHost18g = selfDir18g / L"KeyKeyUIHost.exe";
+                        if (!std::filesystem::exists(uiHost18g)) {
+                            std::filesystem::path altX64 = selfDir18g.parent_path() / L"build-x64" / L"KeyKeyUIHost.exe";
+                            if (std::filesystem::exists(altX64)) {
+                                uiHost18g = altX64;
+                            }
+                        }
+                        if (std::filesystem::exists(uiHost18g)) {
+                            const std::wstring suf18g = std::to_wstring(GetCurrentProcessId()) + L"_18g_" + std::to_wstring(GetTickCount64());
+                            const std::wstring cls18g = L"KeyKeyWin.UIHost.Test18g_" + suf18g;
+                            const std::wstring ev18g = L"Local\\KeyKeyWin_TestEvict18g_" + suf18g;
+                            HANDLE hEv18g = CreateEventW(nullptr, TRUE, FALSE, ev18g.c_str());
+                            std::wstring cmd18g = L"\"" + uiHost18g.wstring() + L"\" --test-class " + cls18g +
+                                                  L" --evict-event " + ev18g + L" --no-watchdog";
+                            std::vector<wchar_t> cmdMut18g(cmd18g.begin(), cmd18g.end());
+                            cmdMut18g.push_back(L'\0');
+                            STARTUPINFOW si18g = {};
+                            si18g.cb = sizeof(si18g);
+                            PROCESS_INFORMATION pi18g = {};
+                            BOOL started18g = CreateProcessW(
+                                uiHost18g.wstring().c_str(), cmdMut18g.data(),
+                                nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                                nullptr, uiHost18g.parent_path().wstring().c_str(),
+                                &si18g, &pi18g);
+                            Expect(started18g != FALSE, "Section 18g-2: Launched live KeyKeyUIHost.exe for remote ToggleFloatingBar test");
+                            if (started18g) {
+                                HWND ipc18g = nullptr;
+                                const ULONGLONG dl18g = GetTickCount64() + 5000ULL;
+                                while (!ipc18g && GetTickCount64() < dl18g) {
+                                    ipc18g = FindWindowExW(HWND_MESSAGE, nullptr, cls18g.c_str(), nullptr);
+                                    if (!ipc18g) Sleep(15);
+                                }
+                                if (ipc18g) {
+                                    UiHostClient::SetHostWindowClassOverrideForTest(cls18g.c_str());
+                                    gearSvc->setForceRemoteUiHostForTest(true);
+                                    gearSvc->OnSetFocus(TRUE);
+
+                                    HWND liveFb = nullptr;
+                                    const ULONGLONG fbDl = GetTickCount64() + 3000ULL;
+                                    while (!liveFb && GetTickCount64() < fbDl) {
+                                        liveFb = FindVisibleWindowByClassAndPid(FloatingBarWindow::kWindowClassName, pi18g.dwProcessId);
+                                        if (!liveFb) Sleep(15);
+                                    }
+                                    Expect(liveFb != nullptr,
+                                           "Section 18g-2: Live KeyKeyUIHost.exe displays visible FloatingBar window");
+
+                                    SendMessageW(gearSvc->uiHostCallbackHwndForTest(),
+                                                 kMsgUiHostCallback,
+                                                 static_cast<WPARAM>(static_cast<uint32_t>(UiHostCallbackType::MenuCommand)),
+                                                 static_cast<LPARAM>(kKeyKeyMenuIdToggleFloatingBar));
+                                    HWND afterHideFb = FindVisibleWindowByClassAndPid(FloatingBarWindow::kWindowClassName, pi18g.dwProcessId);
+                                    Expect(afterHideFb == nullptr && !gearSvc->isRemoteFloatingBarVisibleForTest(),
+                                           "Section 18g-2: MenuCommand(ToggleFloatingBar) hides live KeyKeyUIHost.exe FloatingBar window");
+
+                                    // Restore FloatingBar enabled state cleanly
+                                    gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleFloatingBar);
+                                    UiHostClient::SetHostWindowClassOverrideForTest(nullptr);
+                                    gearSvc->setForceRemoteUiHostForTest(false);
+                                }
+                                if (hEv18g) SetEvent(hEv18g);
+                                if (WaitForSingleObject(pi18g.hProcess, 1500) != WAIT_OBJECT_0) {
+                                    TerminateProcess(pi18g.hProcess, 998);
+                                }
+                                CloseHandle(pi18g.hThread);
+                                CloseHandle(pi18g.hProcess);
+                            }
+                            if (hEv18g) CloseHandle(hEv18g);
+                        }
+                    }
+
+                    // Verify Simplified toggle also works via MenuCommand callback after OnKillThreadFocus
+                    gearSvc->OnKillThreadFocus();
+                    const bool simpBeforeCb = gearSvc->isSimplifiedChineseEnabled();
+                    SendMessageW(gearSvc->uiHostCallbackHwndForTest(),
+                                 kMsgUiHostCallback,
+                                 static_cast<WPARAM>(static_cast<uint32_t>(UiHostCallbackType::MenuCommand)),
+                                 static_cast<LPARAM>(kKeyKeyMenuIdToggleSimplified));
+                    Expect(gearSvc->isSimplifiedChineseEnabled() != simpBeforeCb,
+                           "Section 18g-2: UiHostCallbackType::MenuCommand executes Simplified toggle without m_langBarButton");
+                    gearSvc->executePopupMenuCommand(kKeyKeyMenuIdToggleSimplified);
+                    gearSvc->Deactivate();
+                    gearSvc->Release();
+
+                    // 18g-3: Quarantined/evicted DLL recovers data dir & KeyKeyPreferences.exe via
+                    //        KEYKEYWIN_ACTIVE_RUNTIME_OVERRIDE while staying unpinned for clean DLL unload (§29e)
+                    //        and keeping FloatingBar visible via IsDataDirectoryHealthy.
+                    std::filesystem::path srcDll18g(dllPath);
+                    std::filesystem::path srcKlm18g = std::filesystem::path(dataDir) / L"Databases" / L"KeyKeyLexicon.klm";
+                    if (std::filesystem::exists(srcDll18g) && std::filesystem::exists(srcKlm18g)) {
+                        std::filesystem::path quarDir18g = tempUser / L"KeyKeyWin-PendingDelete-18g";
+                        std::filesystem::path activeRt18g = tempUser / L"runtime-20991231-235959";
+                        std::filesystem::create_directories(quarDir18g, ec);
+                        std::filesystem::create_directories(activeRt18g / L"Databases", ec);
+
+                        std::filesystem::path quarDll18g = quarDir18g / (L"locked-0-" + srcDll18g.filename().wstring() + L".pending");
+                        std::filesystem::path activeKlm18g = activeRt18g / L"Databases" / L"KeyKeyLexicon.klm";
+                        std::filesystem::path activePref18g = activeRt18g / L"KeyKeyPreferences.exe";
+                        std::filesystem::copy_file(srcDll18g, quarDll18g, std::filesystem::copy_options::overwrite_existing, ec);
+                        std::filesystem::copy_file(srcKlm18g, activeKlm18g, std::filesystem::copy_options::overwrite_existing, ec);
+                        {
+                            std::ofstream pf(activePref18g, std::ios::binary);
+                            pf << "MZ";
+                        }
+
+                        KeyKeyEngineRuntime::EvictSharedInstance();
+                        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", nullptr);
+                        SetEnvironmentVariableW(L"KEYKEYWIN_ACTIVE_RUNTIME_OVERRIDE", activeRt18g.wstring().c_str());
+
+                        HMODULE hQuar18g = LoadLibraryExW(quarDll18g.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
+                        Expect(hQuar18g != nullptr,
+                               "Section 18g-3: Loaded quarantined pending DLL for active-runtime fallback test");
+                        if (hQuar18g) {
+                            std::wstring resolvedData = KeyKeyEngineRuntime::ResolveDefaultDataDirectory(hQuar18g);
+                            std::wstring resolvedPref = ResolveActiveRuntimeSubPath(hQuar18g, L"KeyKeyPreferences.exe");
+                            Expect(_wcsicmp(resolvedData.c_str(), activeRt18g.wstring().c_str()) == 0,
+                                   "Section 18g-3: Quarantined DLL ResolveDefaultDataDirectory falls back to active runtime dir");
+                            Expect(_wcsicmp(resolvedPref.c_str(), activePref18g.wstring().c_str()) == 0,
+                                   "Section 18g-3: Quarantined DLL ResolveActiveRuntimeSubPath finds active KeyKeyPreferences.exe");
+
+                            auto rt1 = KeyKeyEngineRuntime::SharedInstance(hQuar18g);
+                            auto rt2 = KeyKeyEngineRuntime::SharedInstance(hQuar18g);
+                            Expect(rt1 != nullptr && rt1->isInitialized() &&
+                                       rt2 != nullptr && rt2->isInitialized() &&
+                                       _wcsicmp(rt1->dataDirectory().c_str(), activeRt18g.wstring().c_str()) == 0 &&
+                                       _wcsicmp(rt2->dataDirectory().c_str(), activeRt18g.wstring().c_str()) == 0 &&
+                                       rt1.use_count() == 1 && rt2.get() != rt1.get(),
+                                   "Section 18g-3: Quarantined DLL SharedInstance initializes cleanly against active runtime while staying unpinned for DLL unload");
+
+                            Expect(KeyKeyEngineRuntime::IsDataDirectoryHealthy(activeRt18g.wstring()),
+                                   "Section 18g-3: Recovered active runtime reports IsDataDirectoryHealthy=true");
+
+                            rt2.reset();
+                            rt1.reset();
+                            KeyKeyEngineRuntime::EvictSharedInstance();
+                            FreeLibrary(hQuar18g);
+                        }
+
+                        SetEnvironmentVariableW(L"KEYKEYWIN_ACTIVE_RUNTIME_OVERRIDE", nullptr);
+                        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
+                        std::filesystem::remove_all(quarDir18g, ec);
+                        std::filesystem::remove_all(activeRt18g, ec);
+                    } else {
+                        Expect(false, "Section 18g-3: Missing test DLL or KeyKeyLexicon.klm fixture");
+                    }
                 }
             }
 

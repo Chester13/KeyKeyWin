@@ -12,6 +12,7 @@
 #include "NotifyWindow.h"
 #include "PunctuationKeyboardWindow.h"
 #include "SymbolWindow.h"
+#include "UiHostClient.h"
 
 #include <msctf.h>
 #include <ctffunc.h>
@@ -120,6 +121,8 @@ public:
     void selectInputMethodFromLangBar(const std::string& identifier);
     void openSymbolPopupFromLangBar();
     void openPunctuationKeyboardFromLangBar();
+    KeyKeyPopupMenuSnapshot capturePopupMenuSnapshot() const;
+    HRESULT executePopupMenuCommand(UINT wID);
     HRESULT launchPreferencesApp(const std::wstring& arguments);
 
     // Deterministic unit-testing inspection helpers.
@@ -151,6 +154,14 @@ public:
     DWORD activateFlagsForTest() const { return m_activateFlags; }
     const CandidateWindowData& lastCandidateWindowDataForTest() const { return m_lastCandidateWindowData; }
     bool hasRuntimeForTest() const { return m_runtime != nullptr; }
+    bool isUsingRemoteUiHostForTest() const { return m_useRemoteUiHost || m_forceRemoteUiHostForTest; }
+    void setForceRemoteUiHostForTest(bool force) { m_forceRemoteUiHostForTest = force; }
+    bool hasThreadFocusLossForTest() const { return m_hasThreadFocusLoss; }
+    bool hasLangBarButtonForTest() const { return m_langBarButton != nullptr; }
+    bool isRemoteFloatingBarVisibleForTest() const { return m_remoteFloatingBarVisible; }
+    HWND uiHostCallbackHwndForTest() const { return m_uiHostClient.callbackHwnd(); }
+    bool ensureFloatingBarWindowForTest() { return ensureFloatingBarWindow(); }
+    bool ensureUiHostClientForTest() { return ensureUiHostClient(); }
     HRESULT applyStepResultForTest(ITfContext* context, const KeyKeyStepResult& result) {
         return applyStepResult(context, result, true);
     }
@@ -240,6 +251,18 @@ private:
     RECT fallbackCaretRect() const;
     ITfContext* getFocusedContext() const;
 
+    bool ensureUiHostClient();
+    bool shouldDelegateToUiHost(HWND probePopupHwnd = nullptr);
+    void hideAllLocalPopups();
+    void hideAllRemotePopups();
+    void handleUiHostCallback(UiHostCallbackType type, LPARAM lp);
+    KeyKeyPopupMenuSnapshot buildMenuSnapshotForUiHost() const;
+    bool isCandidatePopupVisibleEffective() const;
+    bool isFloatingBarVisibleEffective() const;
+    bool isInputBufferVisibleEffective() const;
+    bool isPunctuationKeyboardVisibleEffective() const;
+    bool isSymbolWindowVisibleEffective() const;
+
     volatile LONG m_refCount;
     ITfThreadMgr* m_threadMgr = nullptr;
     TfClientId m_clientId = TF_CLIENTID_NULL;
@@ -263,6 +286,7 @@ private:
     uint64_t m_inputScopeGeneration = 0;
     bool m_cachedInputScopeIsPassword = false;
     bool m_hasExplicitFocusLoss = false;
+    bool m_hasThreadFocusLoss = false;
     bool m_isProfileActive = true;
     bool m_hasValidCaretRect = false;
     size_t m_lastCursorIndex = 0;
@@ -305,6 +329,16 @@ private:
     NotifyWindow m_toolTipWindow;
     SymbolWindow m_symbolWindow;
     RECT m_lastCaretRect = {200, 200, 202, 224};
+
+    UiHostClient m_uiHostClient;
+    bool m_useRemoteUiHost = false;
+    bool m_forceRemoteUiHostForTest = false;
+    bool m_remoteCandidateVisible = false;
+    bool m_remoteFloatingBarVisible = false;
+    bool m_remoteInputBufferVisible = false;
+    bool m_remotePunctKeyboardVisible = false;
+    bool m_remoteSymbolWindowVisible = false;
+    std::vector<KeyKeySymbolCategory> m_remoteSymbolCategories;
 };
 
 } // namespace KeyKeyWin

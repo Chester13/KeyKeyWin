@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "ThemeHelper.h"
+
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -20,6 +22,7 @@ public:
     static constexpr const wchar_t* kWindowClassName = L"KeyKeyWin.TSF.PunctuationKeyboard";
 
     using SymbolSelectedCallback = std::function<void(const std::wstring& symbol)>;
+    using CloseRequestedCallback = std::function<void()>;
 
     PunctuationKeyboardWindow();
     ~PunctuationKeyboardWindow();
@@ -31,6 +34,7 @@ public:
     void destroy();
 
     void setOnSymbolSelected(SymbolSelectedCallback cb);
+    void setOnCloseRequested(CloseRequestedCallback cb);
     void show(const RECT& anchorRect,
               bool followCursor,
               const std::string& themeMode,
@@ -39,7 +43,7 @@ public:
     bool isVisible() const;
     HWND hwnd() const { return m_hwnd; }
     void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
-    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    bool hasRenderTargetForTest() const { return m_presenter.hasTarget(); }
     UINT layoutDpiForTest() const { return m_layoutDpi; }
 
     // Resolves physical QWERTY virtual key to its classic KeyKey BIKeyboardForm symbol.
@@ -71,13 +75,14 @@ private:
 
     static const std::vector<KeyDef>& keyDefinitions();
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
-    LRESULT handleMessage(UINT msg, WPARAM wp, LPARAM lp);
+    LRESULT handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void computeLayout(UINT dpi, int& outWidth, int& outHeight);
-    void render();
+    void render(HDC paintDc = nullptr);
     void ensureD2DResources();
     void discardD2DResources();
 
     HWND m_hwnd = nullptr;
+    bool m_creatingHwnd = false;
     std::string m_themeMode = "Auto";
     std::string m_uiLanguage = "zh_HK";
     UINT m_layoutDpi = 96;
@@ -96,10 +101,11 @@ private:
     POINT m_dragWinStart = {};
 
     SymbolSelectedCallback m_onSelected;
+    CloseRequestedCallback m_onCloseRequested;
 
     ID2D1Factory* m_d2dFactory = nullptr;
     IDWriteFactory* m_dwriteFactory = nullptr;
-    ID2D1HwndRenderTarget* m_renderTarget = nullptr;
+    PopupD2DPresenter m_presenter;
 };
 
 } // namespace KeyKeyWin

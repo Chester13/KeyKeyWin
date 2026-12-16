@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.4" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.5" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 與 WOW64 x86" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
@@ -76,13 +76,13 @@
 
 | 安裝檔案 | 說明 | 檔案大小 |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.4.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Setup-1.0.4.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~14 MiB` |
-| [`KeyKeyWin-Portable-1.0.4-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Portable-1.0.4-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~13.5 MiB` |
-| [所有版本（`v1.0.4`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
+| **[`KeyKeyWin-Setup-1.0.5.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Setup-1.0.5.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~14 MiB` |
+| [`KeyKeyWin-Portable-1.0.5-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Portable-1.0.5-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~13.5 MiB` |
+| [所有版本（`v1.0.5`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
 
 ### 3 步圖形介面安裝（60 秒完成，無需重新開機）
 
-1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.4.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Setup-1.0.4.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
+1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.5.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Setup-1.0.5.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
 2. **一頁完成個人化設定：** 點按「**下一步 &gt;**」，選擇介面語言（`繁體中文`、`简体中文` 或 `English`）、預設主要輸入法（*智慧粵語：耶魯／粵拼*、*速成五代（香港）*、*倉頡五代（香港）*、*速成三代*、*倉頡三代*、*五筆畫* 或 *好打注音*）及配色風格（*Windows 11 自動深淺色* 或 *經典 KeyKey 紫黑主題*），亦可在精靈內直接預先匯入自訂 `.cin` 檔案，然後按「**立即安裝**」。
 3. **在 Windows 11 任何位置按 `Win + Space`** 切換至 **KeyKey** 即可開始打字，無需登出或重啟電腦（完成頁更內建即時試打區）。
 
@@ -98,9 +98,9 @@
 
 - **靜默圖形安裝程式：**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.4.exe --quiet
+  .\KeyKeyWin-Setup-1.0.5.exe --quiet
   ```
-- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.4-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Portable-1.0.4-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
+- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.5-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Portable-1.0.5-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -194,7 +194,7 @@
 
 **KeyKeyWin** 是**由零編寫的淨室架構（Clean-Room Build），並非舊版分支（Fork）**，亦不因遷就跨平台抽象層而犧牲桌面體驗；每個子系統均專為 **Windows 11 與未來各代 Windows** 的長遠穩定運作而設。
 
-| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.4`，2026） |
+| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.5`，2026） |
 | :--- | :--- | :--- |
 | **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static`，**免裝 VC++ 執行階段**） |
 | **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（約 `14 MiB` 安裝包） |
@@ -234,18 +234,18 @@
 
 ### 4. 原生 Windows 11 TSF COM 伺服器與免重啟熱更新
 - **雙架構處理程序內 COM（`KeyKeyTSF64.dll` 與 `KeyKeyTSF32.dll`）：** 註冊 Windows 11 通用繁體中文 `0x0404` 設定檔（`bEnabledByDefault = FALSE`），並以加法模式透過 `input.dll!InstallLayoutOrTip` 啟用（清除 KeyKey 自身的舊版 `0x0C04` 設定檔；當 `zh-Hant-HK` 下沒有其他 `0C04:` 輸入法時寫入 `TransientLangId = 0x0404`，否則保留原值），完整共存 Windows 內置速成／倉頡與魔改 XP 舊速成；同時實作 `IMMERSIVESUPPORT`、`SYSTRAYSUPPORT`、`UIELEMENTENABLED`、`INPUTMODECOMPARTMENT`、`COMLESS`、`DISPLAYATTRIBUTEPROVIDER` 與宿主視窗 Z-Band 繼承，確保在 UWP 與 Windows 搜尋列（winbar）正常顯示輸入欄與選字窗。
-- **Direct2D + DirectWrite 每螢幕 DPI 介面：** 採用 `zh-HK` 地區字形塑形並支援 HKSCS 第二平面字元回退，涵蓋 `FloatingBarWindow`、`InputBufferWindow`（當宿主程式拒絕內嵌組字 `StartComposition` 時自動接管）、`CandidateWindow`、`PunctuationKeyboardWindow`、`SymbolWindow`、`NotifyWindow` 以及專為全螢幕 UILess 應用程式設計的 `ITfCandidateListUIElement`。
-- **Chromium 零 `SetText` 翻頁與熱更新切換：** 空白鍵純翻頁絕不在 Chromium `TSFTextStore` 內重複寫入 `ITfRange::SetText`；升級安裝時自動透過 `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` 熱替換執行中引擎。
-- **離線 TSF 防火牆與 SHA-256 校驗手動更新器：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll` 與 `KeyKeyPhraseHelper.dll` 維持零網路函式庫匯入；版本檢查僅於使用者在 `KeyKeyPreferences.exe` 主動點按時透過 HTTPS 執行，具備嚴格 GitHub 重新導向白名單、`SHA256SUMS.txt` 與 GitHub API 雙重雜湊驗證、ACL 保護的 `%LOCALAPPDATA%\KeyKeyWin\Updates` 暫存目錄，以及 `--upgrade` 一鍵交接 `KeyKeySetup.exe`。
+- **Direct2D + DirectWrite 每螢幕 DPI 介面與輕量 UWP 介面助手（`KeyKeyUIHost.exe`）：** 全部六個彈出視窗（`FloatingBarWindow`、`InputBufferWindow`、`CandidateWindow`、`PunctuationKeyboardWindow`、`SymbolWindow`、`NotifyWindow`）統一採用 `ID2D1DCRenderTarget` + 32-bpp DIB + `BitBlt` 軟體繪製管線（支援 `zh-HK` 字形塑形與 HKSCS 第二平面回退），確保 Windows 搜尋列等 LPAC 介面實色顯示；遇上受限於 Band-15／DWM 遮蔽的桌面 UWP 應用程式（例如 Microsoft Store）時，動態交由輕量（約 408 KiB）、完全離線的中權限 `KeyKeyUIHost.exe` 介面助手繪製（零 Rust、SQLite 與網路函式庫），並保留全螢幕 UILess 應用程式使用的 `ITfCandidateListUIElement`。
+- **Chromium 零 `SetText` 翻頁與熱更新切換：** 空白鍵純翻頁絕不在 Chromium `TSFTextStore` 內重複寫入 `ITfRange::SetText`；升級安裝時自動透過 `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` 熱替換執行中引擎，並即時通知 `KeyKeyUIHost.exe` 退出以釋放檔案。
+- **離線 TSF 防火牆與 SHA-256 校驗手動更新器：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll`、`KeyKeyPhraseHelper.dll` 與 `KeyKeyUIHost.exe` 維持零網路函式庫匯入；版本檢查僅於使用者在 `KeyKeyPreferences.exe` 主動點按時透過 HTTPS 執行，具備嚴格 GitHub 重新導向白名單、`SHA256SUMS.txt` 與 GitHub API 雙重雜湊驗證、ACL 保護的 `%LOCALAPPDATA%\KeyKeyWin\Updates` 暫存目錄，以及 `--upgrade` 一鍵交接 `KeyKeySetup.exe`。
 
 ---
 
 ## 私隱保障與開源詞庫授權
 
 ### 私隱承諾
-- **輸入法引擎 100% 完全離線：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll` 與 `KeyKeyPhraseHelper.dll` 絕不含任何網路程式碼，亦絕不上傳你的任何打字內容或個人詞庫。
+- **輸入法引擎與介面助手 100% 完全離線：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll`、`KeyKeyPhraseHelper.dll` 與 `KeyKeyUIHost.exe` 絕不含任何網路程式碼，亦絕不上傳你的任何打字內容或個人詞庫。
 - **僅於主動點按時檢查更新：** `KeyKeyPreferences.exe` 於啟動及背景均零聯網，**僅在您主動點按「檢查更新」時**才透過 HTTPS 連線至 GitHub Releases，並於啟動升級前嚴格驗證下載檔的 `SHA256SUMS.txt` 數位校驗值。
-- **零遙測、無常駐背景服務：** 沒有統計追蹤、沒有自動回報程式、也沒有常駐背景 Daemon；所有個人設定皆以清晰可讀的原子 XML `.plist` 與本機 SQLite WAL 儲存於 `%APPDATA%\KeyKey`。
+- **零遙測、無系統背景服務：** 沒有統計追蹤、沒有自動回報程式、也沒有常駐 Windows 系統服務。唯一的工作階段輔助程式是 `KeyKeyUIHost.exe`（僅約 408 KiB 的純離線中權限 Win32 介面繪製助手，專責為 Band-15 UWP 沙盒程式繪製選字窗，並於解除安裝時完整移除）；所有個人設定皆以清晰可讀的原子 XML `.plist` 與本機 SQLite WAL 儲存於 `%APPDATA%\KeyKey`。
 
 ### 可重現的 19 個寬鬆授權語料建置流程（`Tools/BuildDatabase.py`）
 每次建置詞庫都會下載並以 SHA-256 校驗來自 **7 個寬鬆開源專案的 19 個純文字資料檔**（同時於 `KeyKeyDbCooker.exe` 內建支援 `--from-source-only` 離線無網建置模式）：
@@ -295,7 +295,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.4.exe）、免安裝 ZIP 與 SHA256SUMS.txt
+# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.5.exe）、免安裝 ZIP 與 SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 

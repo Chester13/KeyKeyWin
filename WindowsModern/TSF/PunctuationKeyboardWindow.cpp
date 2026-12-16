@@ -5,7 +5,6 @@
 
 #include "PunctuationKeyboardWindow.h"
 #include "ThemeHelper.h"
-#include "../Core/KeyKeyEngine.h"
 
 #include <windowsx.h>
 #include <algorithm>
@@ -16,10 +15,10 @@ namespace KeyKeyWin {
 namespace {
 
 std::wstring LocalizedKeyboardTitle(const std::string& uiLang) {
-    if (KeyKeyEngineRuntime::IsEnglishUiLocaleTag(uiLang)) {
+    if (IsEnglishUiLocaleTagInline(uiLang)) {
         return L"Punctuation Keyboard";
     }
-    if (KeyKeyEngineRuntime::IsSimplifiedChineseUiLocaleTag(uiLang)) {
+    if (IsSimplifiedChineseUiLocaleTagInline(uiLang)) {
         return L"\u6807\u70B9\u7B26\u53F7\u952E\u76D8";
     }
     return L"\u6A19\u9EDE\u7B26\u865F\u9375\u76E4";
@@ -100,17 +99,28 @@ PunctuationKeyboardWindow::~PunctuationKeyboardWindow() {
 }
 
 bool PunctuationKeyboardWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
+    if (m_creatingHwnd) {
+        return false;
+    }
     if (m_hwnd && IsWindow(m_hwnd)) {
         if (!NeedsPopupOwnerOrBandRebind(m_hwnd, ownerHwnd)) {
             return true;
         }
+    }
+    struct CreatingGuard {
+        bool& flag;
+        explicit CreatingGuard(bool& f) : flag(f) { flag = true; }
+        ~CreatingGuard() { flag = false; }
+    } creatingGuard(m_creatingHwnd);
+
+    if (m_hwnd && IsWindow(m_hwnd)) {
         discardD2DResources();
         HWND oldHwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
         if (GetCapture() == oldHwnd) {
             ReleaseCapture();
         }
-        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
         DestroyWindow(oldHwnd);
         m_mouseDown = false;
         m_dragging = false;
@@ -136,14 +146,24 @@ bool PunctuationKeyboardWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
         }
     }
 
-    m_hwnd = CreateOwnedTopmostPopupWindow(
+    HWND createdHwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         kWindowClassName,
         L"",
         WS_POPUP,
         0, 0, 1, 1,
         ownerHwnd, hInst, this);
-    return m_hwnd != nullptr;
+    if (!createdHwnd) {
+        return false;
+    }
+    if (m_hwnd && m_hwnd != createdHwnd && IsWindow(m_hwnd)) {
+        HWND stray = m_hwnd;
+        m_hwnd = nullptr;
+        SetWindowLongPtrW(stray, GWLP_USERDATA, 0);
+        DestroyWindow(stray);
+    }
+    m_hwnd = createdHwnd;
+    return true;
 }
 
 void PunctuationKeyboardWindow::destroy() {
@@ -159,10 +179,10 @@ void PunctuationKeyboardWindow::destroy() {
     if (m_hwnd) {
         HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         if (GetCapture() == hwnd) {
             ReleaseCapture();
         }
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         DestroyWindow(hwnd);
     }
     m_mouseDown = false;
@@ -174,6 +194,10 @@ void PunctuationKeyboardWindow::setOnSymbolSelected(SymbolSelectedCallback cb) {
     m_onSelected = std::move(cb);
 }
 
+void PunctuationKeyboardWindow::setOnCloseRequested(CloseRequestedCallback cb) {
+    m_onCloseRequested = std::move(cb);
+}
+
 void PunctuationKeyboardWindow::ensureD2DResources() {
     if (!m_d2dFactory) {
         m_d2dFactory = AcquireSharedD2DFactory();
@@ -181,27 +205,13 @@ void PunctuationKeyboardWindow::ensureD2DResources() {
     if (!m_dwriteFactory) {
         m_dwriteFactory = AcquireSharedDWriteFactory();
     }
-    if (!m_renderTarget && m_d2dFactory && m_hwnd) {
-        RECT rc = {};
-        GetClientRect(m_hwnd, &rc);
-        D2D1_SIZE_U sz = D2D1::SizeU(
-            static_cast<UINT32>((std::max)(1L, rc.right - rc.left)),
-            static_cast<UINT32>((std::max)(1L, rc.bottom - rc.top)));
-        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties();
-        props.dpiX = 96.0f;
-        props.dpiY = 96.0f;
-        m_d2dFactory->CreateHwndRenderTarget(
-            props,
-            D2D1::HwndRenderTargetProperties(m_hwnd, sz),
-            &m_renderTarget);
+    if (m_d2dFactory && m_hwnd && !m_presenter.hasTarget()) {
+        m_presenter.ensureTarget(m_d2dFactory);
     }
 }
 
 void PunctuationKeyboardWindow::discardD2DResources() {
-    if (m_renderTarget) {
-        m_renderTarget->Release();
-        m_renderTarget = nullptr;
-    }
+    m_presenter.discard();
 }
 
 void PunctuationKeyboardWindow::computeLayout(UINT dpi, int& outWidth, int& outHeight) {
@@ -286,14 +296,6 @@ void PunctuationKeyboardWindow::show(const RECT& anchorRect,
     m_hasNativeDwmBorder = ApplyWin11WindowChrome(m_hwnd, pal.isDark, &pal.border);
 
     SetWindowPos(m_hwnd, HWND_TOPMOST, pos.x, pos.y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (m_renderTarget) {
-        HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
-            static_cast<UINT32>((std::max)(1, width)),
-            static_cast<UINT32>((std::max)(1, height))));
-        if (hrResize == D2DERR_RECREATE_TARGET) {
-            discardD2DResources();
-        }
-    }
     render();
 }
 
@@ -501,33 +503,29 @@ void PunctuationKeyboardWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (brBorder) brBorder->Release();
 
     HRESULT hr = rt->EndDraw();
-    if (rt == m_renderTarget && m_forceRecreateTargetOnceForTest) {
+    ID2D1RenderTarget* presenterTarget = m_presenter.target();
+    if (rt == presenterTarget && m_forceRecreateTargetOnceForTest) {
         m_forceRecreateTargetOnceForTest = false;
         hr = D2DERR_RECREATE_TARGET;
     }
-    if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
+    if (hr == D2DERR_RECREATE_TARGET && rt == presenterTarget) {
         discardD2DResources();
         m_deviceLostDuringRender = true;
     }
 }
 
-void PunctuationKeyboardWindow::render() {
+void PunctuationKeyboardWindow::render(HDC paintDc) {
     if (!m_hwnd) return;
     ensureD2DResources();
-    if (!m_renderTarget) return;
-    RECT rc = {};
-    GetClientRect(m_hwnd, &rc);
-    float w = static_cast<float>((std::max)(1L, rc.right - rc.left));
-    float h = static_cast<float>((std::max)(1L, rc.bottom - rc.top));
-    m_deviceLostDuringRender = false;
-    renderToTarget(m_renderTarget, w, h, m_layoutDpi, !m_hasNativeDwmBorder);
-    if (m_deviceLostDuringRender) {
-        m_deviceLostDuringRender = false;
-        ensureD2DResources();
-        if (m_renderTarget) {
-            renderToTarget(m_renderTarget, w, h, m_layoutDpi, !m_hasNativeDwmBorder);
-        }
-    }
+    if (!m_d2dFactory || !m_dwriteFactory) return;
+    m_presenter.present(
+        m_hwnd,
+        paintDc,
+        m_d2dFactory,
+        m_deviceLostDuringRender,
+        [&](ID2D1RenderTarget* rt, float w, float h) {
+            renderToTarget(rt, w, h, m_layoutDpi, !m_hasNativeDwmBorder);
+        });
 }
 
 LRESULT CALLBACK PunctuationKeyboardWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -535,40 +533,60 @@ LRESULT CALLBACK PunctuationKeyboardWindow::WndProc(HWND hwnd, UINT msg, WPARAM 
     if (msg == WM_NCCREATE) {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
         self = reinterpret_cast<PunctuationKeyboardWindow*>(cs->lpCreateParams);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
-        self->m_hwnd = hwnd;
+        if (self) {
+            if (self->m_hwnd && self->m_hwnd != hwnd && IsWindow(self->m_hwnd)) {
+                HWND oldHwnd = self->m_hwnd;
+                self->m_hwnd = nullptr;
+                SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
+                DestroyWindow(oldHwnd);
+            }
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+            self->m_hwnd = hwnd;
+        }
     } else {
         self = reinterpret_cast<PunctuationKeyboardWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
-    if (self) {
-        return self->handleMessage(msg, wp, lp);
+    if (!self) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    return DefWindowProcW(hwnd, msg, wp, lp);
+    if (self->m_hwnd != hwnd) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if (msg != WM_DESTROY && msg != WM_NCDESTROY && IsWindow(hwnd)) {
+            ShowWindow(hwnd, SW_HIDE);
+            DestroyWindow(hwnd);
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    return self->handleMessage(hwnd, msg, wp, lp);
 }
 
-LRESULT PunctuationKeyboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT PunctuationKeyboardWindow::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_POINTERACTIVATE:
         return PA_NOACTIVATE;
     case WM_WINDOWPOSCHANGED:
-        NotifyImePopupWindowPosChanged(m_hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
-        return DefWindowProcW(m_hwnd, msg, wp, lp);
+        NotifyImePopupWindowPosChanged(hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps = {};
-        BeginPaint(m_hwnd, &ps);
-        render();
-        EndPaint(m_hwnd, &ps);
+        BeginPaint(hwnd, &ps);
+        render(ps.hdc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_PRINTCLIENT: {
+        render(reinterpret_cast<HDC>(wp));
         return 0;
     }
     case WM_MOUSEMOVE: {
         POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         if (m_mouseDown) {
             POINT scr = pt;
-            ClientToScreen(m_hwnd, &scr);
+            ClientToScreen(hwnd, &scr);
             int dx = scr.x - m_dragStartScreen.x;
             int dy = scr.y - m_dragStartScreen.y;
             if (!m_dragging && (std::abs(dx) >= 4 || std::abs(dy) >= 4)) {
@@ -576,7 +594,7 @@ LRESULT PunctuationKeyboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
             }
             if (m_dragging) {
                 RECT wr = {};
-                GetWindowRect(m_hwnd, &wr);
+                GetWindowRect(hwnd, &wr);
                 int winW = (std::max)(1, static_cast<int>(wr.right - wr.left));
                 int winH = (std::max)(1, static_cast<int>(wr.bottom - wr.top));
                 HMONITOR mon = MonitorFromPoint(scr, MONITOR_DEFAULTTONEAREST);
@@ -592,7 +610,7 @@ LRESULT PunctuationKeyboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
                 int nx = (std::clamp)(static_cast<int>(m_dragWinStart.x) + dx, static_cast<int>(work.left), maxX);
                 int ny = (std::clamp)(static_cast<int>(m_dragWinStart.y) + dy, static_cast<int>(work.top), maxY);
                 SetWindowPos(
-                    m_hwnd, HWND_TOPMOST,
+                    hwnd, HWND_TOPMOST,
                     nx, ny,
                     0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
                 return 0;
@@ -602,7 +620,7 @@ LRESULT PunctuationKeyboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
             TRACKMOUSEEVENT tme = {};
             tme.cbSize = sizeof(tme);
             tme.dwFlags = TME_LEAVE;
-            tme.hwndTrack = m_hwnd;
+            tme.hwndTrack = hwnd;
             if (TrackMouseEvent(&tme)) {
                 m_trackingMouseLeave = true;
             }
@@ -635,26 +653,30 @@ LRESULT PunctuationKeyboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
         m_mouseDown = true;
         m_dragging = false;
         m_dragStartScreen = pt;
-        ClientToScreen(m_hwnd, &m_dragStartScreen);
+        ClientToScreen(hwnd, &m_dragStartScreen);
         RECT wr = {};
-        GetWindowRect(m_hwnd, &wr);
+        GetWindowRect(hwnd, &wr);
         m_dragWinStart = POINT{wr.left, wr.top};
-        SetCapture(m_hwnd);
+        SetCapture(hwnd);
         return 0;
     }
     case WM_LBUTTONUP: {
+        const bool hadMouseDown = m_mouseDown;
         bool wasDragging = m_dragging;
         m_mouseDown = false;
         m_dragging = false;
-        if (GetCapture() == m_hwnd) {
+        if (GetCapture() == hwnd) {
             ReleaseCapture();
         }
-        if (wasDragging) {
+        if (!hadMouseDown || wasDragging) {
             return 0;
         }
         POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         if (PtInRect(&m_closeRect, pt)) {
             hide();
+            if (m_onCloseRequested) {
+                m_onCloseRequested();
+            }
             return 0;
         }
         const auto& defs = keyDefinitions();
@@ -683,15 +705,7 @@ LRESULT PunctuationKeyboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
             const auto* suggested = reinterpret_cast<const RECT*>(lp);
             int x = suggested ? suggested->left : 0;
             int y = suggested ? suggested->top : 0;
-            SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
-            if (m_renderTarget) {
-                HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
-                    static_cast<UINT32>((std::max)(1, width)),
-                    static_cast<UINT32>((std::max)(1, height))));
-                if (hrResize == D2DERR_RECREATE_TARGET) {
-                    discardD2DResources();
-                }
-            }
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
             render();
         }
         return 0;
@@ -703,11 +717,13 @@ LRESULT PunctuationKeyboardWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp)
         m_trackingMouseLeave = false;
         m_hoverKey = -1;
         m_hoverClose = false;
-        SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
-        m_hwnd = nullptr;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if (m_hwnd == hwnd) {
+            m_hwnd = nullptr;
+        }
         return 0;
     default:
-        return DefWindowProcW(m_hwnd, msg, wp, lp);
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 

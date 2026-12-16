@@ -3014,8 +3014,13 @@ int main(int argc, char* argv[]) {
             Expect(warm1 && warm1->isInitialized(), "Section 29d: Warm SharedInstance populated prior to signaled eviction");
             warm1.reset();
 
-            HANDLE hEvict = CreateEventW(nullptr, TRUE, TRUE, KeyKeyEngineRuntime::kRuntimeEvictEventName);
-            Expect(hEvict != nullptr, "Section 29d: Created signaled Local\\KeyKeyWin_EvictRuntimeEvent");
+            std::wstring evictName29d = L"Local\\KeyKeyWin_CoreTestEvict_" + std::to_wstring(GetCurrentProcessId());
+            SetEnvironmentVariableW(L"KEYKEYWIN_EVICT_EVENT_NAME", evictName29d.c_str());
+            HANDLE hEvict = CreateEventW(nullptr, TRUE, TRUE, evictName29d.c_str());
+            if (hEvict) {
+                SetEvent(hEvict);
+            }
+            Expect(hEvict != nullptr, "Section 29d: Created signaled isolated eviction event");
             auto freshDuringEvict = KeyKeyEngineRuntime::SharedInstance();
             const KeyKeyEngineRuntime* freshPtr = freshDuringEvict.get();
             Expect(freshDuringEvict && freshDuringEvict->isInitialized() && freshPtr != warm1Ptr,
@@ -3032,6 +3037,7 @@ int main(int argc, char* argv[]) {
                 ResetEvent(hEvict);
                 CloseHandle(hEvict);
             }
+            SetEnvironmentVariableW(L"KEYKEYWIN_EVICT_EVENT_NAME", nullptr);
             KeyKeyEngineRuntime::EvictSharedInstance();
         }
 

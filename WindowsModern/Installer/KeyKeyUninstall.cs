@@ -29,9 +29,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.4.0")]
-[assembly: AssemblyFileVersion("1.0.4.0")]
-[assembly: AssemblyInformationalVersion("1.0.4-win11-2026")]
+[assembly: AssemblyVersion("1.0.5.0")]
+[assembly: AssemblyFileVersion("1.0.5.0")]
+[assembly: AssemblyInformationalVersion("1.0.5-win11-2026")]
 
 namespace KeyKeyInstaller
 {
@@ -165,6 +165,7 @@ namespace KeyKeyInstaller
                                 TsfHotSwapInterop.TipIdHk,
                                 TsfHotSwapInterop.TipIdTw,
                                 userKeyKeyDir);
+                            TsfHotSwapInterop.DismissAllKeyKeyPopupWindows(0);
                         }
                         catch { }
                     }
@@ -971,8 +972,8 @@ namespace KeyKeyInstaller
                     "  if ($defs.Count -ne $Names.Count) { throw \"Missing expected functions in $Path\" }\r\n" +
                     "  return [scriptblock]::Create(($defs | ForEach-Object { $_.Extent.Text }) -join \"`n\")\r\n" +
                     "}\r\n" +
-                    ". (Import-AstFuncs $InstallPs1 @('Initialize-KeyKeyUserDataPermissions','Register-KeyKeyCinAssociation'))\r\n" +
-                    ". (Import-AstFuncs $UninstallPs1 @('Get-KeyKeyOwnedUserProfileLangSubKeys','Reset-KeyKeyUserDataPermissions','Restore-KeyKeyCinAssociation','Clear-UserExplorerCinCache','Repair-KeyKeyUserHiveLanguageState','Initialize-KeyKeyPendingFileOps','New-KeyKeyProtectedQuarantineDir','Clear-StaleKeyKeyPendingDeleteDirs','Remove-KeyKeyInstallTree'))\r\n" +
+                    ". (Import-AstFuncs $InstallPs1 @('Initialize-KeyKeyUserDataPermissions','Register-KeyKeyCinAssociation','Register-KeyKeyUiHostAutorun'))\r\n" +
+                    ". (Import-AstFuncs $UninstallPs1 @('Get-KeyKeyOwnedUserProfileLangSubKeys','Reset-KeyKeyUserDataPermissions','Restore-KeyKeyCinAssociation','Clear-UserExplorerCinCache','Remove-KeyKeyUiHostAutorun','Repair-KeyKeyUserHiveLanguageState','Initialize-KeyKeyPendingFileOps','New-KeyKeyProtectedQuarantineDir','Clear-StaleKeyKeyPendingDeleteDirs','Remove-KeyKeyInstallTree'))\r\n" +
                     "\r\n" +
                     "# 1. Locale-independent SDDL Install -> Uninstall (Preserve) -> Reinstall round-trip\r\n" +
                     "# Use %TEMP% (where the user holds Full Control / WRITE_OWNER, matching %APPDATA%\\KeyKey) so non-elevated CTest on D:\\ can set Low-IL.\r\n" +
@@ -1075,6 +1076,26 @@ namespace KeyKeyInstaller
                     "    if ($null -ne $clsClean.OpenSubKey('KeyKeyWin.CinFile', $false)) { throw 'KeyKeyWin.CinFile survived restore (case C)' }\r\n" +
                     "    if ($null -ne $clsClean.OpenSubKey('.cin', $false)) { throw 'Clean-PC .cin key was not deleted (case C)' }\r\n" +
                     "  } finally { $clsClean.Dispose() }\r\n" +
+                    "\r\n" +
+                    "  # 2d. KeyKeyUIHost Run autorun registration and uninstall symmetry (unrelated Run entries preserved)\r\n" +
+                    "  $runSym = $hkcu.CreateSubKey(\"$RegSubKey\\UiHostRunSymmetry\")\r\n" +
+                    "  try {\r\n" +
+                    "    $seedRun = $runSym.CreateSubKey('SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run')\r\n" +
+                    "    try { $seedRun.SetValue('UnrelatedApp', '\"C:\\Other\\app.exe\"') } finally { $seedRun.Dispose() }\r\n" +
+                    "    Register-KeyKeyUiHostAutorun -BaseRoot $runSym -UiHostExePath 'C:\\Program Files\\KeyKeyWin\\runtime-1\\KeyKeyUIHost.exe'\r\n" +
+                    "    $checkRun = $runSym.OpenSubKey('SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ([string]$checkRun.GetValue('KeyKeyUIHost', '') -ne '\"C:\\Program Files\\KeyKeyWin\\runtime-1\\KeyKeyUIHost.exe\" --background') {\r\n" +
+                    "        throw 'Register-KeyKeyUiHostAutorun did not write expected Run entry'\r\n" +
+                    "      }\r\n" +
+                    "    } finally { $checkRun.Dispose() }\r\n" +
+                    "    Remove-KeyKeyUiHostAutorun -BaseRoots @($runSym)\r\n" +
+                    "    $afterRun = $runSym.OpenSubKey('SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ($null -ne $afterRun.GetValue('KeyKeyUIHost', $null)) { throw 'KeyKeyUIHost Run value survived Remove-KeyKeyUiHostAutorun' }\r\n" +
+                    "      if ([string]$afterRun.GetValue('UnrelatedApp', '') -ne '\"C:\\Other\\app.exe\"') { throw 'Unrelated Run value was disturbed by Remove-KeyKeyUiHostAutorun' }\r\n" +
+                    "    } finally { $afterRun.Dispose() }\r\n" +
+                    "  } finally { $runSym.Dispose() }\r\n" +
                     "\r\n" +
                     "  # 3 & 4. Explorer FileExts\\.cin cache + Cross-SID User Profile Languages, InputMethodOverride & Sole-Language Fallback\r\n" +
                     "  $tipClsid = '{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}'\r\n" +
@@ -1200,6 +1221,44 @@ namespace KeyKeyInstaller
                     "      if ($null -eq $plXAfter -or [string]$plXAfter.GetValue('2', '') -ne 'E0200404') { throw 'Modded XP Quick Preload E0200404 did not survive XP-only KeyKey uninstall' }\r\n" +
                     "    } finally { if ($plXAfter) { $plXAfter.Dispose() } }\r\n" +
                     "  } finally { $uXpOnly.Dispose() }\r\n" +
+                    "\r\n" +
+                    "  # 4e. Rotated per-runtime KeyKey CLSID ({B87C6A12-3D49-4F52-...}) is cleanly detected and removed even when -TipClsid is legacy, preserving MS Quick & XP Quick\r\n" +
+                    "  $rotClsid = '{B87C6A12-3D49-4F52-9A3D-1F8E7B42C605}'\r\n" +
+                    "  $rotTipId = \"0404:$rotClsid{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}\"\r\n" +
+                    "  $uRot = $hkcu.CreateSubKey(\"$RegSubKey\\UserHiveRotatedClsid\")\r\n" +
+                    "  try {\r\n" +
+                    "    $rotTipK = $uRot.CreateSubKey(\"Software\\Microsoft\\CTF\\TIP\\$rotClsid\"); $rotTipK.Dispose()\r\n" +
+                    "    $upR = $uRot.CreateSubKey('Control Panel\\International\\User Profile')\r\n" +
+                    "    try {\r\n" +
+                    "      $upR.SetValue('Languages', [string[]]@('en-US', 'zh-Hant-HK'), [Microsoft.Win32.RegistryValueKind]::MultiString)\r\n" +
+                    "      $upR.SetValue('InputMethodOverride', $rotTipId)\r\n" +
+                    "      $hkR = $upR.CreateSubKey('zh-Hant-HK')\r\n" +
+                    "      try {\r\n" +
+                    "        $hkR.SetValue('TransientLangId', 0x0404, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n" +
+                    "        $hkR.SetValue($msQuick, 1, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n" +
+                    "        $hkR.SetValue($rotTipId, 2, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n" +
+                    "      } finally { $hkR.Dispose() }\r\n" +
+                    "    } finally { $upR.Dispose() }\r\n" +
+                    "    $plR = $uRot.CreateSubKey('Keyboard Layout\\Preload')\r\n" +
+                    "    try { $plR.SetValue('1', '00000409'); $plR.SetValue('2', 'E0200404') } finally { $plR.Dispose() }\r\n" +
+                    "    $rotOwned = @(Get-KeyKeyOwnedUserProfileLangSubKeys -UserHiveRoot $uRot -TipClsid $tipClsid)\r\n" +
+                    "    if ($rotOwned.Count -ne 1 -or $rotOwned[0] -ne 'zh-Hant-HK') { throw \"Case 4e: Expected rotated CLSID owned=@('zh-Hant-HK'), got $($rotOwned -join ',')\" }\r\n" +
+                    "    Repair-KeyKeyUserHiveLanguageState -UserHiveRoot $uRot -TipClsid $tipClsid -AddedZhHk 0 -AddedZhTw 0 -FallbackHkTip $msQuick -FallbackTwTip $msBopo\r\n" +
+                    "    if ($null -ne $uRot.OpenSubKey(\"Software\\Microsoft\\CTF\\TIP\\$rotClsid\", $false)) { throw 'Case 4e: Rotated CTF TIP subkey survived uninstall' }\r\n" +
+                    "    $upRAfter = $uRot.OpenSubKey('Control Panel\\International\\User Profile', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ($null -ne $upRAfter.GetValue('InputMethodOverride', $null)) { throw 'Case 4e: Rotated InputMethodOverride survived uninstall' }\r\n" +
+                    "      $hkRAfter = $upRAfter.OpenSubKey('zh-Hant-HK', $false)\r\n" +
+                    "      try {\r\n" +
+                    "        if ($null -eq $hkRAfter -or $null -eq $hkRAfter.GetValue($msQuick, $null)) { throw 'Case 4e: MS Quick did not survive rotated CLSID uninstall' }\r\n" +
+                    "        if ($null -ne $hkRAfter.GetValue($rotTipId, $null)) { throw 'Case 4e: Rotated KeyKey TIP value survived uninstall' }\r\n" +
+                    "      } finally { if ($hkRAfter) { $hkRAfter.Dispose() } }\r\n" +
+                    "    } finally { if ($upRAfter) { $upRAfter.Dispose() } }\r\n" +
+                    "    $plRAfter = $uRot.OpenSubKey('Keyboard Layout\\Preload', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ($null -eq $plRAfter -or [string]$plRAfter.GetValue('2', '') -ne 'E0200404') { throw 'Case 4e: XP Quick Preload E0200404 did not survive rotated CLSID uninstall' }\r\n" +
+                    "    } finally { if ($plRAfter) { $plRAfter.Dispose() } }\r\n" +
+                    "  } finally { $uRot.Dispose() }\r\n" +
                     "} finally {\r\n" +
                     "  try { $hkcu.DeleteSubKeyTree($RegSubKey, $false) } catch { }\r\n" +
                     "}\r\n" +
