@@ -38,7 +38,7 @@ public:
     CandidateWindow();
     ~CandidateWindow();
 
-    bool ensureCreated(HINSTANCE hInst);
+    bool ensureCreated(HINSTANCE hInst, HWND ownerHwnd = nullptr);
     void destroy();
 
     void setCallbacks(CandidateClickCallback onClick, PageChangeCallback onPage);

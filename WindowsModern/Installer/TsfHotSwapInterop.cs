@@ -10,6 +10,7 @@
 //
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -46,8 +47,12 @@ namespace KeyKeyWinNative
     {
         public const string TipClsidStr = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}";
         public const string TipProfileGuidStr = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}";
-        public const string TipIdHk = "0C04:" + TipClsidStr + TipProfileGuidStr;
-        public const string TipIdTw = "0404:" + TipClsidStr + TipProfileGuidStr;
+        public const string TipId = "0404:" + TipClsidStr + TipProfileGuidStr;
+        public const string LegacyTipIdHk = "0C04:" + TipClsidStr + TipProfileGuidStr;
+        public const string TipIdHk = LegacyTipIdHk;
+        public const string TipIdTw = TipId;
+        public const string MsQuickHkTipId = "0404:{531FDEBF-9B4C-4A43-A2AA-960E8FCDC732}{6024B45F-5C54-11D4-B921-0080C882687E}";
+        public const string MsBopomofoTwTipId = "0404:{B115690A-EA02-48D5-A231-E3578D2FDF80}{B2F9C502-1742-11D4-9790-0080C882687E}";
         public const string EvictRuntimeEventName = @"Local\KeyKeyWin_EvictRuntimeEvent";
         public const string EvictActiveMarkerFileName = ".keykey_evict_active";
 
@@ -61,6 +66,7 @@ namespace KeyKeyWinNative
         private const uint TfIppmfForSession = 0x20000000;
         private const uint TfIppmfEnableProfile = 0x00000001;
         private const uint IlotUninstall = 0x00000001;
+        private const uint IlotNoApplyToCurrentSession = 0x00000020;
 
         [ComImport]
         [Guid("71C6E74C-0F28-11D8-A82A-00065B84435C")]
@@ -118,12 +124,33 @@ namespace KeyKeyWinNative
         [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
 
+        [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool InstallLayoutOrTipUserReg(
+            string pszUserReg,
+            string pszSystemReg,
+            string pszSoftwareReg,
+            string psz,
+            uint dwFlags);
+
         public static bool InstallLayoutOrTipSafe(string tipId, uint dwFlags)
         {
             if (string.IsNullOrWhiteSpace(tipId)) return false;
             try
             {
                 return InstallLayoutOrTip(tipId, dwFlags);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool InstallLayoutOrTipUserRegSafe(string userRegPath, string tipId, uint dwFlags)
+        {
+            if (string.IsNullOrWhiteSpace(userRegPath) || string.IsNullOrWhiteSpace(tipId)) return false;
+            try
+            {
+                return InstallLayoutOrTipUserReg(userRegPath, "SYSTEM", "SOFTWARE", tipId, dwFlags);
             }
             catch
             {
@@ -266,9 +293,22 @@ namespace KeyKeyWinNative
                             {
                                 if (valName.IndexOf(TipClsidStr, StringComparison.OrdinalIgnoreCase) >= 0)
                                 {
-                                    if (isHk) snap.HadHkTip = true;
-                                    if (isTw) snap.HadTwTip = true;
-                                    break;
+                                    if (valName.StartsWith("0C04:", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        snap.HadHkTip = true;
+                                    }
+                                    if (valName.StartsWith("0404:", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        snap.HadTwTip = true;
+                                    }
+                                    if (isHk && !valName.StartsWith("0404:", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        snap.HadHkTip = true;
+                                    }
+                                    if (isTw)
+                                    {
+                                        snap.HadTwTip = true;
+                                    }
                                 }
                             }
                         }
@@ -305,11 +345,9 @@ namespace KeyKeyWinNative
                         if (detectedLang == 0x0C04) snap.HadHkTip = true;
                         if (detectedLang == 0x0404) snap.HadTwTip = true;
                     }
-                    // Deliberately do NOT query profMgr.GetProfile(..., 0x0C04/0x0404) for TF_IPP_FLAG_ENABLED:
-                    // Registrar.cpp registers both profiles with bEnabledByDefault=TRUE in HKLM, so msctf.dll
-                    // reports both enabled immediately after regsvr32 even on a fresh install, which would
-                    // falsely install duplicate zh-HK + zh-TW KeyKey entries. HadHkTip/HadTwTip therefore
-                    // come strictly from HKCU\Control Panel\International\User Profile + GetActiveProfile.
+                    // Derive HadHkTip/HadTwTip strictly from HKCU\Control Panel\International\User Profile
+                    // + GetActiveProfile (Registrar.cpp registers only 0x0404 with bEnabledByDefault=FALSE,
+                    // while pre-v1.0.4 upgrades may still hold legacy 0C04 entries in HKCU).
                 }
                 catch { }
                 finally
@@ -537,6 +575,352 @@ namespace KeyKeyWinNative
         public static void FlushUninstalledTipFromLiveSession(string tipIdHk, string tipIdTw, string userKeyKeyDir = null)
         {
             ReleaseActiveKeyKeyTipWithSnapshot(tipIdHk, tipIdTw, userKeyKeyDir, null);
+        }
+
+        private static bool IsHkFamilyLangTag(string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return false;
+            return Regex.IsMatch(tag, @"^zh-(Hant-)?(HK|MO)$", RegexOptions.IgnoreCase) ||
+                   string.Equals(tag, "zh-Hant", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsTwFamilyLangTag(string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return false;
+            return Regex.IsMatch(tag, @"^zh-(Hant-)?TW$", RegexOptions.IgnoreCase);
+        }
+
+        private static bool ContainsIgnoreCase(List<string> items, string value)
+        {
+            foreach (string s in items)
+            {
+                if (string.Equals(s, value, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static string DetectActiveTraditionalChineseLang(RegistryKey userHiveRoot)
+        {
+            try
+            {
+                using (RegistryKey upKey = userHiveRoot.OpenSubKey(@"Control Panel\International\User Profile", false))
+                {
+                    if (upKey == null) return null;
+                    var langs = new List<string>();
+                    object rawLangs = upKey.GetValue("Languages", null);
+                    if (rawLangs is string[])
+                    {
+                        foreach (string s in (string[])rawLangs)
+                        {
+                            if (!string.IsNullOrWhiteSpace(s)) langs.Add(s);
+                        }
+                    }
+                    else if (rawLangs is string && !string.IsNullOrWhiteSpace((string)rawLangs))
+                    {
+                        langs.Add((string)rawLangs);
+                    }
+                    string foundTw = null;
+                    foreach (string l in langs)
+                    {
+                        if (IsHkFamilyLangTag(l)) return l;
+                        if (foundTw == null && IsTwFamilyLangTag(l)) foundTw = l;
+                    }
+                    return foundTw;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // Pure registry-hive helper for universal additive 0x0404 Traditional Chinese TIP enablement.
+        // Never calls Set-WinUserLanguageList / RemoveInputsForAllLanguagesInternal() / ILOT_CLEANINSTALL,
+        // preserving both Windows 11 built-in Quick (0404:{531FDEBF-...}) and modded XP Quick (0404:E0xx0404).
+        // Testable hermetically on any scratch RegistryKey without touching live HKCU.
+        public static void PrepareUserProfileHiveForAdditive0404(
+            RegistryKey userHiveRoot,
+            out bool hadLegacy0C04,
+            out bool addedZhHkEntry,
+            string preferredTargetSubName = null)
+        {
+            hadLegacy0C04 = false;
+            addedZhHkEntry = false;
+            if (userHiveRoot == null)
+            {
+                throw new ArgumentNullException("userHiveRoot");
+            }
+
+            int? existingAddedMarker = null;
+            using (RegistryKey stateKeyRead = userHiveRoot.OpenSubKey(@"Software\KeyKeyWin", false))
+            {
+                if (stateKeyRead != null)
+                {
+                    object rawMarker = stateKeyRead.GetValue("AddedZhHkLanguageEntry", null);
+                    if (rawMarker != null)
+                    {
+                        try { existingAddedMarker = Convert.ToInt32(rawMarker); } catch { }
+                    }
+                }
+            }
+
+            using (RegistryKey upKey = userHiveRoot.CreateSubKey(@"Control Panel\International\User Profile"))
+            {
+                if (upKey == null)
+                {
+                    throw new IOException(@"Failed to open or create Control Panel\International\User Profile.");
+                }
+
+                string imo = upKey.GetValue("InputMethodOverride", "") as string;
+                if (!string.IsNullOrWhiteSpace(imo) &&
+                    imo.StartsWith("0C04:", StringComparison.OrdinalIgnoreCase) &&
+                    imo.IndexOf(TipClsidStr, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    upKey.SetValue("InputMethodOverride", TipId, RegistryValueKind.String);
+                    hadLegacy0C04 = true;
+                }
+
+                var languages = new List<string>();
+                object rawLangs = upKey.GetValue("Languages", null);
+                if (rawLangs is string[])
+                {
+                    foreach (string s in (string[])rawLangs)
+                    {
+                        if (!string.IsNullOrWhiteSpace(s)) languages.Add(s);
+                    }
+                }
+                else if (rawLangs is string && !string.IsNullOrWhiteSpace((string)rawLangs))
+                {
+                    languages.Add((string)rawLangs);
+                }
+
+                // Sweep legacy 0C04:{CLSID} values from ALL HK/TW subkeys (including unlisted residuals).
+                string legacyOwnedHkSub = null;
+                foreach (string subName in upKey.GetSubKeyNames())
+                {
+                    bool isHk = IsHkFamilyLangTag(subName);
+                    bool isTw = IsTwFamilyLangTag(subName);
+                    if (!isHk && !isTw) continue;
+                    using (RegistryKey langSub = upKey.OpenSubKey(subName, true))
+                    {
+                        if (langSub == null) continue;
+                        foreach (string valName in langSub.GetValueNames())
+                        {
+                            if (valName.StartsWith("0C04:", StringComparison.OrdinalIgnoreCase) &&
+                                valName.IndexOf(TipClsidStr, StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                langSub.DeleteValue(valName, false);
+                                hadLegacy0C04 = true;
+                                if (isHk && legacyOwnedHkSub == null) legacyOwnedHkSub = subName;
+                            }
+                        }
+                    }
+                }
+
+                // Match active Traditional Chinese entries strictly from Languages (REG_MULTI_SZ) first,
+                // so orphaned/unlisted empty subkeys never hijack a zh-Hant-TW user or hide a stripped Languages entry.
+                string activeHkSub = null;
+                string activeTwSub = null;
+                foreach (string l in languages)
+                {
+                    if (activeHkSub == null && IsHkFamilyLangTag(l)) activeHkSub = l;
+                    if (activeTwSub == null && IsTwFamilyLangTag(l)) activeTwSub = l;
+                }
+
+                string targetSubName;
+                bool targetIsHkFamily;
+                if (activeHkSub != null)
+                {
+                    targetSubName = activeHkSub;
+                    targetIsHkFamily = true;
+                }
+                else if (activeTwSub != null)
+                {
+                    targetSubName = activeTwSub;
+                    targetIsHkFamily = false;
+                }
+                else if (!string.IsNullOrWhiteSpace(preferredTargetSubName) &&
+                         (IsHkFamilyLangTag(preferredTargetSubName) || IsTwFamilyLangTag(preferredTargetSubName)))
+                {
+                    // Restore the exact pre-release Traditional Chinese language tag if ILOT_UNINSTALL removed it.
+                    targetSubName = preferredTargetSubName;
+                    targetIsHkFamily = IsHkFamilyLangTag(preferredTargetSubName);
+                }
+                else if (legacyOwnedHkSub != null)
+                {
+                    targetSubName = legacyOwnedHkSub;
+                    targetIsHkFamily = true;
+                }
+                else
+                {
+                    targetSubName = "zh-Hant-HK";
+                    targetIsHkFamily = true;
+                    addedZhHkEntry = true;
+                }
+
+                if (!ContainsIgnoreCase(languages, targetSubName))
+                {
+                    languages.Add(targetSubName);
+                    upKey.SetValue("Languages", languages.ToArray(), RegistryValueKind.MultiString);
+                }
+
+                if (!existingAddedMarker.HasValue)
+                {
+                    using (RegistryKey stateKeyWrite = userHiveRoot.CreateSubKey(@"Software\KeyKeyWin"))
+                    {
+                        if (stateKeyWrite != null)
+                        {
+                            stateKeyWrite.SetValue("AddedZhHkLanguageEntry", addedZhHkEntry ? 1 : 0, RegistryValueKind.DWord);
+                        }
+                    }
+                }
+
+                using (RegistryKey targetSub = upKey.CreateSubKey(targetSubName))
+                {
+                    if (targetSub != null)
+                    {
+                        if (targetIsHkFamily)
+                        {
+                            bool hasOther0C04Tip = false;
+                            foreach (string valName in targetSub.GetValueNames())
+                            {
+                                if (valName.StartsWith("0C04:", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    hasOther0C04Tip = true;
+                                    break;
+                                }
+                            }
+                            if (!hasOther0C04Tip)
+                            {
+                                targetSub.SetValue("TransientLangId", 0x0404, RegistryValueKind.DWord);
+                            }
+                            if (targetSub.GetValue("CachedLanguageName", null) == null &&
+                                Regex.IsMatch(targetSubName, @"^zh-(Hant-)?HK$", RegexOptions.IgnoreCase))
+                            {
+                                targetSub.SetValue("CachedLanguageName", "@Winlangdb.dll,-1566", RegistryValueKind.String);
+                            }
+                        }
+
+                        // Preserve existing TIP order if already present; otherwise append at maxOrder + 1
+                        // so built-in MS Quick (=1) and modded XP Quick (=2) retain their exact positions.
+                        int desiredOrder = 0;
+                        object existingTipVal = targetSub.GetValue(TipId, null);
+                        if (existingTipVal != null)
+                        {
+                            try
+                            {
+                                int parsed = Convert.ToInt32(existingTipVal);
+                                if (parsed > 0) desiredOrder = parsed;
+                            }
+                            catch { }
+                        }
+                        if (desiredOrder <= 0)
+                        {
+                            int maxOrder = 0;
+                            foreach (string valName in targetSub.GetValueNames())
+                            {
+                                if (!Regex.IsMatch(valName, @"^[0-9A-Fa-f]{4}:")) continue;
+                                if (string.Equals(valName, TipId, StringComparison.OrdinalIgnoreCase)) continue;
+                                object rawOrd = targetSub.GetValue(valName, null);
+                                if (rawOrd != null)
+                                {
+                                    try
+                                    {
+                                        int ord = Convert.ToInt32(rawOrd);
+                                        if (ord > maxOrder) maxOrder = ord;
+                                    }
+                                    catch { }
+                                }
+                            }
+                            desiredOrder = maxOrder + 1;
+                        }
+                        targetSub.SetValue(TipId, desiredOrder, RegistryValueKind.DWord);
+                    }
+                }
+            }
+        }
+
+        // Canonical SSOT additive TIP enablement for both current interactive user and loaded foreign SIDs.
+        public static bool EnableKeyKeyTipForUser(
+            string resolvedSid,
+            bool isCurrentUser,
+            string userKeyKeyDir = null,
+            TipSessionSnapshot preSnap = null)
+        {
+            if (isCurrentUser)
+            {
+                string priorLangTag = DetectActiveTraditionalChineseLang(Registry.CurrentUser);
+                TipSessionSnapshot snap = null;
+                try
+                {
+                    snap = ReleaseActiveKeyKeyTipWithSnapshot(LegacyTipIdHk, TipId, userKeyKeyDir, preSnap);
+                }
+                catch { }
+
+                bool hadLegacy0C04 = (snap != null && snap.HadHkTip);
+                if (string.IsNullOrWhiteSpace(priorLangTag) && hadLegacy0C04)
+                {
+                    priorLangTag = "zh-Hant-HK";
+                }
+                bool addedZhHk = false;
+                bool hiveHadLegacy = false;
+                PrepareUserProfileHiveForAdditive0404(Registry.CurrentUser, out hiveHadLegacy, out addedZhHk, priorLangTag);
+                if (hiveHadLegacy) hadLegacy0C04 = true;
+
+                if (hadLegacy0C04)
+                {
+                    InstallLayoutOrTipSafe(LegacyTipIdHk, IlotUninstall);
+                    // Re-ensure Languages + TransientLangId = 0x0404 + TipId in case ILOT_UNINSTALL cleared zh-Hant-HK.
+                    bool unusedLegacy;
+                    bool unusedAdded;
+                    string restoreTag = !string.IsNullOrWhiteSpace(priorLangTag) ? priorLangTag : "zh-Hant-HK";
+                    PrepareUserProfileHiveForAdditive0404(Registry.CurrentUser, out unusedLegacy, out unusedAdded, restoreTag);
+                }
+
+                bool nativeOk = InstallLayoutOrTipSafe(TipId, 0);
+                if (snap != null && snap.ActiveLangId != 0)
+                {
+                    try { ReactivateKeyKeyTip(0x0404); } catch { }
+                }
+                return nativeOk;
+            }
+
+            if (string.IsNullOrWhiteSpace(resolvedSid))
+            {
+                return false;
+            }
+
+            using (RegistryKey userHive = Registry.Users.OpenSubKey(resolvedSid, true))
+            {
+                if (userHive == null)
+                {
+                    throw new InvalidOperationException(
+                        "Cannot enable KeyKey TIP ('" + TipId + "') for user SID '" + resolvedSid +
+                        "' because registry hive HKEY_USERS\\" + resolvedSid +
+                        " is not loaded. Sign in as that user and re-run installation.");
+                }
+
+                string priorLangTag = DetectActiveTraditionalChineseLang(userHive);
+                bool hadLegacy0C04;
+                bool addedZhHk;
+                PrepareUserProfileHiveForAdditive0404(userHive, out hadLegacy0C04, out addedZhHk, priorLangTag);
+
+                if (hadLegacy0C04)
+                {
+                    InstallLayoutOrTipUserRegSafe(resolvedSid, LegacyTipIdHk, IlotUninstall | IlotNoApplyToCurrentSession);
+                    bool unusedLegacy;
+                    bool unusedAdded;
+                    string restoreTag = !string.IsNullOrWhiteSpace(priorLangTag) ? priorLangTag : "zh-Hant-HK";
+                    PrepareUserProfileHiveForAdditive0404(userHive, out unusedLegacy, out unusedAdded, restoreTag);
+                }
+
+                bool nativeUserOk = InstallLayoutOrTipUserRegSafe(resolvedSid, TipId, IlotNoApplyToCurrentSession);
+                if (!nativeUserOk)
+                {
+                    throw new InvalidOperationException(
+                        "Failed to enable KeyKey TIP ('" + TipId + "') for user SID '" + resolvedSid +
+                        "' via InstallLayoutOrTipUserReg. Sign in as that user and add KeyKey in Settings > Time & language > Language & region.");
+                }
+                return true;
+            }
         }
 
         public static void ReactivateKeyKeyTip(ushort langId)

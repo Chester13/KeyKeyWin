@@ -27,7 +27,7 @@ public:
     PunctuationKeyboardWindow(const PunctuationKeyboardWindow&) = delete;
     PunctuationKeyboardWindow& operator=(const PunctuationKeyboardWindow&) = delete;
 
-    bool ensureCreated(HINSTANCE hInst);
+    bool ensureCreated(HINSTANCE hInst, HWND ownerHwnd = nullptr);
     void destroy();
 
     void setOnSymbolSelected(SymbolSelectedCallback cb);

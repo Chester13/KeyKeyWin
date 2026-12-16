@@ -19,6 +19,10 @@
 #include <algorithm>
 #include <new>
 
+#ifndef TF_TMF_IMMERSIVEMODE
+#define TF_TMF_IMMERSIVEMODE 0x40000000
+#endif
+
 namespace KeyKeyWin {
 
 namespace {
@@ -27,8 +31,12 @@ bool IsSecureMode(DWORD flags) {
     return (flags & TF_TMF_SECUREMODE) != 0;
 }
 
-bool IsUiElementOnlyMode(DWORD flags) {
-    return (flags & TF_TMF_UIELEMENTENABLEDONLY) != 0;
+bool IsImmersiveMode(DWORD flags) {
+    return (flags & TF_TMF_IMMERSIVEMODE) != 0;
+}
+
+bool IsNonImmersiveGameUiLessMode(DWORD flags) {
+    return ((flags & TF_TMF_UIELEMENTENABLEDONLY) != 0) && !IsImmersiveMode(flags);
 }
 
 bool IsPasswordOrPinInputScope(InputScope scope) {
@@ -145,6 +153,8 @@ STDMETHODIMP KeyKeyTextService::QueryInterface(REFIID riid, void** ppvObj) {
         *ppvObj = static_cast<ITfTextInputProcessorEx*>(this);
     } else if (IsEqualIID(riid, IID_ITfThreadMgrEventSink)) {
         *ppvObj = static_cast<ITfThreadMgrEventSink*>(this);
+    } else if (IsEqualIID(riid, IID_ITfThreadFocusSink)) {
+        *ppvObj = static_cast<ITfThreadFocusSink*>(this);
     } else if (IsEqualIID(riid, IID_ITfActiveLanguageProfileNotifySink)) {
         *ppvObj = static_cast<ITfActiveLanguageProfileNotifySink*>(this);
     } else if (IsEqualIID(riid, IID_ITfKeyEventSink)) {
@@ -212,6 +222,17 @@ STDMETHODIMP KeyKeyTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, D
     m_threadMgr->AddRef();
     m_clientId = tid;
     m_activateFlags = dwFlags;
+    // Windows 11 UWP/XAML/SearchHost expose TF_TMF_IMMERSIVEMODE via ITfThreadMgrEx::GetActiveFlags,
+    // not via ActivateEx dwFlags. Merge authoritative thread-manager flags so immersive hosts are
+    // distinguished from non-immersive fullscreen DirectX UILess games.
+    ITfThreadMgrEx* tmEx = nullptr;
+    if (SUCCEEDED(m_threadMgr->QueryInterface(IID_ITfThreadMgrEx, reinterpret_cast<void**>(&tmEx))) && tmEx) {
+        DWORD activeFlags = 0;
+        if (SUCCEEDED(tmEx->GetActiveFlags(&activeFlags))) {
+            m_activateFlags |= (activeFlags & (TF_TMF_IMMERSIVEMODE | TF_TMF_SECUREMODE | TF_TMF_UIELEMENTENABLEDONLY));
+        }
+        tmEx->Release();
+    }
     m_hasExplicitFocusLoss = false;
     m_isProfileActive = true;
     m_hasValidCaretRect = false;
@@ -236,16 +257,13 @@ STDMETHODIMP KeyKeyTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, D
         m_runtime.reset();
         return E_FAIL;
     }
-    // Non-fatal on minimal mock hosts that do not expose IID_ITfActiveLanguageProfileNotifySink.
+    // Non-fatal on minimal mock hosts that do not expose IID_ITfThreadFocusSink or IID_ITfActiveLanguageProfileNotifySink.
+    (void)initThreadFocusSink();
     (void)initActiveLanguageProfileNotifySink();
     if (!initKeyEventSink()) {
         Deactivate();
         m_runtime.reset();
         return E_FAIL;
-    }
-
-    if (isFloatingBarEnabled()) {
-        ensureFloatingBarWindow();
     }
 
     registerPreservedKeys();
@@ -260,6 +278,9 @@ STDMETHODIMP KeyKeyTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, D
             adviseTextLayoutSink(m_activeContext);
             primeCaretRectFromContext(m_activeContext);
         }
+    }
+    if (isFloatingBarEnabled()) {
+        ensureFloatingBarWindow();
     }
     syncFloatingBar(true, true);
     return S_OK;
@@ -298,6 +319,7 @@ STDMETHODIMP KeyKeyTextService::Deactivate() {
     unregisterPreservedKeys();
     uninitKeyEventSink();
     uninitActiveLanguageProfileNotifySink();
+    uninitThreadFocusSink();
     uninitThreadMgrEventSink();
     unadviseTextLayoutSink();
     m_isProfileActive = false;
@@ -360,6 +382,38 @@ void KeyKeyTextService::uninitThreadMgrEventSink() {
         source->Release();
     }
     m_threadMgrEventSinkCookie = TF_INVALID_COOKIE;
+}
+
+bool KeyKeyTextService::initThreadFocusSink() {
+    if (!m_threadMgr) {
+        return false;
+    }
+    ITfSource* source = nullptr;
+    if (FAILED(m_threadMgr->QueryInterface(IID_ITfSource, reinterpret_cast<void**>(&source))) || !source) {
+        return false;
+    }
+    DWORD cookie = TF_INVALID_COOKIE;
+    HRESULT hr = source->AdviseSink(IID_ITfThreadFocusSink,
+                                    static_cast<ITfThreadFocusSink*>(this),
+                                    &cookie);
+    source->Release();
+    if (SUCCEEDED(hr) && cookie != TF_INVALID_COOKIE) {
+        m_threadFocusSinkCookie = cookie;
+        return true;
+    }
+    return false;
+}
+
+void KeyKeyTextService::uninitThreadFocusSink() {
+    if (!m_threadMgr || m_threadFocusSinkCookie == TF_INVALID_COOKIE) {
+        return;
+    }
+    ITfSource* source = nullptr;
+    if (SUCCEEDED(m_threadMgr->QueryInterface(IID_ITfSource, reinterpret_cast<void**>(&source))) && source) {
+        source->UnadviseSink(m_threadFocusSinkCookie);
+        source->Release();
+    }
+    m_threadFocusSinkCookie = TF_INVALID_COOKIE;
 }
 
 bool KeyKeyTextService::initActiveLanguageProfileNotifySink() {
@@ -1072,6 +1126,78 @@ ITfContext* KeyKeyTextService::getFocusedContext() const {
     return nullptr;
 }
 
+bool KeyKeyTextService::shouldShowOwnCandidatePopup() const {
+    return m_hostWantsUiElementWindow &&
+           !IsSecureMode(m_activateFlags) &&
+           !IsNonImmersiveGameUiLessMode(m_activateFlags);
+}
+
+bool KeyKeyTextService::isOwnPopupHwnd(HWND hwnd) const {
+    if (!hwnd) {
+        return false;
+    }
+    return hwnd == m_candidateWindow.hwnd() ||
+           hwnd == m_floatingBarWindow.hwnd() ||
+           hwnd == m_inputBufferWindow.hwnd() ||
+           hwnd == m_punctuationKeyboardWindow.hwnd() ||
+           hwnd == m_notifyWindow.hwnd() ||
+           hwnd == m_toolTipWindow.hwnd() ||
+           hwnd == m_symbolWindow.hwnd();
+}
+
+HWND KeyKeyTextService::resolveActiveOwnerHwnd(ITfContext* preferredContext) const {
+    auto tryNormalizeHost = [this](HWND raw) -> HWND {
+        HWND norm = NormalizePopupOwnerHwnd(raw);
+        if (norm && !isOwnPopupHwnd(norm)) {
+            return norm;
+        }
+        return nullptr;
+    };
+    auto tryContext = [&](ITfContext* ctx) -> HWND {
+        if (!ctx) {
+            return nullptr;
+        }
+        ITfContextView* view = nullptr;
+        HWND viewHwnd = nullptr;
+        if (SUCCEEDED(ctx->GetActiveView(&view)) && view) {
+            view->GetWnd(&viewHwnd);
+            view->Release();
+        }
+        return tryNormalizeHost(viewHwnd);
+    };
+
+    if (HWND owner = tryContext(preferredContext)) {
+        return owner;
+    }
+    if (HWND owner = tryContext(m_compositionContext)) {
+        return owner;
+    }
+    if (HWND owner = tryContext(m_activeContext)) {
+        return owner;
+    }
+    if (ITfContext* focusedCtx = getFocusedContext()) {
+        HWND owner = tryContext(focusedCtx);
+        focusedCtx->Release();
+        if (owner) {
+            return owner;
+        }
+    }
+    if (HWND owner = tryNormalizeHost(GetFocus())) {
+        return owner;
+    }
+    GUITHREADINFO gti = {};
+    gti.cbSize = sizeof(gti);
+    if (GetGUIThreadInfo(GetCurrentThreadId(), &gti)) {
+        if (HWND owner = tryNormalizeHost(gti.hwndFocus)) {
+            return owner;
+        }
+        if (HWND owner = tryNormalizeHost(gti.hwndActive)) {
+            return owner;
+        }
+    }
+    return tryNormalizeHost(GetForegroundWindow());
+}
+
 RECT KeyKeyTextService::fallbackCaretRect() const {
     GUITHREADINFO gti = {};
     gti.cbSize = sizeof(gti);
@@ -1093,6 +1219,9 @@ RECT KeyKeyTextService::fallbackCaretRect() const {
         return m_lastCaretRect;
     }
     HWND hostHwnd = GetFocus();
+    if (!hostHwnd) {
+        hostHwnd = resolveActiveOwnerHwnd();
+    }
     if (!hostHwnd) {
         hostHwnd = GetForegroundWindow();
     }
@@ -1211,12 +1340,7 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumen
         m_toolTipWindow.hide();
         m_symbolWindow.hide();
         m_symbolKeyboardNavActive = false;
-        DWORD fgPid = 0;
-        HWND fgHwnd = GetForegroundWindow();
-        if (fgHwnd) {
-            GetWindowThreadProcessId(fgHwnd, &fgPid);
-        }
-        const bool sameProcessStillForeground = (fgHwnd != nullptr && fgPid == GetCurrentProcessId());
+        const bool sameProcessStillForeground = IsCurrentProcessInputForeground();
         if (!sameProcessStillForeground) {
             m_floatingBarWindow.hide();
         }
@@ -1243,6 +1367,34 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumen
     if (m_langBarButton) {
         m_langBarButton->notifyUpdate();
     }
+    return S_OK;
+}
+
+// ---------------------------------------------------------------------------
+// ITfThreadFocusSink
+// ---------------------------------------------------------------------------
+
+STDMETHODIMP KeyKeyTextService::OnSetThreadFocus() {
+    if (!m_threadMgr || !m_isProfileActive || m_hasExplicitFocusLoss) {
+        return S_OK;
+    }
+    if (m_runtime && !(m_session && (m_session->isComposing() || m_session->isCandidateVisible()))) {
+        m_runtime->checkAndReloadConfigIfNeeded(false);
+        syncDynamicPreservedKeys();
+    }
+    syncFloatingBar(true, true);
+    return S_OK;
+}
+
+STDMETHODIMP KeyKeyTextService::OnKillThreadFocus() {
+    m_candidateWindow.hide();
+    m_inputBufferWindow.hide();
+    m_punctuationKeyboardWindow.hide();
+    m_toolTipWindow.hide();
+    m_symbolWindow.hide();
+    m_floatingBarWindow.hide();
+    m_symbolKeyboardNavActive = false;
+    endUIElementIfNeeded();
     return S_OK;
 }
 
@@ -1961,16 +2113,14 @@ STDMETHODIMP KeyKeyTextService::OnLayoutChange(ITfContext* pic, TfLayoutCode lco
                 selfHolder->m_inputBufferWindow.isVisible() &&
                 !selfHolder->m_lastInputBufferData.composingText.empty() &&
                 !IsSecureMode(selfHolder->m_activateFlags) &&
-                !IsUiElementOnlyMode(selfHolder->m_activateFlags) &&
+                !IsNonImmersiveGameUiLessMode(selfHolder->m_activateFlags) &&
                 selfHolder->ensureInputBufferWindow()) {
                 selfHolder->m_inputBufferWindow.updateAndShow(selfHolder->m_lastInputBufferData, rcExt);
                 candAnchor = selfHolder->m_inputBufferWindow.cursorAnchorRect();
             }
             if (selfHolder->m_candidateSessionActive &&
-                selfHolder->m_hostWantsUiElementWindow &&
+                selfHolder->shouldShowOwnCandidatePopup() &&
                 !selfHolder->m_lastCandidateWindowData.candidates.empty() &&
-                !IsSecureMode(selfHolder->m_activateFlags) &&
-                !IsUiElementOnlyMode(selfHolder->m_activateFlags) &&
                 selfHolder->ensureCandidateWindow()) {
                 selfHolder->m_candidateWindow.updateAndShow(selfHolder->m_lastCandidateWindowData, candAnchor);
             }
@@ -2060,7 +2210,7 @@ STDMETHODIMP KeyKeyTextService::OnChange(REFGUID rguid) {
 // ---------------------------------------------------------------------------
 
 void KeyKeyTextService::presentAuxiliaryPopups(const KeyKeyStepResult& step, const RECT& anchorRect) {
-    if (!IsSecureMode(m_activateFlags) && !IsUiElementOnlyMode(m_activateFlags)) {
+    if (!IsSecureMode(m_activateFlags) && !IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         std::string theme = m_runtime ? m_runtime->appearanceSettings().themeMode : "Auto";
         if (step.openPunctuationKeyboard && isPunctuationKeyboardAvailable()) {
             togglePunctuationKeyboard(anchorRect);
@@ -2140,7 +2290,7 @@ HRESULT KeyKeyTextService::applyStepResult(ITfContext* context, const KeyKeyStep
     RECT caretRect = fallbackCaretRect();
     const bool preferFloatingInput =
         !IsSecureMode(m_activateFlags) &&
-        !IsUiElementOnlyMode(m_activateFlags) &&
+        !IsNonImmersiveGameUiLessMode(m_activateFlags) &&
         m_threadMgr != nullptr &&
         m_runtime != nullptr &&
         m_runtime->appearanceSettings().useFloatingInputBuffer;
@@ -2554,7 +2704,7 @@ HRESULT KeyKeyTextService::applyCompositionEdit(TfEditCookie ec,
     } else {
         const bool canShowFloating =
             !IsSecureMode(m_activateFlags) &&
-            !IsUiElementOnlyMode(m_activateFlags) &&
+            !IsNonImmersiveGameUiLessMode(m_activateFlags) &&
             m_threadMgr != nullptr;
         const bool preferFloating =
             canShowFloating &&
@@ -2811,8 +2961,7 @@ void KeyKeyTextService::onUiElementShowChanged(bool wantShow) {
         m_candidateWindow.hide();
     } else if (m_candidateSessionActive &&
                !m_lastCandidateWindowData.candidates.empty() &&
-               !IsSecureMode(m_activateFlags) &&
-               !IsUiElementOnlyMode(m_activateFlags)) {
+               shouldShowOwnCandidatePopup()) {
         RECT anchor = (m_usingFloatingInputBuffer && m_inputBufferWindow.isVisible())
             ? m_inputBufferWindow.cursorAnchorRect()
             : (m_hasValidCaretRect ? m_lastCaretRect : fallbackCaretRect());
@@ -2829,14 +2978,15 @@ void KeyKeyTextService::onUiElementShowChanged(bool wantShow) {
 }
 
 bool KeyKeyTextService::ensureCandidateWindow() {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
-    if (m_candidateWindow.hwnd() && IsWindow(m_candidateWindow.hwnd())) {
+    const bool hadHwnd = (m_candidateWindow.hwnd() && IsWindow(m_candidateWindow.hwnd()));
+    if (!m_candidateWindow.ensureCreated(g_hInstance, resolveActiveOwnerHwnd())) {
+        return false;
+    }
+    if (hadHwnd) {
         return true;
-    }
-    if (!m_candidateWindow.ensureCreated(g_hInstance)) {
-        return false;
     }
     m_candidateWindow.setCallbacks(
         [this](size_t pageLocalIdx) {
@@ -2859,24 +3009,22 @@ bool KeyKeyTextService::ensureCandidateWindow() {
 }
 
 bool KeyKeyTextService::ensureInputBufferWindow() {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
-    if (m_inputBufferWindow.hwnd() && IsWindow(m_inputBufferWindow.hwnd())) {
-        return true;
-    }
-    return m_inputBufferWindow.ensureCreated(g_hInstance);
+    return m_inputBufferWindow.ensureCreated(g_hInstance, resolveActiveOwnerHwnd());
 }
 
 bool KeyKeyTextService::ensurePunctuationKeyboardWindow() {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
-    if (m_punctuationKeyboardWindow.hwnd() && IsWindow(m_punctuationKeyboardWindow.hwnd())) {
+    const bool hadHwnd = (m_punctuationKeyboardWindow.hwnd() && IsWindow(m_punctuationKeyboardWindow.hwnd()));
+    if (!m_punctuationKeyboardWindow.ensureCreated(g_hInstance, resolveActiveOwnerHwnd())) {
+        return false;
+    }
+    if (hadHwnd) {
         return true;
-    }
-    if (!m_punctuationKeyboardWindow.ensureCreated(g_hInstance)) {
-        return false;
     }
     m_punctuationKeyboardWindow.setOnSymbolSelected([this](const std::wstring& sym) {
         if (!m_session) return;
@@ -2890,34 +3038,29 @@ bool KeyKeyTextService::ensurePunctuationKeyboardWindow() {
 }
 
 bool KeyKeyTextService::ensureNotifyWindow() {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
-    if (m_notifyWindow.hwnd() && IsWindow(m_notifyWindow.hwnd())) {
-        return true;
-    }
-    return m_notifyWindow.ensureCreated(g_hInstance);
+    return m_notifyWindow.ensureCreated(g_hInstance, resolveActiveOwnerHwnd());
 }
 
 bool KeyKeyTextService::ensureToolTipWindow() {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
-    if (m_toolTipWindow.hwnd() && IsWindow(m_toolTipWindow.hwnd())) {
-        return true;
-    }
-    return m_toolTipWindow.ensureCreated(g_hInstance);
+    return m_toolTipWindow.ensureCreated(g_hInstance, resolveActiveOwnerHwnd());
 }
 
 bool KeyKeyTextService::ensureSymbolWindow() {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
-    if (m_symbolWindow.hwnd() && IsWindow(m_symbolWindow.hwnd())) {
+    const bool hadHwnd = (m_symbolWindow.hwnd() && IsWindow(m_symbolWindow.hwnd()));
+    if (!m_symbolWindow.ensureCreated(g_hInstance, resolveActiveOwnerHwnd())) {
+        return false;
+    }
+    if (hadHwnd) {
         return true;
-    }
-    if (!m_symbolWindow.ensureCreated(g_hInstance)) {
-        return false;
     }
     m_symbolWindow.setOnSymbolSelected([this](const std::wstring& sym) {
         m_symbolKeyboardNavActive = false;
@@ -2946,14 +3089,15 @@ bool KeyKeyTextService::ensureSymbolWindow() {
 }
 
 bool KeyKeyTextService::ensureFloatingBarWindow() {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
-    if (m_floatingBarWindow.hwnd() && IsWindow(m_floatingBarWindow.hwnd())) {
+    const bool hadHwnd = (m_floatingBarWindow.hwnd() && IsWindow(m_floatingBarWindow.hwnd()));
+    if (!m_floatingBarWindow.ensureCreated(g_hInstance, resolveActiveOwnerHwnd())) {
+        return false;
+    }
+    if (hadHwnd) {
         return true;
-    }
-    if (!m_floatingBarWindow.ensureCreated(g_hInstance)) {
-        return false;
     }
     FloatingBarCallbacks fbCallbacks;
     fbCallbacks.onInputMethodClick = [this](POINT anchor, bool openAbove) {
@@ -3002,7 +3146,7 @@ void KeyKeyTextService::updateInputBufferPresentation(const KeyKeyStepResult& re
     if (!m_usingFloatingInputBuffer ||
         result.composingText.empty() ||
         IsSecureMode(m_activateFlags) ||
-        IsUiElementOnlyMode(m_activateFlags) ||
+        IsNonImmersiveGameUiLessMode(m_activateFlags) ||
         !ensureInputBufferWindow()) {
         m_inputBufferWindow.hide();
         m_lastInputBufferData = {};
@@ -3087,8 +3231,7 @@ void KeyKeyTextService::updateCandidatePresentation(const KeyKeyStepResult& resu
                     uiMgr->Release();
                 }
             }
-            const bool showOwnPopupInit =
-                m_hostWantsUiElementWindow && !IsSecureMode(m_activateFlags) && !IsUiElementOnlyMode(m_activateFlags);
+            const bool showOwnPopupInit = shouldShowOwnCandidatePopup();
             m_uiElement->setShownState(showOwnPopupInit);
         } else if (m_uiElementActive && m_threadMgr) {
             ITfUIElementMgr* uiMgr = nullptr;
@@ -3099,8 +3242,7 @@ void KeyKeyTextService::updateCandidatePresentation(const KeyKeyStepResult& resu
         }
     }
 
-    const bool showOwnPopup =
-        m_hostWantsUiElementWindow && !IsSecureMode(m_activateFlags) && !IsUiElementOnlyMode(m_activateFlags);
+    const bool showOwnPopup = shouldShowOwnCandidatePopup();
     if (m_uiElement) {
         m_uiElement->setShownState(showOwnPopup);
     }
@@ -3319,7 +3461,7 @@ bool KeyKeyTextService::isSimplifiedChineseEnabled() const {
 
 bool KeyKeyTextService::isSymbolPickerAvailable() const {
     return !IsSecureMode(m_activateFlags) &&
-           !IsUiElementOnlyMode(m_activateFlags) &&
+           !IsNonImmersiveGameUiLessMode(m_activateFlags) &&
            m_runtime != nullptr &&
            m_threadMgr != nullptr &&
            (!m_symbolWindow.hwnd() || IsWindow(m_symbolWindow.hwnd()) != FALSE);
@@ -3327,7 +3469,7 @@ bool KeyKeyTextService::isSymbolPickerAvailable() const {
 
 bool KeyKeyTextService::isPunctuationKeyboardAvailable() const {
     return !IsSecureMode(m_activateFlags) &&
-           !IsUiElementOnlyMode(m_activateFlags) &&
+           !IsNonImmersiveGameUiLessMode(m_activateFlags) &&
            m_runtime != nullptr &&
            m_threadMgr != nullptr &&
            (!m_punctuationKeyboardWindow.hwnd() || IsWindow(m_punctuationKeyboardWindow.hwnd()) != FALSE);
@@ -3338,7 +3480,7 @@ bool KeyKeyTextService::isCapsLockAlphanumericMode() const {
 }
 
 bool KeyKeyTextService::isFloatingBarEnabled() const {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         return false;
     }
     return !m_runtime || m_runtime->appearanceSettings().showFloatingBar;
@@ -3369,7 +3511,7 @@ FloatingBarState KeyKeyTextService::buildFloatingBarState() const {
 }
 
 void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace) {
-    if (IsSecureMode(m_activateFlags) || IsUiElementOnlyMode(m_activateFlags)) {
+    if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags)) {
         m_floatingBarWindow.hide();
         return;
     }
@@ -3377,15 +3519,20 @@ void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace
         m_floatingBarWindow.hide();
         return;
     }
-    if (!m_floatingBarWindow.hwnd()) {
-        if (!allowShow || !ensureFloatingBarWindow()) {
-            return;
-        }
+    const bool wasVisible = m_floatingBarWindow.isVisible();
+    if (!wasVisible && !allowShow) {
+        return;
+    }
+    if (!ensureFloatingBarWindow()) {
+        return;
     }
     auto app = m_runtime ? m_runtime->appearanceSettings() : KeyKeyAppearanceSettings{};
     FloatingBarState st = buildFloatingBarState();
     if (m_floatingBarWindow.isVisible()) {
         m_floatingBarWindow.updateState(st, app.floatingBarPosX, app.floatingBarPosY);
+    } else if (wasVisible) {
+        // Re-show immediately when owner/band rebind recreated the floating bar HWND while visible.
+        m_floatingBarWindow.show(st, app.floatingBarPosX, app.floatingBarPosY);
     } else if (allowShow) {
         if (deferredForWinSpace) {
             m_floatingBarWindow.scheduleShowWhenForeground(st, app.floatingBarPosX, app.floatingBarPosY);
@@ -3464,13 +3611,14 @@ void KeyKeyTextService::showPopupMenuFromFloatingBar(HMENU hMenu, POINT screenAn
 
     HWND prevFg = GetForegroundWindow();
     HINSTANCE hInst = g_hInstance ? g_hInstance : GetModuleHandleW(nullptr);
-    HWND menuHwnd = CreateWindowExW(
+    HWND menuOwner = m_floatingBarWindow.hwnd() ? m_floatingBarWindow.hwnd() : resolveActiveOwnerHwnd();
+    HWND menuHwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         L"STATIC",
         L"",
         WS_POPUP,
         screenAnchor.x, screenAnchor.y, 1, 1,
-        nullptr, nullptr, hInst, nullptr);
+        menuOwner, hInst, nullptr);
     UINT cmd = 0;
     if (menuHwnd) {
         SetForegroundWindow(menuHwnd);
@@ -3519,13 +3667,14 @@ UINT KeyKeyTextService::showPopupMenuFromSymbolWindow(HMENU hMenu, POINT screenA
 
     HWND prevFg = GetForegroundWindow();
     HINSTANCE hInst = g_hInstance ? g_hInstance : GetModuleHandleW(nullptr);
-    HWND menuHwnd = CreateWindowExW(
+    HWND menuOwner = m_symbolWindow.hwnd() ? m_symbolWindow.hwnd() : resolveActiveOwnerHwnd();
+    HWND menuHwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         L"STATIC",
         L"",
         WS_POPUP,
         screenAnchor.x, screenAnchor.y, 1, 1,
-        nullptr, nullptr, hInst, nullptr);
+        menuOwner, hInst, nullptr);
     UINT cmd = 0;
     if (menuHwnd) {
         SetForegroundWindow(menuHwnd);

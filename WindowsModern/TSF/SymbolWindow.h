@@ -31,7 +31,7 @@ public:
     SymbolWindow(const SymbolWindow&) = delete;
     SymbolWindow& operator=(const SymbolWindow&) = delete;
 
-    bool ensureCreated(HINSTANCE hInst);
+    bool ensureCreated(HINSTANCE hInst, HWND ownerHwnd = nullptr);
     void destroy();
 
     void setOnSymbolSelected(SymbolSelectedCallback cb);

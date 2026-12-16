@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.3" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.4" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 與 WOW64 x86" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
@@ -76,13 +76,13 @@
 
 | 安裝檔案 | 說明 | 檔案大小 |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.3.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Setup-1.0.3.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~14 MiB` |
-| [`KeyKeyWin-Portable-1.0.3-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Portable-1.0.3-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~13.5 MiB` |
-| [所有版本（`v1.0.3`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
+| **[`KeyKeyWin-Setup-1.0.4.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Setup-1.0.4.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~14 MiB` |
+| [`KeyKeyWin-Portable-1.0.4-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Portable-1.0.4-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~13.5 MiB` |
+| [所有版本（`v1.0.4`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
 
 ### 3 步圖形介面安裝（60 秒完成，無需重新開機）
 
-1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.3.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Setup-1.0.3.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
+1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.4.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Setup-1.0.4.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
 2. **一頁完成個人化設定：** 點按「**下一步 &gt;**」，選擇介面語言（`繁體中文`、`简体中文` 或 `English`）、預設主要輸入法（*智慧粵語：耶魯／粵拼*、*速成五代（香港）*、*倉頡五代（香港）*、*速成三代*、*倉頡三代*、*五筆畫* 或 *好打注音*）及配色風格（*Windows 11 自動深淺色* 或 *經典 KeyKey 紫黑主題*），亦可在精靈內直接預先匯入自訂 `.cin` 檔案，然後按「**立即安裝**」。
 3. **在 Windows 11 任何位置按 `Win + Space`** 切換至 **KeyKey** 即可開始打字，無需登出或重啟電腦（完成頁更內建即時試打區）。
 
@@ -98,9 +98,9 @@
 
 - **靜默圖形安裝程式：**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.3.exe --quiet
+  .\KeyKeyWin-Setup-1.0.4.exe --quiet
   ```
-- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.3-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Portable-1.0.3-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
+- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.4-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Portable-1.0.4-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -194,7 +194,7 @@
 
 **KeyKeyWin** 是**由零編寫的淨室架構（Clean-Room Build），並非舊版分支（Fork）**，亦不因遷就跨平台抽象層而犧牲桌面體驗；每個子系統均專為 **Windows 11 與未來各代 Windows** 的長遠穩定運作而設。
 
-| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.3`，2026） |
+| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.4`，2026） |
 | :--- | :--- | :--- |
 | **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static`，**免裝 VC++ 執行階段**） |
 | **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（約 `14 MiB` 安裝包） |
@@ -233,7 +233,7 @@
 個人詞庫學習與動態候選字頻率直接連結 Windows 11 系統內建並由 OS 維護的 `winsqlite3.dll`，採用 `PRAGMA journal_mode=WAL` 及 `user_db_meta.data_version` 版本協調機制。在 `KeyKeyPreferences.exe`（`KeyKeyPhraseHelper.dll`）編輯詞庫或在任何視窗習得的常用詞，都會即時同步至其他進行中的應用程式，無需重啟或擔心檔案鎖定；資料存放於經 SID 解析的 Roaming `%APPDATA%\KeyKey`，妥善隔離 Desktop 與 AppContainer 權限（Low-IL / Medium-IL）。
 
 ### 4. 原生 Windows 11 TSF COM 伺服器與免重啟熱更新
-- **雙架構處理程序內 COM（`KeyKeyTSF64.dll` 與 `KeyKeyTSF32.dll`）：** 註冊主語言 `0x0C04`（`zh-HK`）及相容 `0x0404`（`zh-TW`）設定檔，完整實作 `IMMERSIVESUPPORT`、`SYSTRAYSUPPORT`、`UIELEMENTENABLED`、`INPUTMODECOMPARTMENT`、`COMLESS` 與 `DISPLAYATTRIBUTEPROVIDER`。
+- **雙架構處理程序內 COM（`KeyKeyTSF64.dll` 與 `KeyKeyTSF32.dll`）：** 註冊 Windows 11 通用繁體中文 `0x0404` 設定檔（`bEnabledByDefault = FALSE`），並以加法模式透過 `input.dll!InstallLayoutOrTip` 啟用（於 `zh-Hant-HK` 維持 `TransientLangId = 0x0404` 並清除舊版 `0x0C04`），完整共存 Windows 內置速成／倉頡與魔改 XP 舊速成；同時實作 `IMMERSIVESUPPORT`、`SYSTRAYSUPPORT`、`UIELEMENTENABLED`、`INPUTMODECOMPARTMENT`、`COMLESS`、`DISPLAYATTRIBUTEPROVIDER` 與宿主視窗 Z-Band 繼承，確保在 UWP 與 Windows 搜尋列（winbar）正常顯示輸入欄與選字窗。
 - **Direct2D + DirectWrite 每螢幕 DPI 介面：** 採用 `zh-HK` 地區字形塑形並支援 HKSCS 第二平面字元回退，涵蓋 `FloatingBarWindow`、`InputBufferWindow`（當宿主程式拒絕內嵌組字 `StartComposition` 時自動接管）、`CandidateWindow`、`PunctuationKeyboardWindow`、`SymbolWindow`、`NotifyWindow` 以及專為全螢幕 UILess 應用程式設計的 `ITfCandidateListUIElement`。
 - **Chromium 零 `SetText` 翻頁與熱更新切換：** 空白鍵純翻頁絕不在 Chromium `TSFTextStore` 內重複寫入 `ITfRange::SetText`；升級安裝時自動透過 `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` 熱替換執行中引擎。
 - **離線 TSF 防火牆與 SHA-256 校驗手動更新器：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll` 與 `KeyKeyPhraseHelper.dll` 維持零網路函式庫匯入；版本檢查僅於使用者在 `KeyKeyPreferences.exe` 主動點按時透過 HTTPS 執行，具備嚴格 GitHub 重新導向白名單、`SHA256SUMS.txt` 與 GitHub API 雙重雜湊驗證、ACL 保護的 `%LOCALAPPDATA%\KeyKeyWin\Updates` 暫存目錄，以及 `--upgrade` 一鍵交接 `KeyKeySetup.exe`。
@@ -295,7 +295,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.3.exe）、免安裝 ZIP 與 SHA256SUMS.txt
+# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.4.exe）、免安裝 ZIP 與 SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 

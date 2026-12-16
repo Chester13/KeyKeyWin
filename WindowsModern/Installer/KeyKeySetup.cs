@@ -36,19 +36,17 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
-[assembly: AssemblyInformationalVersion("1.0.3-win11-2026")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyInformationalVersion("1.0.4-win11-2026")]
 
 namespace KeyKeyInstaller
 {
     internal static class KeyKeySetupProgram
     {
-        public const string ReleaseVersion = "1.0.3";
+        public const string ReleaseVersion = "1.0.4";
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
-        private const string TipIdHk = TsfHotSwapInterop.TipIdHk;
-        private const string TipIdTw = TsfHotSwapInterop.TipIdTw;
 
         [STAThread]
         private static int Main(string[] args)
@@ -507,67 +505,14 @@ namespace KeyKeyInstaller
 
         internal static void EnableUserTipInLiveSession(TipSessionSnapshot preSnap = null, string userKeyKeyDir = null)
         {
-            // Hot-swap KeyKey live in the non-elevated desktop user's session via unified TsfHotSwapInterop:
-            // 1. Merge any pre-eviction snapshot + release active KeyKey TIPs so open apps unload prior DLLs.
-            // 2. Preserve dual zh-HK (0x0C04) + zh-TW (0x0404) profiles if previously enabled (C-M6).
-            // 3. Re-register in WinUserLanguageList + input.dll and reactivate prior active LANGID.
-            TipSessionSnapshot snap = null;
+            // Hot-swap KeyKey live in the non-elevated desktop user's session via unified additive 0x0404
+            // TsfHotSwapInterop.EnableKeyKeyTipForUser (never calls Set-WinUserLanguageList -Force, so
+            // pre-existing Windows 11 Microsoft Quick and modded XP Old Quick 0404:E0xx0404 survive intact).
             try
             {
-                snap = TsfHotSwapInterop.ReleaseActiveKeyKeyTipWithSnapshot(TipIdHk, TipIdTw, userKeyKeyDir, preSnap);
+                TsfHotSwapInterop.EnableKeyKeyTipForUser(null, true, userKeyKeyDir, preSnap);
             }
             catch { }
-
-            bool hadPriorHk = snap != null && snap.HadHkTip;
-            bool hadPriorTw = snap != null && snap.HadTwTip;
-            int activeLang = snap != null ? snap.ActiveLangId : 0;
-
-            string script =
-                "$ErrorActionPreference='SilentlyContinue';" +
-                "$tipHk='" + TipIdHk + "';$tipTw='" + TipIdTw + "';" +
-                "$hadPriorHk=" + (hadPriorHk ? "$true" : "$false") + ";" +
-                "$hadPriorTw=" + (hadPriorTw ? "$true" : "$false") + ";" +
-                "$stateKey='HKCU:\\Software\\KeyKeyWin';" +
-                "$existingMarker=$null;if(Test-Path $stateKey){$p=Get-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -EA SilentlyContinue;if($p -and $null -ne $p.AddedZhHkLanguageEntry){$existingMarker=[int]$p.AddedZhHkLanguageEntry}};" +
-                "$list=Get-WinUserLanguageList;$enabled=@();" +
-                "if($list){" +
-                "$zhHk=$list|Where-Object{$_.LanguageTag -match '^zh-(Hant-)?(HK|MO)$'}|Select-Object -First 1;" +
-                "$zhTw=$list|Where-Object{$_.LanguageTag -match '^zh-(Hant-)?TW$'}|Select-Object -First 1;" +
-                "$wantHk=$false;$wantTw=$false;" +
-                "if($hadPriorHk -or $hadPriorTw){$wantHk=($hadPriorHk -and ($null -ne $zhHk));$wantTw=($hadPriorTw -and ($null -ne $zhTw))};" +
-                "if(-not $wantHk -and -not $wantTw){" +
-                "  if($zhHk){$wantHk=$true}" +
-                "  elseif($zhTw){$wantTw=$true}" +
-                "  else{if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 1};$n=(New-WinUserLanguageList -Language 'zh-HK')[0];$n.InputMethodTips.Clear();$n.InputMethodTips.Add($tipHk);$list.Add($n);$enabled+=$tipHk}" +
-                "};" +
-                "if($wantHk -and $zhHk){if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhHk.InputMethodTips -contains $tipHk)){$zhHk.InputMethodTips.Add($tipHk)};$enabled+=$tipHk};" +
-                "if($wantTw -and $zhTw){if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhTw.InputMethodTips -contains $tipTw)){$zhTw.InputMethodTips.Add($tipTw)};$enabled+=$tipTw};" +
-                "Set-WinUserLanguageList -LanguageList $list -Force -WarningAction SilentlyContinue;" +
-                "};if($enabled.Count -eq 0){$enabled=@($tipHk)};$enabled -join ';'";
-
-            string psStdout;
-            string psStderr;
-            RunHiddenPowerShell("-NoProfile -NonInteractive -Command " + QuoteArg(script), out psStdout, out psStderr);
-            bool enableHk = string.IsNullOrWhiteSpace(psStdout) || psStdout.IndexOf(TipIdHk, StringComparison.OrdinalIgnoreCase) >= 0;
-            bool enableTw = !string.IsNullOrWhiteSpace(psStdout) && psStdout.IndexOf(TipIdTw, StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!enableHk && !enableTw) enableHk = true;
-
-            if (enableHk)
-            {
-                TsfHotSwapInterop.InstallLayoutOrTipSafe(TipIdHk, 0);
-            }
-            if (enableTw)
-            {
-                TsfHotSwapInterop.InstallLayoutOrTipSafe(TipIdTw, 0);
-            }
-
-            if (activeLang != 0)
-            {
-                ushort targetLang = (activeLang == 0x0404 && enableTw)
-                    ? (ushort)0x0404
-                    : (enableHk ? (ushort)0x0C04 : (ushort)0x0404);
-                TsfHotSwapInterop.ReactivateKeyKeyTip(targetLang);
-            }
 
             try { PlistStore.SignalConfigReload(userKeyKeyDir); } catch { }
         }
@@ -1138,8 +1083,262 @@ namespace KeyKeyInstaller
                     }
                 }
 
+                // 8. Verify universal additive 0x0404 user-profile coexistence across 4 isolated hive scenarios
+                //    (never wipes Windows 11 MS Quick or modded XP Quick E0200404; cleanly migrates v1.0.3 0C04).
+                string hiveTestRoot = @"Software\KeyKeyWinSetupCoexistTest_" + Guid.NewGuid().ToString("N");
+                try
+                {
+                    // 8a. zh-Hant-HK with built-in MS Quick + modded XP Quick (Preload E0200404)
+                    using (RegistryKey h1 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseA_HkQuickAndXp"))
+                    {
+                        using (RegistryKey up = h1.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-HK" }, RegistryValueKind.MultiString);
+                            using (RegistryKey hk = up.CreateSubKey("zh-Hant-HK"))
+                            {
+                                hk.SetValue("TransientLangId", 0x0404, RegistryValueKind.DWord);
+                                hk.SetValue(TsfHotSwapInterop.MsQuickHkTipId, 1, RegistryValueKind.DWord);
+                                hk.SetValue("0404:E0200404", 2, RegistryValueKind.DWord);
+                            }
+                        }
+                        using (RegistryKey pl = h1.CreateSubKey(@"Keyboard Layout\Preload"))
+                        {
+                            pl.SetValue("1", "00000409", RegistryValueKind.String);
+                            pl.SetValue("2", "E0200404", RegistryValueKind.String);
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h1, out hadLeg, out addedHk);
+                        if (hadLeg || addedHk)
+                            throw new Exception("CaseA expected hadLegacy0C04=false and addedZhHk=false.");
+                        using (RegistryKey hk = h1.OpenSubKey(@"Control Panel\International\User Profile\zh-Hant-HK", false))
+                        {
+                            if (hk == null ||
+                                Convert.ToInt32(hk.GetValue("TransientLangId", 0)) != 0x0404 ||
+                                Convert.ToInt32(hk.GetValue(TsfHotSwapInterop.MsQuickHkTipId, 0)) != 1 ||
+                                Convert.ToInt32(hk.GetValue("0404:E0200404", 0)) != 2 ||
+                                Convert.ToInt32(hk.GetValue(TsfHotSwapInterop.TipId, 0)) != 3)
+                            {
+                                throw new Exception("CaseA did not preserve MS Quick (=1) + XP Quick (=2) alongside appended 0404 KeyKey (=3).");
+                            }
+                        }
+                        using (RegistryKey pl = h1.OpenSubKey(@"Keyboard Layout\Preload", false))
+                        {
+                            if (pl == null || !string.Equals(pl.GetValue("2", "") as string, "E0200404", StringComparison.OrdinalIgnoreCase))
+                                throw new Exception("CaseA modified Keyboard Layout\\Preload E0200404.");
+                        }
+                        using (RegistryKey st = h1.OpenSubKey(@"Software\KeyKeyWin", false))
+                        {
+                            if (st == null || Convert.ToInt32(st.GetValue("AddedZhHkLanguageEntry", -1)) != 0)
+                                throw new Exception("CaseA expected AddedZhHkLanguageEntry=0.");
+                        }
+                    }
+
+                    // 8b. v1.0.3 upgrade migration: legacy 0C04:KeyKey + missing TransientLangId -> migrated to 0404 + TransientLangId=0x0404
+                    using (RegistryKey h2 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseB_Legacy0C04Upgrade"))
+                    {
+                        using (RegistryKey up = h2.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-HK" }, RegistryValueKind.MultiString);
+                            up.SetValue("InputMethodOverride", TsfHotSwapInterop.LegacyTipIdHk, RegistryValueKind.String);
+                            using (RegistryKey hk = up.CreateSubKey("zh-Hant-HK"))
+                            {
+                                hk.SetValue(TsfHotSwapInterop.LegacyTipIdHk, 1, RegistryValueKind.DWord);
+                            }
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h2, out hadLeg, out addedHk);
+                        if (!hadLeg || addedHk)
+                            throw new Exception("CaseB expected hadLegacy0C04=true and addedZhHk=false.");
+                        using (RegistryKey up = h2.OpenSubKey(@"Control Panel\International\User Profile", false))
+                        {
+                            if (!string.Equals(up.GetValue("InputMethodOverride", "") as string, TsfHotSwapInterop.TipId, StringComparison.OrdinalIgnoreCase))
+                                throw new Exception("CaseB failed to migrate InputMethodOverride from 0C04 to 0404.");
+                            using (RegistryKey hk = up.OpenSubKey("zh-Hant-HK", false))
+                            {
+                                if (hk == null ||
+                                    hk.GetValue(TsfHotSwapInterop.LegacyTipIdHk, null) != null ||
+                                    hk.GetValue(TsfHotSwapInterop.TipId, null) == null ||
+                                    Convert.ToInt32(hk.GetValue("TransientLangId", 0)) != 0x0404)
+                                {
+                                    throw new Exception("CaseB failed to clean 0C04, restore TransientLangId=0x0404, or add 0404 KeyKey.");
+                                }
+                            }
+                        }
+                    }
+
+                    // 8c. zh-TW user: attaches 0404 KeyKey under zh-TW without creating zh-Hant-HK and keeps MS Bopomofo
+                    using (RegistryKey h3 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseC_ZhTwPreserved"))
+                    {
+                        using (RegistryKey up = h3.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-TW" }, RegistryValueKind.MultiString);
+                            using (RegistryKey tw = up.CreateSubKey("zh-Hant-TW"))
+                            {
+                                tw.SetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 1, RegistryValueKind.DWord);
+                            }
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h3, out hadLeg, out addedHk);
+                        if (hadLeg || addedHk)
+                            throw new Exception("CaseC expected hadLegacy0C04=false and addedZhHk=false.");
+                        using (RegistryKey up = h3.OpenSubKey(@"Control Panel\International\User Profile", false))
+                        {
+                            if (up.OpenSubKey("zh-Hant-HK", false) != null)
+                                throw new Exception("CaseC unexpectedly created zh-Hant-HK on a zh-Hant-TW profile.");
+                            using (RegistryKey tw = up.OpenSubKey("zh-Hant-TW", false))
+                            {
+                                if (tw == null ||
+                                    tw.GetValue(TsfHotSwapInterop.MsBopomofoTwTipId, null) == null ||
+                                    tw.GetValue(TsfHotSwapInterop.TipId, null) == null)
+                                {
+                                    throw new Exception("CaseC failed to preserve MS Bopomofo alongside 0404 KeyKey under zh-Hant-TW.");
+                                }
+                            }
+                        }
+                    }
+
+                    // 8d. Pure en-US PC: seeds zh-Hant-HK with TransientLangId=0x0404 + AddedZhHkLanguageEntry=1 (zero zh-TW)
+                    using (RegistryKey h4 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseD_EnUsOnly"))
+                    {
+                        using (RegistryKey up = h4.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US" }, RegistryValueKind.MultiString);
+                            using (RegistryKey en = up.CreateSubKey("en-US"))
+                            {
+                                en.SetValue("0409:00000409", 1, RegistryValueKind.DWord);
+                            }
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h4, out hadLeg, out addedHk);
+                        if (hadLeg || !addedHk)
+                            throw new Exception("CaseD expected hadLegacy0C04=false and addedZhHk=true.");
+                        using (RegistryKey up = h4.OpenSubKey(@"Control Panel\International\User Profile", false))
+                        {
+                            string[] langs = up.GetValue("Languages", null) as string[];
+                            if (langs == null || langs.Length != 2 || langs[0] != "en-US" || langs[1] != "zh-Hant-HK")
+                                throw new Exception("CaseD expected Languages=['en-US','zh-Hant-HK'].");
+                            if (up.OpenSubKey("zh-TW", false) != null || up.OpenSubKey("zh-Hant-TW", false) != null)
+                                throw new Exception("CaseD unexpectedly created a zh-TW duplicate.");
+                            using (RegistryKey hk = up.OpenSubKey("zh-Hant-HK", false))
+                            {
+                                if (hk == null ||
+                                    Convert.ToInt32(hk.GetValue("TransientLangId", 0)) != 0x0404 ||
+                                    hk.GetValue(TsfHotSwapInterop.TipId, null) == null)
+                                {
+                                    throw new Exception("CaseD failed to seed zh-Hant-HK with TransientLangId=0x0404 and 0404 KeyKey.");
+                                }
+                            }
+                        }
+                        using (RegistryKey st = h4.OpenSubKey(@"Software\KeyKeyWin", false))
+                        {
+                            if (st == null || Convert.ToInt32(st.GetValue("AddedZhHkLanguageEntry", -1)) != 1)
+                                throw new Exception("CaseD expected AddedZhHkLanguageEntry=1.");
+                        }
+                    }
+
+                    // 8e. zh-Hant-TW user with an unlisted/orphaned empty zh-Hant-HK subkey:
+                    //     must attach 0404 KeyKey (=2) to active zh-Hant-TW without hijacking Languages or touching orphaned zh-Hant-HK.
+                    using (RegistryKey h5 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseE_OrphanedHkSubOnTwUser"))
+                    {
+                        using (RegistryKey up = h5.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US", "zh-Hant-TW" }, RegistryValueKind.MultiString);
+                            using (RegistryKey orphanHk = up.CreateSubKey("zh-Hant-HK")) { }
+                            using (RegistryKey tw = up.CreateSubKey("zh-Hant-TW"))
+                            {
+                                tw.SetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 1, RegistryValueKind.DWord);
+                            }
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h5, out hadLeg, out addedHk);
+                        if (hadLeg || addedHk)
+                            throw new Exception("CaseE expected hadLegacy0C04=false and addedZhHk=false.");
+                        using (RegistryKey up = h5.OpenSubKey(@"Control Panel\International\User Profile", false))
+                        {
+                            string[] langs = up.GetValue("Languages", null) as string[];
+                            if (langs == null || langs.Length != 2 || langs[0] != "en-US" || langs[1] != "zh-Hant-TW")
+                                throw new Exception("CaseE unexpectedly altered Languages on zh-Hant-TW user with orphaned zh-Hant-HK subkey.");
+                            using (RegistryKey orphanHk = up.OpenSubKey("zh-Hant-HK", false))
+                            {
+                                if (orphanHk != null && orphanHk.GetValue(TsfHotSwapInterop.TipId, null) != null)
+                                    throw new Exception("CaseE erroneously wrote KeyKey into orphaned unlisted zh-Hant-HK subkey.");
+                            }
+                            using (RegistryKey tw = up.OpenSubKey("zh-Hant-TW", false))
+                            {
+                                if (tw == null ||
+                                    Convert.ToInt32(tw.GetValue(TsfHotSwapInterop.MsBopomofoTwTipId, 0)) != 1 ||
+                                    Convert.ToInt32(tw.GetValue(TsfHotSwapInterop.TipId, 0)) != 2)
+                                {
+                                    throw new Exception("CaseE did not append KeyKey (=2) under active zh-Hant-TW alongside MS Bopomofo (=1).");
+                                }
+                            }
+                        }
+                    }
+
+                    // 8f. v1.0.3 upgrade where ILOT_UNINSTALL stripped zh-Hant-HK from Languages while leaving an empty subkey:
+                    //     must restore zh-Hant-HK back into Languages with TransientLangId=0x0404 and TipId=1.
+                    using (RegistryKey h6 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseF_StrippedLanguagesHkRestore"))
+                    {
+                        using (RegistryKey up = h6.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US" }, RegistryValueKind.MultiString);
+                            using (RegistryKey hk = up.CreateSubKey("zh-Hant-HK")) { }
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h6, out hadLeg, out addedHk, "zh-Hant-HK");
+                        if (addedHk)
+                            throw new Exception("CaseF expected addedZhHk=false when restoring preferred zh-Hant-HK.");
+                        using (RegistryKey up = h6.OpenSubKey(@"Control Panel\International\User Profile", false))
+                        {
+                            string[] langs = up.GetValue("Languages", null) as string[];
+                            if (langs == null || langs.Length != 2 || langs[0] != "en-US" || langs[1] != "zh-Hant-HK")
+                                throw new Exception("CaseF failed to restore zh-Hant-HK into Languages REG_MULTI_SZ.");
+                            using (RegistryKey hk = up.OpenSubKey("zh-Hant-HK", false))
+                            {
+                                if (hk == null ||
+                                    Convert.ToInt32(hk.GetValue("TransientLangId", 0)) != 0x0404 ||
+                                    Convert.ToInt32(hk.GetValue(TsfHotSwapInterop.TipId, 0)) != 1)
+                                {
+                                    throw new Exception("CaseF failed to restore TransientLangId=0x0404 and TipId=1 on zh-Hant-HK.");
+                                }
+                            }
+                        }
+                    }
+
+                    // 8g. Sole-zh-Hant-TW upgrade where ILOT_UNINSTALL stripped zh-Hant-TW from Languages:
+                    //     must restore zh-Hant-TW into Languages without migrating user to zh-Hant-HK.
+                    using (RegistryKey h7 = Registry.CurrentUser.CreateSubKey(hiveTestRoot + @"\CaseG_SoleZhTwUpgradeRestore"))
+                    {
+                        using (RegistryKey up = h7.CreateSubKey(@"Control Panel\International\User Profile"))
+                        {
+                            up.SetValue("Languages", new[] { "en-US" }, RegistryValueKind.MultiString);
+                        }
+                        bool hadLeg, addedHk;
+                        TsfHotSwapInterop.PrepareUserProfileHiveForAdditive0404(h7, out hadLeg, out addedHk, "zh-Hant-TW");
+                        if (addedHk)
+                            throw new Exception("CaseG expected addedZhHk=false when restoring sole zh-Hant-TW.");
+                        using (RegistryKey up = h7.OpenSubKey(@"Control Panel\International\User Profile", false))
+                        {
+                            string[] langs = up.GetValue("Languages", null) as string[];
+                            if (langs == null || langs.Length != 2 || langs[0] != "en-US" || langs[1] != "zh-Hant-TW")
+                                throw new Exception("CaseG failed to restore zh-Hant-TW into Languages without creating zh-Hant-HK.");
+                            if (up.OpenSubKey("zh-Hant-HK", false) != null)
+                                throw new Exception("CaseG unexpectedly created zh-Hant-HK during sole-zh-Hant-TW restore.");
+                            using (RegistryKey tw = up.OpenSubKey("zh-Hant-TW", false))
+                            {
+                                if (tw == null || Convert.ToInt32(tw.GetValue(TsfHotSwapInterop.TipId, 0)) != 1)
+                                    throw new Exception("CaseG failed to re-add 0404 KeyKey under restored zh-Hant-TW.");
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    try { Registry.CurrentUser.DeleteSubKeyTree(hiveTestRoot, false); } catch { }
+                }
+
                 Directory.Delete(isolatedDir, true);
-                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization & .cin pre-import).");
+                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization, .cin pre-import, 4-scenario additive 0x0404 coexistence).");
                 return 0;
             }
             catch (Exception ex)

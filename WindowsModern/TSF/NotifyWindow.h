@@ -17,7 +17,7 @@ public:
     NotifyWindow();
     ~NotifyWindow();
 
-    bool ensureCreated(HINSTANCE hInst);
+    bool ensureCreated(HINSTANCE hInst, HWND ownerHwnd = nullptr);
     void destroy();
 
     void showToast(const std::wstring& title,

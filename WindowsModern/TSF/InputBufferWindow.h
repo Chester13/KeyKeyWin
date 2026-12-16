@@ -36,7 +36,7 @@ public:
     InputBufferWindow(const InputBufferWindow&) = delete;
     InputBufferWindow& operator=(const InputBufferWindow&) = delete;
 
-    bool ensureCreated(HINSTANCE hInst);
+    bool ensureCreated(HINSTANCE hInst, HWND ownerHwnd = nullptr);
     void destroy();
 
     void updateAndShow(const InputBufferWindowData& data, const RECT& anchorCaretRect);

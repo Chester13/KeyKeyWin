@@ -64,12 +64,16 @@ static const GUID GUID_KeyKeyPreservedKey_SimpToggle = {
     0xb87c6a12, 0x3d49, 0x4b7e, {0x9a, 0x51, 0x7f, 0x2b, 0x4e, 0x91, 0xc1, 0x09}
 };
 
-// Traditional Chinese (Hong Kong SAR) primary LANGID (0x0C04) + Traditional Chinese compatibility (0x0404)
-static const LANGID kKeyKeyLangId = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_HONGKONG);
-static const LANGID kKeyKeyCompatTwLangId = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL);
+// Traditional Chinese universal Windows 11 LANGID (0x0404, matching inbox Microsoft Quick,
+// Cangjie, and Bopomofo so zh-Hant-HK TransientLangId=0x0404 and IMM32 0404:E0xx0404 layouts
+// coexist cleanly). Legacy 0x0C04 is retired and kept solely for upgrade/uninstall cleanup.
+static const LANGID kKeyKeyLangId = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL);
+static const LANGID kKeyKeyLegacyHkLangId = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_HONGKONG);
 static constexpr LANGID kKeyKeyRegisteredLangIds[] = {
-    kKeyKeyLangId,
-    kKeyKeyCompatTwLangId
+    kKeyKeyLangId
+};
+static constexpr LANGID kKeyKeyRetiredLangIds[] = {
+    kKeyKeyLegacyHkLangId
 };
 
 // Define GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT and SYSTRAYSUPPORT locally in case SDK omits them.

@@ -20,7 +20,7 @@ $tipClsid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}"
 $tipProfileGuid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}"
 $tipIdHk = "0C04:$tipClsid$tipProfileGuid"
 $tipIdTw = "0404:$tipClsid$tipProfileGuid"
-$msQuickHkTip = "0C04:{B115690A-EA02-48D5-A231-E3578D2FDF80}{6024B45F-5C54-11D4-B921-0080C882687E}"
+$msQuickHkTip = "0404:{531FDEBF-9B4C-4A43-A2AA-960E8FCDC732}{6024B45F-5C54-11D4-B921-0080C882687E}"
 $msBopomofoTip = "0404:{B115690A-EA02-48D5-A231-E3578D2FDF80}{B2F9C502-1742-11D4-9790-0080C882687E}"
 
 if (-not ("KeyKeyWinNative.InputTipInterop" -as [type])) {
@@ -241,7 +241,7 @@ function Get-KeyKeyOwnedUserProfileLangSubKeys {
     }
     try {
         foreach ($subName in @($upKey.GetSubKeyNames())) {
-            $isHk = ($subName -match '^zh-(Hant-)?(HK|MO)$')
+            $isHk = ($subName -match '^zh-(Hant-)?(HK|MO)$') -or [string]::Equals($subName, 'zh-Hant', [StringComparison]::OrdinalIgnoreCase)
             $isTw = ($subName -match '^zh-(Hant-)?TW$')
             if (-not $isHk -and -not $isTw) {
                 continue
@@ -304,10 +304,28 @@ function Repair-KeyKeyUserHiveLanguageState {
             $langList = @($rawLangs)
         }
 
+        # Detect legacy IMM32 0404 IMEs (e.g., modded XP Quick E0200404) in Keyboard Layout\Preload.
+        # Standard Windows IMM32 IME HKLs always have high nibble 0xE (ImmIsIME), unlike base layout 00000404.
+        $hasPreloadImm320404 = $false
+        $preloadKey = $UserHiveRoot.OpenSubKey("Keyboard Layout\Preload", $false)
+        if ($preloadKey) {
+            try {
+                foreach ($pName in @($preloadKey.GetValueNames())) {
+                    $pVal = [string]$preloadKey.GetValue($pName, "")
+                    if ($pVal -match '^[Ee][0-9A-Fa-f]{3}0404$') {
+                        $hasPreloadImm320404 = $true
+                        break
+                    }
+                }
+            } finally {
+                $preloadKey.Dispose()
+            }
+        }
+
         $removedLangs = New-Object System.Collections.Generic.List[string]
         $fallbackTargets = New-Object System.Collections.Generic.List[pscustomobject]
         foreach ($subName in @($upKey.GetSubKeyNames())) {
-            $isHk = ($subName -match '^zh-(Hant-)?(HK|MO)$')
+            $isHk = ($subName -match '^zh-(Hant-)?(HK|MO)$') -or [string]::Equals($subName, 'zh-Hant', [StringComparison]::OrdinalIgnoreCase)
             $isTw = ($subName -match '^zh-(Hant-)?TW$')
             if (-not $isHk -and -not $isTw) {
                 continue
@@ -340,6 +358,9 @@ function Repair-KeyKeyUserHiveLanguageState {
                     $langSub.Dispose()
                 }
             }
+            if ($hasPreloadImm320404) {
+                $remainingTips++
+            }
 
             $canPrune = ($langList.Count -gt 1) -and (($isHk -and $AddedZhHk -eq 1) -or ($isTw -and $AddedZhTw -eq 1))
             if ($remainingTips -eq 0) {
@@ -348,7 +369,7 @@ function Repair-KeyKeyUserHiveLanguageState {
                 } elseif ($removedKeyKeyTip) {
                     $fbTip = if ($isHk) { $FallbackHkTip } else { $FallbackTwTip }
                     if (-not [string]::IsNullOrWhiteSpace($fbTip)) {
-                        $fallbackTargets.Add([pscustomobject]@{ SubName = $subName; Tip = $fbTip })
+                        $fallbackTargets.Add([pscustomobject]@{ SubName = $subName; Tip = $fbTip; IsHk = $isHk })
                     }
                 }
             }
@@ -385,14 +406,21 @@ function Repair-KeyKeyUserHiveLanguageState {
             $langSub = $upKey.OpenSubKey($fb.SubName, $true)
             if ($langSub) {
                 try {
+                    if ($fb.IsHk) {
+                        $langSub.SetValue("TransientLangId", 0x0404, [Microsoft.Win32.RegistryValueKind]::DWord)
+                    }
                     $langSub.SetValue($fb.Tip, 1, [Microsoft.Win32.RegistryValueKind]::DWord)
                 } finally {
                     $langSub.Dispose()
                 }
             }
-            if (-not [string]::IsNullOrWhiteSpace($ForeignUserSid) -and ("KeyKeyWinNative.InputTipInterop" -as [type])) {
-                [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTipUserReg(
-                    $ForeignUserSid, "SYSTEM", "SOFTWARE", $fb.Tip, 0x00000020)
+            if ("KeyKeyWinNative.InputTipInterop" -as [type]) {
+                if (-not [string]::IsNullOrWhiteSpace($ForeignUserSid)) {
+                    [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTipUserReg(
+                        $ForeignUserSid, "SYSTEM", "SOFTWARE", $fb.Tip, 0x00000020)
+                } elseif ([string]::Equals($UserHiveRoot.Name, "HKEY_CURRENT_USER", [StringComparison]::OrdinalIgnoreCase)) {
+                    [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($fb.Tip, 0)
+                }
             }
         }
     } finally {
@@ -642,47 +670,8 @@ function Disable-KeyKeyUserTip {
             [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($tipIdTw, 1)
         }
 
-        if (Get-Command Get-WinUserLanguageList -ErrorAction SilentlyContinue) {
-            $langList = Get-WinUserLanguageList
-            $modified = $false
-            for ($idx = $langList.Count - 1; $idx -ge 0; $idx--) {
-                $entry = $langList[$idx]
-                if ($entry.LanguageTag -match '^zh-(Hant-)?(HK|MO)$') {
-                    for ($t = $entry.InputMethodTips.Count - 1; $t -ge 0; $t--) {
-                        if ([string]::Equals($entry.InputMethodTips[$t], $tipIdHk, [StringComparison]::OrdinalIgnoreCase)) {
-                            $entry.InputMethodTips.RemoveAt($t)
-                            $modified = $true
-                        }
-                    }
-                    if ($entry.InputMethodTips.Count -eq 0) {
-                        if ($addedZhHk -eq 1 -and $langList.Count -gt 1) {
-                            $langList.RemoveAt($idx)
-                        } else {
-                            $entry.InputMethodTips.Add($msQuickHkTip)
-                        }
-                        $modified = $true
-                    }
-                } elseif ($entry.LanguageTag -match '^zh-(Hant-)?TW$') {
-                    for ($t = $entry.InputMethodTips.Count - 1; $t -ge 0; $t--) {
-                        if ([string]::Equals($entry.InputMethodTips[$t], $tipIdTw, [StringComparison]::OrdinalIgnoreCase)) {
-                            $entry.InputMethodTips.RemoveAt($t)
-                            $modified = $true
-                        }
-                    }
-                    if ($entry.InputMethodTips.Count -eq 0) {
-                        if ($addedZhTw -eq 1 -and $langList.Count -gt 1) {
-                            $langList.RemoveAt($idx)
-                        } else {
-                            $entry.InputMethodTips.Add($msBopomofoTip)
-                        }
-                        $modified = $true
-                    }
-                }
-            }
-            if ($modified) {
-                Set-WinUserLanguageList -LanguageList $langList -Force -WarningAction SilentlyContinue
-            }
-        }
+        # Never call Set-WinUserLanguageList -Force here (it runs RemoveInputsForAllLanguagesInternal +
+        # ILOT_CLEANINSTALL, wiping modded XP Quick 0404:E0xx0404 and unrelated layouts). Repair User Profile directly.
         Repair-KeyKeyUserHiveLanguageState `
             -UserHiveRoot ([Microsoft.Win32.Registry]::CurrentUser) `
             -TipClsid $tipClsid `

@@ -94,21 +94,34 @@ CandidateWindow::~CandidateWindow() {
     destroy();
 }
 
-bool CandidateWindow::ensureCreated(HINSTANCE hInst) {
+bool CandidateWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
     if (m_hwnd && IsWindow(m_hwnd)) {
-        return true;
+        if (!NeedsPopupOwnerOrBandRebind(m_hwnd, ownerHwnd)) {
+            return true;
+        }
+        discardD2DResources();
+        HWND oldHwnd = m_hwnd;
+        m_hwnd = nullptr;
+        if (GetCapture() == oldHwnd) {
+            ReleaseCapture();
+        }
+        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
+        DestroyWindow(oldHwnd);
+        m_mouseDown = false;
+        m_dragging = false;
+        m_trackingMouseLeave = false;
     }
     HINSTANCE effectiveInst = hInst ? hInst : GetModuleHandleW(nullptr);
     if (!RegisterCandidateClass(effectiveInst)) {
         return false;
     }
-    m_hwnd = CreateWindowExW(
+    m_hwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
         kCandidateWindowClass,
         L"",
         WS_POPUP,
         0, 0, 160, 200,
-        nullptr, nullptr, effectiveInst, nullptr);
+        ownerHwnd, effectiveInst, nullptr);
     if (!m_hwnd) {
         return false;
     }
@@ -434,6 +447,11 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
+        case WM_POINTERACTIVATE:
+            return PA_NOACTIVATE;
+        case WM_WINDOWPOSCHANGED:
+            NotifyImePopupWindowPosChanged(m_hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
+            return DefWindowProcW(m_hwnd, msg, wp, lp);
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
@@ -470,6 +488,11 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_NCDESTROY:
+            discardD2DResources();
+            m_mouseDown = false;
+            m_dragging = false;
+            m_trackingMouseLeave = false;
+            m_hoverIndex = -1;
             SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
             m_hwnd = nullptr;
             return 0;

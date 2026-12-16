@@ -67,7 +67,7 @@ public:
     FloatingBarWindow(const FloatingBarWindow&) = delete;
     FloatingBarWindow& operator=(const FloatingBarWindow&) = delete;
 
-    bool ensureCreated(HINSTANCE hInst);
+    bool ensureCreated(HINSTANCE hInst, HWND ownerHwnd = nullptr);
     void destroy();
 
     void setCallbacks(FloatingBarCallbacks callbacks);

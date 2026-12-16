@@ -70,16 +70,6 @@ float MeasureTextWidth(IDWriteFactory* dwrite, IDWriteTextFormat* fmt, const std
     return total;
 }
 
-bool IsCurrentProcessForeground() {
-    HWND fg = GetForegroundWindow();
-    if (!fg) {
-        return false;
-    }
-    DWORD fgPid = 0;
-    GetWindowThreadProcessId(fg, &fgPid);
-    return fgPid == GetCurrentProcessId();
-}
-
 RECT QueryActiveMonitorWorkArea(POINT preferredPt, bool hasPreferredPt) {
     HMONITOR mon = nullptr;
     if (hasPreferredPt) {
@@ -127,26 +117,42 @@ FloatingBarWindow::~FloatingBarWindow() {
     destroy();
 }
 
-bool FloatingBarWindow::ensureCreated(HINSTANCE hInst) {
+bool FloatingBarWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
     if (m_hwnd && IsWindow(m_hwnd)) {
-        return true;
+        if (!NeedsPopupOwnerOrBandRebind(m_hwnd, ownerHwnd)) {
+            return true;
+        }
+        stopTimers();
+        discardD2DResources();
+        HWND oldHwnd = m_hwnd;
+        m_hwnd = nullptr;
+        if (GetCapture() == oldHwnd) {
+            ReleaseCapture();
+        }
+        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
+        DestroyWindow(oldHwnd);
+        m_mouseDown = false;
+        m_dragging = false;
+        m_trackingMouseLeave = false;
+        m_inPopupMenu = false;
     }
     HINSTANCE effectiveInst = hInst ? hInst : GetModuleHandleW(nullptr);
     if (!RegisterFloatingBarClass(effectiveInst)) {
         return false;
     }
-    m_hwnd = CreateWindowExW(
+    m_hwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
         kWindowClassName,
         L"KeyKey",
         WS_POPUP,
         0, 0, 260, 34,
-        nullptr, nullptr, effectiveInst, nullptr);
+        ownerHwnd, effectiveInst, nullptr);
     if (!m_hwnd) {
         return false;
     }
     SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     SetWindowLongPtrW(m_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&FloatingBarWindow::WndProc));
+    ChangeWindowMessageFilterEx(m_hwnd, kMsgHideSiblingBar, MSGFLT_ALLOW, nullptr);
     return true;
 }
 
@@ -207,7 +213,7 @@ bool FloatingBarWindow::isCurrentProcessForegroundEffective() const {
     if (m_foregroundOverrideForTest >= 0) {
         return m_foregroundOverrideForTest != 0;
     }
-    return IsCurrentProcessForeground();
+    return IsCurrentProcessInputForeground();
 }
 
 void FloatingBarWindow::stopTimers() {
@@ -265,6 +271,20 @@ void FloatingBarWindow::dismissSiblingFloatingBars() const {
         return;
     }
     EnumWindows(&DismissSiblingBarProc, reinterpret_cast<LPARAM>(m_hwnd));
+    // EnumWindows only visits desktop Band 1 windows; FindWindowExW also reaches sibling
+    // floating bars hosted in higher Z-order bands (such as Band 6 Search/Start flyouts).
+    const DWORD selfPid = GetCurrentProcessId();
+    HWND prev = nullptr;
+    for (int guard = 0; guard < 512; ++guard) {
+        HWND found = FindWindowExW(nullptr, prev, kWindowClassName, nullptr);
+        if (!found) {
+            break;
+        }
+        if (found != m_hwnd && IsWindowVisible(found)) {
+            PostMessageW(found, kMsgHideSiblingBar, static_cast<WPARAM>(selfPid), 0);
+        }
+        prev = found;
+    }
 }
 
 POINT FloatingBarWindow::resolveClampedPosition(
@@ -935,6 +955,13 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
 
+        case WM_POINTERACTIVATE:
+            return PA_NOACTIVATE;
+
+        case WM_WINDOWPOSCHANGED:
+            NotifyImePopupWindowPosChanged(m_hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
+            return DefWindowProcW(m_hwnd, msg, wp, lp);
+
         case WM_ERASEBKGND:
             return 1;
 
@@ -1010,6 +1037,14 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_NCDESTROY:
+            stopTimers();
+            discardD2DResources();
+            m_mouseDown = false;
+            m_dragging = false;
+            m_trackingMouseLeave = false;
+            m_inPopupMenu = false;
+            m_hoverPart = FloatingBarPart::None;
+            m_pressedPart = FloatingBarPart::None;
             SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
             m_hwnd = nullptr;
             return 0;

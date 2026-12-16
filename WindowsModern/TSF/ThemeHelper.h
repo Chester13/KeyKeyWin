@@ -13,6 +13,25 @@
 #include <mutex>
 #include <string>
 
+#ifndef WM_POINTERACTIVATE
+#define WM_POINTERACTIVATE 0x024B
+#endif
+#ifndef PA_NOACTIVATE
+#define PA_NOACTIVATE 3
+#endif
+#ifndef EVENT_OBJECT_IME_SHOW
+#define EVENT_OBJECT_IME_SHOW 0x8027
+#endif
+#ifndef EVENT_OBJECT_IME_HIDE
+#define EVENT_OBJECT_IME_HIDE 0x8028
+#endif
+#ifndef EVENT_OBJECT_IME_CHANGE
+#define EVENT_OBJECT_IME_CHANGE 0x8029
+#endif
+#ifndef MSGFLT_ALLOW
+#define MSGFLT_ALLOW 1
+#endif
+
 namespace KeyKeyWin {
 
 struct UiPalette {
@@ -341,6 +360,126 @@ inline void EvictSharedDirect2DFactories() {
         f.d2d->Release();
         f.d2d = nullptr;
     }
+}
+
+inline DWORD GetWindowBandSafe(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) {
+        return 0;
+    }
+    using GetWindowBandFn = BOOL(WINAPI*)(HWND, DWORD*);
+    static GetWindowBandFn s_getWindowBand = []() -> GetWindowBandFn {
+        HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+        return hUser32
+            ? reinterpret_cast<GetWindowBandFn>(GetProcAddress(hUser32, "GetWindowBand"))
+            : nullptr;
+    }();
+    if (!s_getWindowBand) {
+        return 0;
+    }
+    DWORD band = 0;
+    return s_getWindowBand(hwnd, &band) ? band : 0;
+}
+
+inline HWND NormalizePopupOwnerHwnd(HWND rawOwner) {
+    if (!rawOwner || !IsWindow(rawOwner)) {
+        return nullptr;
+    }
+    if ((GetWindowLongPtrW(rawOwner, GWL_STYLE) & WS_CHILD) != 0) {
+        HWND root = GetAncestor(rawOwner, GA_ROOT);
+        if (root && IsWindow(root)) {
+            rawOwner = root;
+        }
+    }
+    DWORD ownerPid = 0;
+    GetWindowThreadProcessId(rawOwner, &ownerPid);
+    if (ownerPid != GetCurrentProcessId()) {
+        return nullptr;
+    }
+    return rawOwner;
+}
+
+inline bool NeedsPopupOwnerOrBandRebind(HWND existingHwnd, HWND rawDesiredOwner) {
+    if (!existingHwnd || !IsWindow(existingHwnd)) {
+        return true;
+    }
+    HWND desiredOwner = NormalizePopupOwnerHwnd(rawDesiredOwner);
+    if (!desiredOwner || desiredOwner == existingHwnd) {
+        return false;
+    }
+    HWND currentOwner = GetWindow(existingHwnd, GW_OWNER);
+    return currentOwner != desiredOwner;
+}
+
+inline HWND CreateOwnedTopmostPopupWindow(DWORD exStyle,
+                                          const wchar_t* className,
+                                          const wchar_t* title,
+                                          DWORD style,
+                                          int x,
+                                          int y,
+                                          int width,
+                                          int height,
+                                          HWND rawOwnerHwnd,
+                                          HINSTANCE hInst,
+                                          void* createParam) {
+    HWND owner = NormalizePopupOwnerHwnd(rawOwnerHwnd);
+    HWND hwnd = CreateWindowExW(
+        exStyle, className, title, style,
+        x, y, width, height,
+        owner, nullptr, hInst, createParam);
+    if (!hwnd && owner != nullptr) {
+        hwnd = CreateWindowExW(
+            exStyle, className, title, style,
+            x, y, width, height,
+            nullptr, nullptr, hInst, createParam);
+    }
+    return hwnd;
+}
+
+inline void NotifyImePopupWindowPosChanged(HWND hwnd, const WINDOWPOS* wp) {
+    if (!hwnd || !wp) {
+        return;
+    }
+    if ((wp->flags & SWP_SHOWWINDOW) != 0) {
+        NotifyWinEvent(EVENT_OBJECT_IME_SHOW, hwnd, OBJID_WINDOW, CHILDID_SELF);
+    } else if ((wp->flags & SWP_HIDEWINDOW) != 0) {
+        NotifyWinEvent(EVENT_OBJECT_IME_HIDE, hwnd, OBJID_WINDOW, CHILDID_SELF);
+    } else if (IsWindowVisible(hwnd) &&
+               ((wp->flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE))) {
+        NotifyWinEvent(EVENT_OBJECT_IME_CHANGE, hwnd, OBJID_WINDOW, CHILDID_SELF);
+    }
+}
+
+inline bool IsCurrentProcessInputForeground() {
+    const DWORD selfPid = GetCurrentProcessId();
+    HWND fg = GetForegroundWindow();
+    if (fg) {
+        DWORD fgPid = 0;
+        GetWindowThreadProcessId(fg, &fgPid);
+        if (fgPid == selfPid) {
+            return true;
+        }
+    }
+    GUITHREADINFO gti = {};
+    gti.cbSize = sizeof(gti);
+    if (GetGUIThreadInfo(0, &gti)) {
+        const HWND candidates[] = {
+            gti.hwndFocus,
+            gti.hwndActive,
+            gti.hwndCaret,
+            gti.hwndCapture,
+            gti.hwndMenuOwner
+        };
+        for (HWND h : candidates) {
+            if (h) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(h, &pid);
+                if (pid == selfPid) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 } // namespace KeyKeyWin

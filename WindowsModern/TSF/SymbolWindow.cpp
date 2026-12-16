@@ -35,9 +35,23 @@ SymbolWindow::~SymbolWindow() {
     destroy();
 }
 
-bool SymbolWindow::ensureCreated(HINSTANCE hInst) {
+bool SymbolWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
     if (m_hwnd && IsWindow(m_hwnd)) {
-        return true;
+        if (!NeedsPopupOwnerOrBandRebind(m_hwnd, ownerHwnd)) {
+            return true;
+        }
+        discardD2DResources();
+        HWND oldHwnd = m_hwnd;
+        m_hwnd = nullptr;
+        if (GetCapture() == oldHwnd) {
+            ReleaseCapture();
+        }
+        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
+        DestroyWindow(oldHwnd);
+        m_mouseDown = false;
+        m_dragging = false;
+        m_trackingMouseLeave = false;
+        m_inDropdownMenu = false;
     }
     if (!hInst) {
         hInst = GetModuleHandleW(nullptr);
@@ -57,13 +71,13 @@ bool SymbolWindow::ensureCreated(HINSTANCE hInst) {
         }
     }
 
-    m_hwnd = CreateWindowExW(
+    m_hwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         kSymbolClassName,
         L"",
         WS_POPUP,
         0, 0, 1, 1,
-        nullptr, nullptr, hInst, this);
+        ownerHwnd, hInst, this);
     return m_hwnd != nullptr;
 }
 
@@ -485,13 +499,13 @@ void SymbolWindow::showCategoryDropdownMenu() {
     } else {
         m_inDropdownMenu = true;
         HWND prevFg = GetForegroundWindow();
-        HWND menuHwnd = CreateWindowExW(
+        HWND menuHwnd = CreateOwnedTopmostPopupWindow(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             L"STATIC",
             L"",
             WS_POPUP,
             anchor.x, anchor.y, 1, 1,
-            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            m_hwnd, GetModuleHandleW(nullptr), nullptr);
         if (menuHwnd) {
             SetForegroundWindow(menuHwnd);
             cmd = static_cast<UINT>(TrackPopupMenuEx(
@@ -1025,6 +1039,11 @@ LRESULT SymbolWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+    case WM_POINTERACTIVATE:
+        return PA_NOACTIVATE;
+    case WM_WINDOWPOSCHANGED:
+        NotifyImePopupWindowPosChanged(m_hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
+        return DefWindowProcW(m_hwnd, msg, wp, lp);
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -1249,6 +1268,13 @@ LRESULT SymbolWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_NCDESTROY:
+        discardD2DResources();
+        m_mouseDown = false;
+        m_dragging = false;
+        m_trackingMouseLeave = false;
+        m_inDropdownMenu = false;
+        m_hoverItem = -1;
+        m_hoverControl = HoverControl::None;
         SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
         m_hwnd = nullptr;
         return 0;

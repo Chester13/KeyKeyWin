@@ -29,9 +29,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
-[assembly: AssemblyInformationalVersion("1.0.3-win11-2026")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyInformationalVersion("1.0.4-win11-2026")]
 
 namespace KeyKeyInstaller
 {
@@ -1078,7 +1078,7 @@ namespace KeyKeyInstaller
                     "\r\n" +
                     "  # 3 & 4. Explorer FileExts\\.cin cache + Cross-SID User Profile Languages, InputMethodOverride & Sole-Language Fallback\r\n" +
                     "  $tipClsid = '{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}'\r\n" +
-                    "  $msQuick = '0C04:{B115690A-EA02-48D5-A231-E3578D2FDF80}{6024B45F-5C54-11D4-B921-0080C882687E}'\r\n" +
+                    "  $msQuick = '0404:{531FDEBF-9B4C-4A43-A2AA-960E8FCDC732}{6024B45F-5C54-11D4-B921-0080C882687E}'\r\n" +
                     "  $uHive = $hkcu.CreateSubKey(\"$RegSubKey\\UserHive\")\r\n" +
                     "  try {\r\n" +
                     "    $feOw = $uHive.CreateSubKey('Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.cin\\OpenWithProgids')\r\n" +
@@ -1137,12 +1137,59 @@ namespace KeyKeyInstaller
                     "    $hkAfter = $uSole.OpenSubKey('Control Panel\\International\\User Profile\\zh-Hant-HK', $false)\r\n" +
                     "    try {\r\n" +
                     "      if ($null -eq $hkAfter -or $null -eq $hkAfter.GetValue($msQuick, $null)) { throw 'Pre-removed zh-HK foreign user was not given Microsoft Quick fallback TIP' }\r\n" +
+                    "      if ([int]$hkAfter.GetValue('TransientLangId', 0) -ne 0x0404) { throw 'Pre-removed zh-HK fallback did not restore TransientLangId=0x0404' }\r\n" +
                     "    } finally { if ($hkAfter) { $hkAfter.Dispose() } }\r\n" +
                     "    $twAfter = $uSole.OpenSubKey('Control Panel\\International\\User Profile\\zh-TW', $false)\r\n" +
                     "    try {\r\n" +
                     "      if ($null -ne $twAfter -and $null -ne $twAfter.GetValue($msBopo, $null)) { throw 'Unrelated empty zh-TW subkey erroneously received fallback TIP' }\r\n" +
                     "    } finally { if ($twAfter) { $twAfter.Dispose() } }\r\n" +
                     "  } finally { $uSole.Dispose() }\r\n" +
+                    "\r\n" +
+                    "  # 4c. Coexistence across uninstall: built-in MS Quick (0404:{531FDEBF-...}) and modded XP Quick (Preload E0200404) survive untouched\r\n" +
+                    "  $uCoexist = $hkcu.CreateSubKey(\"$RegSubKey\\UserHiveCoexist\")\r\n" +
+                    "  try {\r\n" +
+                    "    $upC = $uCoexist.CreateSubKey('Control Panel\\International\\User Profile')\r\n" +
+                    "    try {\r\n" +
+                    "      $upC.SetValue('Languages', [string[]]@('en-US', 'zh-Hant-HK'), [Microsoft.Win32.RegistryValueKind]::MultiString)\r\n" +
+                    "      $hkC = $upC.CreateSubKey('zh-Hant-HK')\r\n" +
+                    "      try {\r\n" +
+                    "        $hkC.SetValue('TransientLangId', 0x0404, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n" +
+                    "        $hkC.SetValue($msQuick, 1, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n" +
+                    "        $hkC.SetValue(\"0404:$tipClsid{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}\", 2, [Microsoft.Win32.RegistryValueKind]::DWord)\r\n" +
+                    "      } finally { $hkC.Dispose() }\r\n" +
+                    "    } finally { $upC.Dispose() }\r\n" +
+                    "    $plC = $uCoexist.CreateSubKey('Keyboard Layout\\Preload')\r\n" +
+                    "    try { $plC.SetValue('1', '00000409'); $plC.SetValue('2', 'E0200404') } finally { $plC.Dispose() }\r\n" +
+                    "    Repair-KeyKeyUserHiveLanguageState -UserHiveRoot $uCoexist -TipClsid $tipClsid -AddedZhHk 0 -AddedZhTw 0 -FallbackHkTip $msQuick -FallbackTwTip $msBopo\r\n" +
+                    "    $hkCAfter = $uCoexist.OpenSubKey('Control Panel\\International\\User Profile\\zh-Hant-HK', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ($null -eq $hkCAfter -or $null -eq $hkCAfter.GetValue($msQuick, $null)) { throw 'MS Quick did not survive KeyKey uninstall' }\r\n" +
+                    "      if ($null -ne $hkCAfter.GetValue(\"0404:$tipClsid{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}\", $null)) { throw 'KeyKey 0404 TIP survived uninstall' }\r\n" +
+                    "    } finally { if ($hkCAfter) { $hkCAfter.Dispose() } }\r\n" +
+                    "    $plCAfter = $uCoexist.OpenSubKey('Keyboard Layout\\Preload', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ($null -eq $plCAfter -or [string]$plCAfter.GetValue('2', '') -ne 'E0200404') { throw 'Modded XP Quick Preload E0200404 did not survive KeyKey uninstall' }\r\n" +
+                    "    } finally { if ($plCAfter) { $plCAfter.Dispose() } }\r\n" +
+                    "  } finally { $uCoexist.Dispose() }\r\n" +
+                    "\r\n" +
+                    "  # 4d. Modded XP Quick only in Preload (E0200404) with zero other TIPs under zh-Hant-HK: KeyKey uninstall keeps zh-Hant-HK without pruning or adding MS Quick\r\n" +
+                    "  $uXpOnly = $hkcu.CreateSubKey(\"$RegSubKey\\UserHiveXpOnly\")\r\n" +
+                    "  try {\r\n" +
+                    "    $upX = $uXpOnly.CreateSubKey('Control Panel\\International\\User Profile')\r\n" +
+                    "    try {\r\n" +
+                    "      $upX.SetValue('Languages', [string[]]@('en-US', 'zh-Hant-HK'), [Microsoft.Win32.RegistryValueKind]::MultiString)\r\n" +
+                    "      $hkX = $upX.CreateSubKey('zh-Hant-HK')\r\n" +
+                    "      try { $hkX.SetValue(\"0404:$tipClsid{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}\", 1, [Microsoft.Win32.RegistryValueKind]::DWord) } finally { $hkX.Dispose() }\r\n" +
+                    "    } finally { $upX.Dispose() }\r\n" +
+                    "    $plX = $uXpOnly.CreateSubKey('Keyboard Layout\\Preload')\r\n" +
+                    "    try { $plX.SetValue('1', '00000409'); $plX.SetValue('2', 'E0200404') } finally { $plX.Dispose() }\r\n" +
+                    "    Repair-KeyKeyUserHiveLanguageState -UserHiveRoot $uXpOnly -TipClsid $tipClsid -AddedZhHk 1 -AddedZhTw 0 -FallbackHkTip $msQuick -FallbackTwTip $msBopo\r\n" +
+                    "    $hkXAfter = $uXpOnly.OpenSubKey('Control Panel\\International\\User Profile\\zh-Hant-HK', $false)\r\n" +
+                    "    try {\r\n" +
+                    "      if ($null -eq $hkXAfter) { throw 'zh-Hant-HK was pruned despite modded XP Quick E0200404 in Preload' }\r\n" +
+                    "      if ($null -ne $hkXAfter.GetValue($msQuick, $null)) { throw 'Unexpected MS Quick fallback added when modded XP Quick E0200404 already exists' }\r\n" +
+                    "    } finally { if ($hkXAfter) { $hkXAfter.Dispose() } }\r\n" +
+                    "  } finally { $uXpOnly.Dispose() }\r\n" +
                     "} finally {\r\n" +
                     "  try { $hkcu.DeleteSubKeyTree($RegSubKey, $false) } catch { }\r\n" +
                     "}\r\n" +

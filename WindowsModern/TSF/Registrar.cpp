@@ -281,6 +281,37 @@ HRESULT DeleteTipSubtreeForView(HKEY root, const std::wstring& clsidStr, REGSAM 
     return HRESULT_FROM_WIN32(delRc);
 }
 
+HRESULT DeleteRetiredLangProfileSubtree(LANGID langId) {
+    wchar_t langSubkey[32] = {};
+    StringCchPrintfW(langSubkey, ARRAYSIZE(langSubkey), L"0x%08x", static_cast<unsigned int>(langId));
+    const std::wstring lpParentPath = L"SOFTWARE\\Microsoft\\CTF\\TIP\\" +
+                                      GuidToStringW(CLSID_KeyKeyTextService) +
+                                      L"\\LanguageProfile";
+    HRESULT firstError = S_OK;
+    for (REGSAM view : {static_cast<REGSAM>(KEY_WOW64_64KEY), static_cast<REGSAM>(KEY_WOW64_32KEY)}) {
+        HKEY hParent = nullptr;
+        LONG openRc = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            lpParentPath.c_str(),
+            0,
+            DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE | view,
+            &hParent);
+        if (openRc == ERROR_FILE_NOT_FOUND || openRc == ERROR_PATH_NOT_FOUND) {
+            continue;
+        }
+        if (openRc != ERROR_SUCCESS) {
+            RecordFirstFailure(firstError, HRESULT_FROM_WIN32(openRc));
+            continue;
+        }
+        LONG delRc = RegDeleteTreeW(hParent, langSubkey);
+        RegCloseKey(hParent);
+        if (delRc != ERROR_SUCCESS && delRc != ERROR_FILE_NOT_FOUND && delRc != ERROR_PATH_NOT_FOUND) {
+            RecordFirstFailure(firstError, HRESULT_FROM_WIN32(delRc));
+        }
+    }
+    return firstError;
+}
+
 HRESULT RegisterTsfProfileAndCategories(const std::wstring& modulePath, const ComRegistrationSnapshot& comSnap) {
     HRESULT initHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const bool shouldUninit = SUCCEEDED(initHr);
@@ -323,8 +354,11 @@ HRESULT RegisterTsfProfileAndCategories(const std::wstring& modulePath, const Co
                 GUID_KeyKeyProfile,
                 nullptr,
                 &existingProfile));
-            const BOOL prevEnabled = (!profileExisted || (existingProfile.dwFlags & TF_IPP_FLAG_ENABLED) != 0) ? TRUE : FALSE;
+            const BOOL prevEnabled = (profileExisted && (existingProfile.dwFlags & TF_IPP_FLAG_ENABLED) != 0) ? TRUE : FALSE;
 
+            // Match Windows 11 inbox Traditional Chinese TIPs (Microsoft Quick / Changjie / Bopomofo):
+            // register with bEnabledByDefault = FALSE so regsvr32 never force-enables duplicate profiles
+            // across unrelated user profiles; interactive enablement happens additively via InstallLayoutOrTip.
             hr = profileMgr->RegisterProfile(
                 CLSID_KeyKeyTextService,
                 langId,
@@ -336,7 +370,7 @@ HRESULT RegisterTsfProfileAndCategories(const std::wstring& modulePath, const Co
                 static_cast<ULONG>(-IDI_KEYKEY_MAIN),
                 nullptr,
                 0,
-                TRUE,
+                FALSE,
                 0);
             if (FAILED(hr)) {
                 break;
@@ -389,6 +423,12 @@ HRESULT RegisterTsfProfileAndCategories(const std::wstring& modulePath, const Co
                 if (ContainsGuid(preExistingCats, *legacyCat)) {
                     catMgr->UnregisterCategory(CLSID_KeyKeyTextService, *legacyCat, CLSID_KeyKeyTextService);
                 }
+            }
+            // Retire legacy 0x0C04 TSF profile from v1.0.0 - v1.0.3 so zh-Hant-HK stays bound to
+            // Windows 11's universal 0x0404 Traditional Chinese bucket alongside MS Quick & XP Quick.
+            for (LANGID retiredLang : kKeyKeyRetiredLangIds) {
+                (void)profileMgr->UnregisterProfile(CLSID_KeyKeyTextService, retiredLang, GUID_KeyKeyProfile, 0);
+                (void)DeleteRetiredLangProfileSubtree(retiredLang);
             }
         }
     }
@@ -443,7 +483,7 @@ HRESULT UnregisterTsfProfileAndCategories() {
     if (FAILED(hrProfMgr) || !profileMgr) {
         RecordFirstFailure(firstError, FAILED(hrProfMgr) ? hrProfMgr : E_FAIL);
     } else {
-        for (LANGID langId : kKeyKeyRegisteredLangIds) {
+        auto unregisterLang = [&](LANGID langId) {
             TF_INPUTPROCESSORPROFILE existingProfile = {};
             const bool profilePresent =
                 SUCCEEDED(profileMgr->GetProfile(
@@ -460,6 +500,12 @@ HRESULT UnregisterTsfProfileAndCategories() {
                 !(!profilePresent && (profHr == E_INVALIDARG || profHr == E_FAIL))) {
                 RecordFirstFailure(firstError, profHr);
             }
+        };
+        for (LANGID langId : kKeyKeyRegisteredLangIds) {
+            unregisterLang(langId);
+        }
+        for (LANGID retiredLang : kKeyKeyRetiredLangIds) {
+            unregisterLang(retiredLang);
         }
         profileMgr->Release();
     }

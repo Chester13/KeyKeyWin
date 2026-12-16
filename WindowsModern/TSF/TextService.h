@@ -29,6 +29,7 @@ class KeyKeyCandidateUIElement;
 class KeyKeyTextService final
     : public ITfTextInputProcessorEx
     , public ITfThreadMgrEventSink
+    , public ITfThreadFocusSink
     , public ITfActiveLanguageProfileNotifySink
     , public ITfKeyEventSink
     , public ITfCompositionSink
@@ -59,6 +60,10 @@ public:
     STDMETHODIMP OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumentMgr* pdimPrevFocus) override;
     STDMETHODIMP OnPushContext(ITfContext* pic) override;
     STDMETHODIMP OnPopContext(ITfContext* pic) override;
+
+    // ITfThreadFocusSink
+    STDMETHODIMP OnSetThreadFocus() override;
+    STDMETHODIMP OnKillThreadFocus() override;
 
     // ITfActiveLanguageProfileNotifySink
     STDMETHODIMP OnActivated(REFCLSID clsid, REFGUID guidProfile, BOOL fActivated) override;
@@ -142,6 +147,8 @@ public:
     bool hasActiveCompositionForTest() const { return m_composition != nullptr; }
     bool isProfileActiveForTest() const { return m_isProfileActive; }
     bool hasActiveProfileSinkForTest() const { return m_activeProfileSinkCookie != TF_INVALID_COOKIE; }
+    bool hasThreadFocusSinkForTest() const { return m_threadFocusSinkCookie != TF_INVALID_COOKIE; }
+    DWORD activateFlagsForTest() const { return m_activateFlags; }
     const CandidateWindowData& lastCandidateWindowDataForTest() const { return m_lastCandidateWindowData; }
     bool hasRuntimeForTest() const { return m_runtime != nullptr; }
     HRESULT applyStepResultForTest(ITfContext* context, const KeyKeyStepResult& result) {
@@ -159,6 +166,8 @@ public:
 private:
     bool initThreadMgrEventSink();
     void uninitThreadMgrEventSink();
+    bool initThreadFocusSink();
+    void uninitThreadFocusSink();
     bool initActiveLanguageProfileNotifySink();
     void uninitActiveLanguageProfileNotifySink();
     bool initKeyEventSink();
@@ -225,6 +234,9 @@ private:
     UINT showPopupMenuFromSymbolWindow(HMENU hMenu, POINT screenAnchor);
     bool isContextDisabledOrPassword(ITfContext* context);
     void cleanupForDisabledContext(ITfContext* context);
+    bool shouldShowOwnCandidatePopup() const;
+    bool isOwnPopupHwnd(HWND hwnd) const;
+    HWND resolveActiveOwnerHwnd(ITfContext* preferredContext = nullptr) const;
     RECT fallbackCaretRect() const;
     ITfContext* getFocusedContext() const;
 
@@ -234,6 +246,7 @@ private:
     DWORD m_activateFlags = 0;
 
     DWORD m_threadMgrEventSinkCookie = TF_INVALID_COOKIE;
+    DWORD m_threadFocusSinkCookie = TF_INVALID_COOKIE;
     DWORD m_activeProfileSinkCookie = TF_INVALID_COOKIE;
     DWORD m_textLayoutSinkCookie = TF_INVALID_COOKIE;
     DWORD m_textEditSinkCookie = TF_INVALID_COOKIE;

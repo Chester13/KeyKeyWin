@@ -20,23 +20,7 @@ $ErrorActionPreference = "Stop"
 
 $tipClsid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}"
 $tipProfileGuid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}"
-$tipIdHk = "0C04:$tipClsid$tipProfileGuid"
-$tipIdTw = "0404:$tipClsid$tipProfileGuid"
-
-if (-not ("KeyKeyWinNative.InputTipInterop" -as [type])) {
-    Add-Type -Namespace "KeyKeyWinNative" -Name "InputTipInterop" -MemberDefinition @"
-[System.Runtime.InteropServices.DllImport("input.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
-public static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
-
-[System.Runtime.InteropServices.DllImport("input.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
-public static extern bool InstallLayoutOrTipUserReg(
-    string pszUserReg,
-    string pszSystemReg,
-    string pszSoftwareReg,
-    string psz,
-    uint dwFlags);
-"@
-}
+$tipId = "0404:$tipClsid$tipProfileGuid"
 
 $tsfInteropCs = Join-Path $PSScriptRoot "TsfHotSwapInterop.cs"
 if (-not (Test-Path -LiteralPath $tsfInteropCs)) {
@@ -234,162 +218,10 @@ function Enable-KeyKeyUserTip {
         $PreSnapshot = $null
     )
     $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if ([string]::Equals($currentSid, $ResolvedSid, [StringComparison]::OrdinalIgnoreCase)) {
-        $snap = $null
-        try {
-            $snap = [KeyKeyWinNative.TsfHotSwapInterop]::ReleaseActiveKeyKeyTipWithSnapshot($tipIdHk, $tipIdTw, $UserKeyKeyDir, $PreSnapshot)
-        } catch { }
-        $prevActiveLang = if ($snap) { [int]$snap.ActiveLangId } else { 0 }
-        $hadPriorHk = ($snap -and $snap.HadHkTip)
-        $hadPriorTw = ($snap -and $snap.HadTwTip)
-
-        $stateKey = "HKCU:\Software\KeyKeyWin"
-        $existingMarker = $null
-        if (Test-Path $stateKey) {
-            $props = Get-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -ErrorAction SilentlyContinue
-            if ($props -and $null -ne $props.AddedZhHkLanguageEntry) {
-                $existingMarker = [int]$props.AddedZhHkLanguageEntry
-            }
-        }
-
-        $tipsToInstall = New-Object System.Collections.Generic.List[string]
-        if (Get-Command Get-WinUserLanguageList -ErrorAction SilentlyContinue) {
-            $langList = Get-WinUserLanguageList
-            $zhHk = $langList | Where-Object { $_.LanguageTag -match '^zh-(Hant-)?(HK|MO)$' } | Select-Object -First 1
-            $zhTw = $langList | Where-Object { $_.LanguageTag -match '^zh-(Hant-)?TW$' } | Select-Object -First 1
-
-            $wantHk = $false
-            $wantTw = $false
-            if ($hadPriorHk -or $hadPriorTw) {
-                $wantHk = ($hadPriorHk -and ($null -ne $zhHk))
-                $wantTw = ($hadPriorTw -and ($null -ne $zhTw))
-            }
-            if (-not $wantHk -and -not $wantTw) {
-                if ($null -ne $zhHk) {
-                    $wantHk = $true
-                } elseif ($null -ne $zhTw) {
-                    $wantTw = $true
-                } else {
-                    if ($null -eq $existingMarker) {
-                        New-Item -Path $stateKey -Force | Out-Null
-                        Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value 1
-                    }
-                    $newZh = (New-WinUserLanguageList -Language 'zh-HK')[0]
-                    $newZh.InputMethodTips.Clear()
-                    $newZh.InputMethodTips.Add($tipIdHk)
-                    $langList.Add($newZh)
-                    $tipsToInstall.Add($tipIdHk)
-                    $wantHk = $false
-                }
-            }
-
-            if ($wantHk -and $null -ne $zhHk) {
-                if ($null -eq $existingMarker) {
-                    New-Item -Path $stateKey -Force | Out-Null
-                    Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value 0
-                }
-                $alreadyHk = $zhHk.InputMethodTips | Where-Object {
-                    [string]::Equals($_, $tipIdHk, [StringComparison]::OrdinalIgnoreCase)
-                }
-                if (-not $alreadyHk) {
-                    $zhHk.InputMethodTips.Add($tipIdHk)
-                }
-                if (-not $tipsToInstall.Contains($tipIdHk)) { $tipsToInstall.Add($tipIdHk) }
-            }
-            if ($wantTw -and $null -ne $zhTw) {
-                if ($null -eq $existingMarker) {
-                    New-Item -Path $stateKey -Force | Out-Null
-                    Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value 0
-                }
-                $alreadyTw = $zhTw.InputMethodTips | Where-Object {
-                    [string]::Equals($_, $tipIdTw, [StringComparison]::OrdinalIgnoreCase)
-                }
-                if (-not $alreadyTw) {
-                    $zhTw.InputMethodTips.Add($tipIdTw)
-                }
-                if (-not $tipsToInstall.Contains($tipIdTw)) { $tipsToInstall.Add($tipIdTw) }
-            }
-
-            Set-WinUserLanguageList -LanguageList $langList -Force -WarningAction SilentlyContinue
-        }
-        if ($tipsToInstall.Count -eq 0) {
-            $tipsToInstall.Add($tipIdHk)
-        }
-        foreach ($tipId in $tipsToInstall) {
-            $nativeOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($tipId, 0)
-            if (-not $nativeOk) {
-                Write-Warning "[Install-KeyKeyWin] input.dll!InstallLayoutOrTip returned FALSE for '$tipId'; WinUserLanguageList entry was still updated."
-            }
-        }
-        if ($prevActiveLang -gt 0) {
-            $reactivateLang = [uint16]$prevActiveLang
-            if ($prevActiveLang -eq 0x0404 -and (-not $tipsToInstall.Contains($tipIdTw))) {
-                $reactivateLang = [uint16]0x0C04
-            } elseif ($prevActiveLang -eq 0x0C04 -and (-not $tipsToInstall.Contains($tipIdHk)) -and $tipsToInstall.Contains($tipIdTw)) {
-                $reactivateLang = [uint16]0x0404
-            }
-            try {
-                [KeyKeyWinNative.TsfHotSwapInterop]::ReactivateKeyKeyTip($reactivateLang)
-            } catch { }
-        }
-    } elseif (-not [string]::IsNullOrWhiteSpace($ResolvedSid)) {
-        if (-not (Test-Path "Registry::HKEY_USERS\$ResolvedSid")) {
-            throw "[Install-KeyKeyWin] Cannot enable KeyKey TIP ('$tipIdHk') for user SID '$ResolvedSid' because registry hive HKEY_USERS\$ResolvedSid is not loaded. Sign in as that user and re-run Install-KeyKeyWin.ps1."
-        }
-        $userHive = "Registry::HKEY_USERS\$ResolvedSid"
-        $stateKey = "$userHive\Software\KeyKeyWin"
-        $existingMarker = $null
-        if (Test-Path $stateKey) {
-            $props = Get-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -ErrorAction SilentlyContinue
-            if ($props -and $null -ne $props.AddedZhHkLanguageEntry) {
-                $existingMarker = [int]$props.AddedZhHkLanguageEntry
-            }
-        }
-        $profileRoot = "$userHive\Control Panel\International\User Profile"
-        $hadZhHk = (Test-Path "$profileRoot\zh-HK") -or (Test-Path "$profileRoot\zh-Hant-HK") -or (Test-Path "$profileRoot\zh-MO") -or (Test-Path "$profileRoot\zh-Hant-MO")
-        $hadZhTw = (Test-Path "$profileRoot\zh-TW") -or (Test-Path "$profileRoot\zh-Hant-TW")
-        $foreignHadHkTip = $false
-        $foreignHadTwTip = $false
-        $foreignProfileKey = [Microsoft.Win32.Registry]::Users.OpenSubKey("$ResolvedSid\Control Panel\International\User Profile", $false)
-        if ($foreignProfileKey) {
-            try {
-                foreach ($subName in @($foreignProfileKey.GetSubKeyNames())) {
-                    $isHkSub = ($subName -match '^zh-(Hant-)?(HK|MO)$')
-                    $isTwSub = ($subName -match '^zh-(Hant-)?TW$')
-                    if (-not $isHkSub -and -not $isTwSub) { continue }
-                    $ls = $foreignProfileKey.OpenSubKey($subName, $false)
-                    if ($ls) {
-                        try {
-                            foreach ($vn in @($ls.GetValueNames())) {
-                                if ($vn.IndexOf($tipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                                    if ($isHkSub) { $foreignHadHkTip = $true }
-                                    if ($isTwSub) { $foreignHadTwTip = $true }
-                                    break
-                                }
-                            }
-                        } finally { $ls.Dispose() }
-                    }
-                }
-            } finally { $foreignProfileKey.Dispose() }
-        }
-        $foreignTips = New-Object System.Collections.Generic.List[string]
-        if ($foreignHadHkTip -and $hadZhHk) { $foreignTips.Add($tipIdHk) }
-        if ($foreignHadTwTip -and $hadZhTw) { $foreignTips.Add($tipIdTw) }
-        if ($foreignTips.Count -eq 0) {
-            $foreignTips.Add($(if ($hadZhHk -or (-not $hadZhTw)) { $tipIdHk } else { $tipIdTw }))
-        }
-        if ($null -eq $existingMarker) {
-            New-Item -Path $stateKey -Force | Out-Null
-            Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value ($(if ($hadZhHk -or $hadZhTw) { 0 } else { 1 }))
-        }
-        # input.dll!InstallLayoutOrTipUserReg expects bare hive-relative subkeys: <SID> under HKEY_USERS and SYSTEM/SOFTWARE under HKLM.
-        # ILOT_NOAPPLYTOCURRENTSESSION (0x20) writes to the target user hive without mutating the elevated admin session.
-        foreach ($targetTipId in $foreignTips) {
-            $nativeUserOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTipUserReg($ResolvedSid, "SYSTEM", "SOFTWARE", $targetTipId, 0x00000020)
-            if (-not $nativeUserOk) {
-                throw "[Install-KeyKeyWin] Failed to enable KeyKey TIP ('$targetTipId') for user SID '$ResolvedSid' via InstallLayoutOrTipUserReg. Sign in as that user and add KeyKey in Settings > Time & language > Language & region, or re-run Install-KeyKeyWin.ps1 from that user's session."
-            }
-        }
+    $isCurrentUser = [string]::Equals($currentSid, $ResolvedSid, [StringComparison]::OrdinalIgnoreCase)
+    $nativeOk = [KeyKeyWinNative.TsfHotSwapInterop]::EnableKeyKeyTipForUser($ResolvedSid, $isCurrentUser, $UserKeyKeyDir, $PreSnapshot)
+    if ($isCurrentUser -and (-not $nativeOk)) {
+        Write-Warning "[Install-KeyKeyWin] input.dll!InstallLayoutOrTip returned FALSE for '$tipId'; User Profile registry entry was still updated."
     }
 }
 
@@ -1001,7 +833,7 @@ $quietUninstallCmd = if (Test-Path -LiteralPath $uninstallExe) {
 
 New-Item -Path $uninstKey -Force | Out-Null
 Set-ItemProperty -Path $uninstKey -Name "DisplayName" -Value "KeyKey for Windows 11"
-Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.3"
+Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.4"
 Set-ItemProperty -Path $uninstKey -Name "Publisher" -Value "Keith Li"
 Set-ItemProperty -Path $uninstKey -Name "DisplayIcon" -Value "$prefExe,0"
 Set-ItemProperty -Path $uninstKey -Name "InstallLocation" -Value $InstallDir
