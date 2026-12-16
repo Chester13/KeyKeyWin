@@ -31,6 +31,7 @@ constexpr UINT kMenuIdOpenGeneric = 1007;
 constexpr UINT kMenuIdToggleFloatingBar = 1008;
 constexpr UINT kMenuIdToggleMiniMode = 1009;
 constexpr UINT kMenuIdOpenPunctKeyboard = 1010;
+constexpr UINT kMenuIdCheckUpdates = 1011;
 constexpr UINT kMenuIdInputMethodBase = 2000;
 
 enum class TrayLang { ZhHk, ZhCn, En };
@@ -254,6 +255,11 @@ std::vector<KeyKeyLangBarButton::MenuEntrySpec> KeyKeyLangBarButton::buildMenuSp
         specs.push_back(std::move(mini));
     }
 
+    MenuEntrySpec upd;
+    upd.id = kMenuIdCheckUpdates;
+    upd.text = Tr(lang, L"\u6AA2\u67E5\u66F4\u65B0...", L"\u68C0\u67E5\u66F4\u65B0...", L"Check for Updates...");
+    specs.push_back(std::move(upd));
+
     MenuEntrySpec pref;
     pref.id = kMenuIdOpenPreferences;
     pref.text = Tr(lang, L"\u504F\u597D\u8A2D\u5B9A...", L"\u504F\u597D\u8BBE\u7F6E...", L"Preferences...");
@@ -351,7 +357,8 @@ HMENU KeyKeyLangBarButton::buildInputMethodPopupMenu() const {
 bool KeyKeyLangBarButton::IsPreferencesLaunchMenuId(UINT wID) {
     return wID == kMenuIdOpenGeneric ||
            wID == kMenuIdOpenPhraseEditor ||
-           wID == kMenuIdOpenPreferences;
+           wID == kMenuIdOpenPreferences ||
+           wID == kMenuIdCheckUpdates;
 }
 
 HRESULT KeyKeyLangBarButton::executeMenuCommand(UINT wID) {
@@ -465,6 +472,7 @@ STDMETHODIMP KeyKeyLangBarButton::OnMenuSelect(UINT wID) {
             break;
         case kMenuIdOpenGeneric:        m_owner->launchPreferencesApp(L"/generic"); break;
         case kMenuIdOpenPhraseEditor:   m_owner->launchPreferencesApp(L"/phrases"); break;
+        case kMenuIdCheckUpdates:       m_owner->launchPreferencesApp(L"/update"); break;
         case kMenuIdOpenPreferences:    m_owner->launchPreferencesApp(L""); break;
         case kMenuIdToggleFloatingBar:  m_owner->toggleFloatingBarVisibilityFromUi(); break;
         case kMenuIdToggleMiniMode:     m_owner->toggleFloatingBarMiniModeFromUi(); break;

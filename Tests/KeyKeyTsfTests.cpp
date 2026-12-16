@@ -3249,12 +3249,18 @@ int main(int argc, char* argv[]) {
                 MockTfMenu hkMenu;
                 Expect(SUCCEEDED(lbBtn->InitMenu(&hkMenu)), "Section 12: LangBarButton::InitMenu succeeds for zh-HK");
                 bool foundGenericHk = false;
+                bool foundUpdateHk = false;
                 for (const auto& mi : hkMenu.items) {
                     if (mi.id == 1007 && mi.text.find(L".cin") != std::wstring::npos) {
                         foundGenericHk = true;
                     }
+                    if (mi.id == 1011 && mi.text == L"\u6AA2\u67E5\u66F4\u65B0...") {
+                        foundUpdateHk = true;
+                    }
                 }
                 Expect(foundGenericHk, "Section 12: LangBar menu exposes quick Generic / Import .cin item (id=1007)");
+                Expect(foundUpdateHk && KeyKeyLangBarButton::IsPreferencesLaunchMenuId(1011),
+                       "Section 12: LangBar menu exposes zh-HK Check for Updates item (id=1011) classified as Preferences launch");
                 lbBtn->Release();
             }
         }
@@ -3284,14 +3290,16 @@ int main(int argc, char* argv[]) {
                 Expect(SUCCEEDED(lbBtn->InitMenu(&enMenu)), "Section 12: LangBarButton::InitMenu succeeds for en");
                 bool foundEnPrefs = false;
                 bool foundEnGeneric = false;
+                bool foundEnUpdate = false;
                 bool foundDynamicKey = false;
                 for (const auto& mi : enMenu.items) {
                     if (mi.id == 1006 && mi.text == L"Preferences...") foundEnPrefs = true;
                     if (mi.id == 1007 && mi.text == L"Generic & Import .cin...") foundEnGeneric = true;
+                    if (mi.id == 1011 && mi.text == L"Check for Updates...") foundEnUpdate = true;
                     if (mi.id == 1003 && mi.text.find(L"Ctrl+Alt+K") != std::wstring::npos) foundDynamicKey = true;
                 }
-                Expect(foundEnPrefs && foundEnGeneric && foundDynamicKey,
-                       "Section 12: English LangBar menu localizes items and reflects dynamic Ctrl+Alt+K shortcut");
+                Expect(foundEnPrefs && foundEnGeneric && foundEnUpdate && foundDynamicKey,
+                       "Section 12: English LangBar menu localizes items, Check for Updates, and reflects dynamic Ctrl+Alt+K shortcut");
                 lbBtn->Release();
             }
         }
@@ -4169,6 +4177,24 @@ int main(int argc, char* argv[]) {
                        std::wstring(dispBstr) == L"KeyKey \u504F\u597D\u8BBE\u7F6E",
                        "Section 15f: GetDisplayName localizes zh-SG to Simplified Chinese");
                 if (dispBstr) SysFreeString(dispBstr);
+            }
+            if (preTm.activeLangBarItem) {
+                ITfLangBarItemButton* lbBtn = nullptr;
+                if (SUCCEEDED(preTm.activeLangBarItem->QueryInterface(IID_ITfLangBarItemButton, reinterpret_cast<void**>(&lbBtn))) && lbBtn) {
+                    auto* concreteBtn = static_cast<KeyKeyLangBarButton*>(lbBtn);
+                    HMENU hPopup = concreteBtn->buildWin32PopupMenu();
+                    bool foundCnUpdate = false;
+                    if (hPopup) {
+                        wchar_t labelBuf[128] = {};
+                        if (GetMenuStringW(hPopup, 1011, labelBuf, ARRAYSIZE(labelBuf), MF_BYCOMMAND) > 0 &&
+                            std::wstring(labelBuf) == L"\u68C0\u67E5\u66F4\u65B0...") {
+                            foundCnUpdate = true;
+                        }
+                        DestroyMenu(hPopup);
+                    }
+                    Expect(foundCnUpdate, "Section 15f: zh-SG tray menu localizes Check for Updates (id=1011) to Simplified Chinese");
+                    lbBtn->Release();
+                }
             }
 
             // Re-enable Ctrl+\ and verify OnSetFocus dynamically re-preserves GUID_KeyKeyPreservedKey_CycleIM

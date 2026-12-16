@@ -224,6 +224,31 @@ namespace KeyKeyPreferences
         // launched from a shell or workspace that overrides USERPROFILE.
         public static string ResolveCanonicalRoamingAppData()
         {
+            return ResolveCanonicalShellAppDataFolder(
+                "AppData",
+                @"AppData\Roaming",
+                "APPDATA",
+                Environment.SpecialFolder.ApplicationData);
+        }
+
+        // Resolve the desktop user's canonical Local AppData path from HKLM ProfileList\<SID>
+        // for private per-user staging (e.g. %LOCALAPPDATA%\KeyKeyWin\Updates) without roaming
+        // sync bloat or shared %TEMP% exposure.
+        public static string ResolveCanonicalLocalAppData()
+        {
+            return ResolveCanonicalShellAppDataFolder(
+                "Local AppData",
+                @"AppData\Local",
+                "LOCALAPPDATA",
+                Environment.SpecialFolder.LocalApplicationData);
+        }
+
+        private static string ResolveCanonicalShellAppDataFolder(
+            string shellFolderValueName,
+            string profileSubPath,
+            string envVarName,
+            Environment.SpecialFolder specialFolder)
+        {
             try
             {
                 string sid = null;
@@ -260,16 +285,16 @@ namespace KeyKeyPreferences
                                 {
                                     if (usf != null)
                                     {
-                                        string rawAppData = usf.GetValue("AppData", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                                        if (!string.IsNullOrWhiteSpace(rawAppData))
+                                        string rawFolder = usf.GetValue(shellFolderValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                                        if (!string.IsNullOrWhiteSpace(rawFolder))
                                         {
-                                            string expandedAppData = ExpandCanonicalProfileVars(rawAppData, expandedProfile);
-                                            if (!string.IsNullOrWhiteSpace(expandedAppData) &&
-                                                expandedAppData.IndexOf('%') < 0 &&
-                                                IsFullyQualifiedPath(expandedAppData) &&
-                                                Directory.Exists(expandedAppData))
+                                            string expandedFolder = ExpandCanonicalProfileVars(rawFolder, expandedProfile);
+                                            if (!string.IsNullOrWhiteSpace(expandedFolder) &&
+                                                expandedFolder.IndexOf('%') < 0 &&
+                                                IsFullyQualifiedPath(expandedFolder) &&
+                                                Directory.Exists(expandedFolder))
                                             {
-                                                return expandedAppData;
+                                                return expandedFolder;
                                             }
                                         }
                                     }
@@ -279,10 +304,10 @@ namespace KeyKeyPreferences
                             {
                             }
 
-                            string fallbackRoaming = Path.Combine(expandedProfile, @"AppData\Roaming");
-                            if (Directory.Exists(fallbackRoaming))
+                            string fallbackFolder = Path.Combine(expandedProfile, profileSubPath);
+                            if (Directory.Exists(fallbackFolder))
                             {
-                                return fallbackRoaming;
+                                return fallbackFolder;
                             }
                         }
                     }
@@ -292,20 +317,20 @@ namespace KeyKeyPreferences
             {
             }
 
-            string envAppData = Environment.GetEnvironmentVariable("APPDATA");
-            if (IsFullyQualifiedPath(envAppData) && Directory.Exists(envAppData))
+            string envVal = Environment.GetEnvironmentVariable(envVarName);
+            if (IsFullyQualifiedPath(envVal) && Directory.Exists(envVal))
             {
-                return envAppData;
+                return envVal;
             }
-            string shellAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            if (IsFullyQualifiedPath(shellAppData))
+            string shellVal = Environment.GetFolderPath(specialFolder);
+            if (IsFullyQualifiedPath(shellVal))
             {
-                return shellAppData;
+                return shellVal;
             }
             string userProf = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (IsFullyQualifiedPath(userProf))
             {
-                return Path.Combine(userProf, @"AppData\Roaming");
+                return Path.Combine(userProf, profileSubPath);
             }
             return Path.GetFullPath(Path.GetTempPath());
         }

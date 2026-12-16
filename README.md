@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.2" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.3" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 and WOW64 x86" height="24" /></a>
     <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
@@ -66,7 +66,7 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 - **Type Cantonese the way Hong Kong actually speaks:** Write full multi-syllable phrases naturally in **Cantonese Yale** (default), **LSHK Jyutping**, **Sidney Lau (`劉錫祥`)**, or **EduHK (`教院拼音`)**. Optional lazy-sound fuzzy matching (`n/l`, `ng/∅`, `gw/g`, `-n/-ng`, `-t/-k`), initial abbreviations (`mgs → 唔該晒`, `gdw → 廣東話`), configurable `Space` key behavior (*Next page* or *Send candidate*), and live frequency learning keep your fingers flying.
 - **Every Hong Kong & classic KeyKey mode ready out of the box:** Switch instantly between **Quick 5 (HK)**, **Cangjie 5 (HK)**, classic **Quick 3 (`速成三代`)**, **Cangjie 3 (`倉頡三代`)**, **5-Stroke (`五筆畫`)**, **Smart Phonetic (`好打注音`)**, and **Traditional Phonetic**, preserving authentic Hong Kong Traditional glyphs (`裏`, `着`, `羣`, `啓`, `峯`, `污`, `衞`, `綫`, `邨`, `滙`, `恒`, `麪`, `菓`, `鈎`) and HKSCS Plane-2 characters (`𨋢`) with zero Private Use Area "tofu" boxes.
 - **Double-click `.cin` custom tables:** Have a beloved custom `.cin` dictionary (`HK.cin`, Cantonese shape tables, or personal shorthand)? Double-click it in Windows Explorer (UTF-8, UTF-16, or Big5) to install it immediately with live dynamic candidate ordering.
-- **Native everywhere on Windows 11, 100% offline:** Crisp Per-Monitor HiDPI rendering in *Windows 11 Fluent Auto* or nostalgic *Classic KeyKey Purple* across Chrome, Edge, New Notepad, Windows Terminal, WinUI 3, Office, Start Menu, and fullscreen games, with **zero cloud calls, zero telemetry, zero ads, and zero extra runtime downloads**.
+- **Native everywhere on Windows 11, 100% offline IME engine:** Crisp Per-Monitor HiDPI rendering in *Windows 11 Fluent Auto* or nostalgic *Classic KeyKey Purple* across Chrome, Edge, New Notepad, Windows Terminal, WinUI 3, Office, Start Menu, and fullscreen games, with **zero cloud typing calls, zero telemetry, zero ads, and zero extra runtime downloads**.
 
 ---
 
@@ -76,15 +76,20 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 | Package | Description | Size |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.2.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Setup-1.0.2.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~14 MiB` |
-| [`KeyKeyWin-Portable-1.0.2-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Portable-1.0.2-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `~13.5 MiB` |
-| [All Releases (`v1.0.2`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/SHA256SUMS.txt) (exact byte sizes & SHA-256 checksums) | - |
+| **[`KeyKeyWin-Setup-1.0.3.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Setup-1.0.3.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~14 MiB` |
+| [`KeyKeyWin-Portable-1.0.3-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Portable-1.0.3-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `~13.5 MiB` |
+| [All Releases (`v1.0.3`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/SHA256SUMS.txt) (exact byte sizes & SHA-256 checksums) | - |
 
 ### 3-Step GUI Setup (60 Seconds, No Reboot)
 
-1. **Download & run [`KeyKeyWin-Setup-1.0.2.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Setup-1.0.2.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
+1. **Download & run [`KeyKeyWin-Setup-1.0.3.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Setup-1.0.3.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
 2. **Personalize in one screen:** Click **Next &gt;**, then pick your UI language (`繁體中文`, `简体中文`, or `English`), default input method (*Smart Cantonese: Yale / Jyutping*, *Quick 5 HK*, *Cangjie 5 HK*, *Quick 3*, *Cangjie 3*, *5-Stroke*, or *Smart Phonetic*), theme (*Windows 11 Auto* or *Classic KeyKey Purple*), and optionally pre-import a custom `.cin` file, then click **Install Now** (`立即安裝`).
 3. **Press `Win + Space` anywhere on Windows 11** to switch to **KeyKey** immediately. No sign-out or reboot is needed (you can even test typing right inside the Finish screen's live sandbox).
+
+### How to Update
+
+- **1-Click In-App Update:** Click `⚙` → **Check for Updates...** (`檢查更新...`) on the Floating Bar or taskbar icon (or open **Preferences → About → Check for Updates**). `KeyKeyPreferences.exe` checks GitHub Releases over HTTPS, verifies the downloaded installer against `SHA256SUMS.txt`, and opens the 1-click **Upgrade Now** wizard.
+- **Direct Over-Install:** You can also download and run any newer `KeyKeyWin-Setup-X.Y.Z.exe` directly over an existing installation without uninstalling first. Both methods hot-swap the active IME engine with no reboot and preserve 100% of `%APPDATA%\KeyKey` (personal phrases, learned Cantonese frequencies, custom `.cin` tables, and preferences).
 
 <details>
 <summary><strong>Portable ZIP, Silent CLI Deployment &amp; Clean Zero-Residue Uninstall</strong></summary>
@@ -93,9 +98,9 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 - **Silent GUI installer:**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.2.exe --quiet
+  .\KeyKeyWin-Setup-1.0.3.exe --quiet
   ```
-- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.2-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Portable-1.0.2-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
+- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.3-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Portable-1.0.3-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -189,7 +194,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 
 **KeyKeyWin** is a **ground-up clean-room build, not a fork** of 2008 C++98/Objective-C code and never a compromised cross-platform wrapper. Every subsystem is engineered cleanly for **Windows 11 and future versions of Windows** so Traditional Chinese and Cantonese typists have a dependable native IME built to last decades.
 
-| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.2`, 2026) |
+| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.3`, 2026) |
 | :--- | :--- | :--- |
 | **Linguistic Core** | C++98 raw pointers, 2009 SQLite `3.6.11`, 2007 Expat `2.0.1` | Pure-Rust `EngineRust/` with **zero external Cargo crates** and static CRT (`/MT`, `+crt-static`, **zero VC++ Redistributable needed**) |
 | **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`~14 MiB` setup) |
@@ -236,7 +241,8 @@ User phrase learning and dynamic candidate frequency link directly against Windo
 ## Privacy and Clean-Room MIT Licensing
 
 ### Privacy Guarantee
-- **100% Offline at Runtime:** Neither `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, `KeyKeyPhraseHelper.dll`, nor `KeyKeyPreferences.exe` opens network sockets or phones home.
+- **100% Offline IME Engine:** Neither `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, nor `KeyKeyPhraseHelper.dll` contains any networking code or opens network sockets. Your keystrokes and personal phrases never leave your PC.
+- **User-Initiated Update Checks Only:** `KeyKeyPreferences.exe` makes zero startup or background network requests. It connects over HTTPS to GitHub Releases **only** when you explicitly click **Check for Updates**, and cryptographically verifies every downloaded installer against `SHA256SUMS.txt` before launch.
 - **Zero Telemetry & Zero Background Daemons:** No analytics, no crash-uploaders, and no always-on helper service. User preferences live in human-readable atomic XML `.plist` files and local SQLite WAL under `%APPDATA%\KeyKey`.
 
 ### Reproducible 19-Artifact Permissive Corpus (`Tools/BuildDatabase.py`)
@@ -287,7 +293,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.2.exe), portable ZIP & SHA256SUMS.txt
+# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.3.exe), portable ZIP & SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 

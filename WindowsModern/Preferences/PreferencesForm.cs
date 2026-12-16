@@ -9,6 +9,8 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -186,6 +188,17 @@ namespace KeyKeyPreferences
         private float _dpiScale = 1.0f;
         private PictureBox _picAboutEmblem;
         private LinkLabel _lnkAuthorCredit;
+        private GroupBox _grpUpdate;
+        private Label _lblUpdateStatus;
+        private ProgressBar _prgUpdate;
+        private Button _btnCheckUpdate;
+        private Button _btnInstallUpdate;
+        private Button _btnReleaseNotes;
+        private CancellationTokenSource _updateCts;
+        private UpdateCheckResult _pendingUpdate;
+        private bool _updateBusy;
+        private bool _autoCheckUpdatesOnShow;
+        internal Action OnUpdateCheckTriggeredForTest;
 
         internal sealed class PhraseRowKey
         {
@@ -216,13 +229,14 @@ namespace KeyKeyPreferences
             }
         }
 
-        public PreferencesForm(string userDir, string systemDbPath, bool openPhrasesTab = false, string forceLanguage = null, bool openGenericTab = false, float? testDpiScale = null, bool openSnippetsTab = false)
+        public PreferencesForm(string userDir, string systemDbPath, bool openPhrasesTab = false, string forceLanguage = null, bool openGenericTab = false, float? testDpiScale = null, bool openSnippetsTab = false, bool openUpdateTab = false)
             : base(testDpiScale.HasValue)
         {
             _userDir = userDir;
             _systemDbPath = systemDbPath;
             _userPhraseDbPath = Path.Combine(_userDir, "OVIMMandarinPackage", "SmartMandarinUserData.db");
             _testDpiScale = testDpiScale;
+            _autoCheckUpdatesOnShow = openUpdateTab && !testDpiScale.HasValue;
 
             LoadAllDocs();
             _lang = NormalizeUiLanguage(!string.IsNullOrEmpty(forceLanguage)
@@ -235,7 +249,11 @@ namespace KeyKeyPreferences
             ClearDirty();
             RefreshPhraseGrid();
 
-            if (openSnippetsTab && _tabSnippets != null)
+            if (openUpdateTab && _tabAbout != null)
+            {
+                SelectPage(_tabAbout);
+            }
+            else if (openSnippetsTab && _tabSnippets != null)
             {
                 SelectPage(_tabSnippets);
             }
@@ -357,6 +375,11 @@ namespace KeyKeyPreferences
             else if (string.Equals(cmd, "OPEN:SNIPPETS", StringComparison.Ordinal))
             {
                 SelectPage(_tabSnippets);
+            }
+            else if (string.Equals(cmd, "OPEN:UPDATE", StringComparison.Ordinal))
+            {
+                SelectPage(_tabAbout);
+                TriggerUserUpdateCheck();
             }
             else if (cmd.StartsWith("IMPORT_CIN:", StringComparison.Ordinal))
             {
@@ -497,8 +520,34 @@ namespace KeyKeyPreferences
             _userCannedDirty = false;
         }
 
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (_autoCheckUpdatesOnShow)
+            {
+                _autoCheckUpdatesOnShow = false;
+                BeginInvoke((Action)(() =>
+                {
+                    if (!IsDisposed && !Disposing)
+                    {
+                        TriggerUserUpdateCheck();
+                    }
+                }));
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            AbortAndDetachUpdateOperation();
+            base.OnFormClosing(e);
+        }
+
         protected override void Dispose(bool disposing)
         {
+            if (disposing)
+            {
+                AbortAndDetachUpdateOperation();
+            }
             base.Dispose(disposing);
             if (disposing)
             {
@@ -3693,9 +3742,10 @@ namespace KeyKeyPreferences
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
-                RowCount = 5
+                RowCount = 6
             };
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -3715,7 +3765,7 @@ namespace KeyKeyPreferences
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.2",
+                Text = "KeyKey  1.0.3",
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -3773,6 +3823,105 @@ namespace KeyKeyPreferences
             hero.Controls.Add(heroText, 1, 0);
             stack.Controls.Add(hero, 0, 0);
 
+            _grpUpdate = new WinFormsDpiHelper.WidthAwareGroupBox
+            {
+                Text = T("版本更新", "版本更新", "Software Update"),
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = SPad(10, 6, 10, 8),
+                Margin = SPad(0, 0, 0, 10)
+            };
+            var updLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 1,
+                RowCount = 3,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            updLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            updLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            updLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            updLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            _lblUpdateStatus = new Label
+            {
+                AutoSize = true,
+                UseMnemonic = false,
+                Dock = DockStyle.Fill,
+                ForeColor = Color.FromArgb(51, 65, 85),
+                Margin = SPad(0, 0, 0, 6)
+            };
+            _prgUpdate = new ProgressBar
+            {
+                Dock = DockStyle.Top,
+                Height = S(10),
+                Style = ProgressBarStyle.Marquee,
+                Visible = false,
+                Margin = SPad(0, 0, 0, 6)
+            };
+            var updBtnRow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                WrapContents = true,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            _btnCheckUpdate = new Button
+            {
+                Text = T("檢查更新", "检查更新", "Check for Updates"),
+                UseMnemonic = false,
+                AutoSize = true,
+                MinimumSize = SSize(112, 30),
+                Padding = SPad(10, 2, 10, 2),
+                Margin = SPad(0, 0, 8, 2)
+            };
+            _btnCheckUpdate.Click += (s, e) =>
+            {
+                if (_updateBusy)
+                {
+                    RequestUserCancelUpdate();
+                }
+                else
+                {
+                    TriggerUserUpdateCheck();
+                }
+            };
+            _btnInstallUpdate = new Button
+            {
+                Text = T("下載並立即升級", "下载并立即升级", "Download and Upgrade Now"),
+                UseMnemonic = false,
+                AutoSize = true,
+                MinimumSize = SSize(156, 30),
+                Padding = SPad(10, 2, 10, 2),
+                Margin = SPad(0, 0, 8, 2),
+                Visible = false
+            };
+            _btnInstallUpdate.Click += (s, e) => { BeginDownloadAndUpgradeAsync(); };
+            _btnReleaseNotes = new Button
+            {
+                Text = T("查看更新內容", "查看更新内容", "View Release Notes"),
+                UseMnemonic = false,
+                AutoSize = true,
+                MinimumSize = SSize(124, 30),
+                Padding = SPad(10, 2, 10, 2),
+                Margin = SPad(0, 0, 0, 2),
+                Visible = false
+            };
+            _btnReleaseNotes.Click += (s, e) => { OpenValidatedReleaseNotesUrl(); };
+
+            updBtnRow.Controls.Add(_btnCheckUpdate);
+            updBtnRow.Controls.Add(_btnInstallUpdate);
+            updBtnRow.Controls.Add(_btnReleaseNotes);
+            updLayout.Controls.Add(_lblUpdateStatus, 0, 0);
+            updLayout.Controls.Add(_prgUpdate, 0, 1);
+            updLayout.Controls.Add(updBtnRow, 0, 2);
+            _grpUpdate.Controls.Add(updLayout);
+            ApplyUpdateIdleUi();
+            stack.Controls.Add(_grpUpdate, 0, 1);
+
             stack.Controls.Add(new Label
             {
                 Text = T(
@@ -3795,7 +3944,7 @@ namespace KeyKeyPreferences
                 UseMnemonic = false,
                 Dock = DockStyle.Fill,
                 Margin = SPad(0, 0, 0, 10)
-            }, 0, 1);
+            }, 0, 2);
 
             var grpSandbox = new WinFormsDpiHelper.WidthAwareGroupBox
             {
@@ -3816,7 +3965,7 @@ namespace KeyKeyPreferences
                 Text = string.Empty
             };
             grpSandbox.Controls.Add(_txtLiveSandbox);
-            stack.Controls.Add(grpSandbox, 0, 2);
+            stack.Controls.Add(grpSandbox, 0, 3);
 
             var metaStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3, Margin = SPad(0, 0, 0, 8) };
             metaStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
@@ -3855,7 +4004,7 @@ namespace KeyKeyPreferences
                 catch { }
             };
             metaStack.Controls.Add(lnkRelease, 0, 2);
-            stack.Controls.Add(metaStack, 0, 3);
+            stack.Controls.Add(metaStack, 0, 4);
 
             var actionRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
             var btnOpenDir = new Button { Text = T("開啟設定資料夾", "打开设置文件夹", "Open User Data Folder"), AutoSize = true, MinimumSize = SSize(140, 32), Padding = SPad(8, 2, 8, 2) };
@@ -3880,10 +4029,475 @@ namespace KeyKeyPreferences
             btnQuickCin.Click += (s, e) => { SelectPage(_tabGeneric); InstallCinDialog(); };
             actionRow.Controls.Add(btnOpenDir);
             actionRow.Controls.Add(btnQuickCin);
-            stack.Controls.Add(actionRow, 0, 4);
+            stack.Controls.Add(actionRow, 0, 5);
 
             page.Controls.Add(stack);
             return page;
+        }
+
+        // Signals user-initiated cancellation without disposing or detaching _updateCts,
+        // letting the active async task unwind cleanly and restore the right UI state
+        // (Idle after a canceled check, UpdateAvailable after a canceled download) before
+        // its own finally block disposes the CancellationTokenSource.
+        private void RequestUserCancelUpdate()
+        {
+            CancellationTokenSource active = _updateCts;
+            if (active == null)
+            {
+                _updateBusy = false;
+                if (_pendingUpdate != null && _pendingUpdate.Status == UpdateCheckStatus.UpdateAvailable)
+                {
+                    ApplyUpdateAvailableUi(_pendingUpdate);
+                }
+                else
+                {
+                    ApplyUpdateIdleUi();
+                }
+                return;
+            }
+            if (_btnCheckUpdate != null && !_btnCheckUpdate.IsDisposed)
+            {
+                _btnCheckUpdate.Enabled = false;
+            }
+            try { active.Cancel(); } catch { }
+        }
+
+        // Detaches and cancels any active update operation during form teardown, locale rebuild,
+        // or starting a fresh request. Never calls Dispose() here; the owning async method's
+        // finally block disposes its own CancellationTokenSource once execution unwinds.
+        private void AbortAndDetachUpdateOperation()
+        {
+            CancellationTokenSource active = _updateCts;
+            _updateCts = null;
+            _updateBusy = false;
+            if (active != null)
+            {
+                try { active.Cancel(); } catch { }
+            }
+        }
+
+        private void ApplyUpdateIdleUi()
+        {
+            if (_lblUpdateStatus == null || _lblUpdateStatus.IsDisposed) return;
+            string curVer = UpdateChecker.GetCurrentVersion();
+            _lblUpdateStatus.ForeColor = Color.FromArgb(51, 65, 85);
+            _lblUpdateStatus.Text = T(
+                "目前安裝版本：v" + curVer + "。輸入法引擎 100% 離線，僅在點按「檢查更新」時透過 HTTPS 連線至 GitHub Releases。",
+                "当前安装版本：v" + curVer + "。输入法引擎 100% 离线，仅在点击“检查更新”时通过 HTTPS 连接至 GitHub Releases。",
+                "Installed version: v" + curVer + ". The IME engine is 100% offline; GitHub Releases is contacted over HTTPS only when you click Check for Updates.");
+            if (_prgUpdate != null) _prgUpdate.Visible = false;
+            if (_btnCheckUpdate != null)
+            {
+                _btnCheckUpdate.Text = T("檢查更新", "检查更新", "Check for Updates");
+                _btnCheckUpdate.Enabled = true;
+            }
+            if (_btnInstallUpdate != null)
+            {
+                _btnInstallUpdate.Visible = false;
+                _btnInstallUpdate.Enabled = true;
+            }
+            if (_btnReleaseNotes != null) _btnReleaseNotes.Visible = false;
+            _pendingUpdate = null;
+        }
+
+        private void ApplyUpdateAvailableUi(UpdateCheckResult info)
+        {
+            if (info == null || _lblUpdateStatus == null || _lblUpdateStatus.IsDisposed) return;
+            _pendingUpdate = info;
+            string curVer = string.IsNullOrEmpty(info.CurrentVersion) ? UpdateChecker.GetCurrentVersion() : info.CurrentVersion;
+            string newVer = info.LatestVersion ?? "";
+            _lblUpdateStatus.ForeColor = Color.FromArgb(88, 28, 135);
+            _lblUpdateStatus.Text = T(
+                "發現新版本 v" + newVer + "（目前已安裝 v" + curVer + "）。下載後會驗證 SHA-256 校驗值，升級將完整保留您的個人詞庫、粵語詞頻、自訂 .cin 碼表與偏好設定。",
+                "发现新版本 v" + newVer + "（当前已安装 v" + curVer + "）。下载后会验证 SHA-256 校验值，升级将完整保留您的个人词库、粤语词频、自定义 .cin 码表与偏好设置。",
+                "New version v" + newVer + " is available (installed: v" + curVer + "). The installer is verified against SHA-256 before launch and preserves all user phrases, Cantonese frequencies, custom .cin tables, and preferences.");
+            if (_prgUpdate != null) _prgUpdate.Visible = false;
+            if (_btnCheckUpdate != null)
+            {
+                _btnCheckUpdate.Text = T("重新檢查", "重新检查", "Check Again");
+                _btnCheckUpdate.Enabled = true;
+            }
+            if (_btnInstallUpdate != null)
+            {
+                _btnInstallUpdate.Text = T(
+                    "下載並立即升級 (v" + newVer + ")",
+                    "下载并立即升级 (v" + newVer + ")",
+                    "Download and Upgrade (v" + newVer + ")");
+                _btnInstallUpdate.Visible = true;
+                _btnInstallUpdate.Enabled = true;
+            }
+            if (_btnReleaseNotes != null)
+            {
+                _btnReleaseNotes.Visible = !string.IsNullOrEmpty(info.ReleasePageUrl);
+            }
+        }
+
+        private void OpenValidatedReleaseNotesUrl()
+        {
+            string url = (_pendingUpdate != null && !string.IsNullOrEmpty(_pendingUpdate.ReleasePageUrl))
+                ? _pendingUpdate.ReleasePageUrl
+                : UpdateChecker.ReleasesFallbackWebUrl;
+            Uri parsed;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out parsed) || !UpdateChecker.IsTrustedGitHubHtmlReleaseUri(parsed))
+            {
+                url = UpdateChecker.ReleasesFallbackWebUrl;
+            }
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { }
+        }
+
+        private void TriggerUserUpdateCheck()
+        {
+            if (OnUpdateCheckTriggeredForTest != null)
+            {
+                OnUpdateCheckTriggeredForTest();
+                return;
+            }
+            BeginCheckForUpdatesAsync();
+        }
+
+        private async void BeginCheckForUpdatesAsync()
+        {
+            if (IsDisposed || Disposing || _updateBusy) return;
+            AbortAndDetachUpdateOperation();
+            _updateBusy = true;
+            _pendingUpdate = null;
+            var cts = new CancellationTokenSource();
+            _updateCts = cts;
+
+            if (_lblUpdateStatus != null)
+            {
+                _lblUpdateStatus.ForeColor = Color.FromArgb(51, 65, 85);
+                _lblUpdateStatus.Text = T(
+                    "正在透過 HTTPS 檢查 GitHub 最新版本...",
+                    "正在通过 HTTPS 检查 GitHub 最新版本...",
+                    "Checking GitHub Releases over HTTPS...");
+            }
+            if (_prgUpdate != null)
+            {
+                _prgUpdate.Style = ProgressBarStyle.Marquee;
+                _prgUpdate.Visible = true;
+            }
+            if (_btnCheckUpdate != null)
+            {
+                _btnCheckUpdate.Text = T("取消", "取消", "Cancel");
+                _btnCheckUpdate.Enabled = true;
+            }
+            if (_btnInstallUpdate != null) _btnInstallUpdate.Visible = false;
+            if (_btnReleaseNotes != null) _btnReleaseNotes.Visible = false;
+
+            try
+            {
+                UpdateCheckResult res = await UpdateChecker.CheckLatestReleaseAsync(cts.Token);
+                if (IsDisposed || Disposing || _updateCts != cts) return;
+
+                _updateBusy = false;
+                if (_prgUpdate != null) _prgUpdate.Visible = false;
+
+                if (res.Status == UpdateCheckStatus.UpToDate)
+                {
+                    if (_lblUpdateStatus != null)
+                    {
+                        _lblUpdateStatus.ForeColor = Color.FromArgb(22, 101, 52);
+                        _lblUpdateStatus.Text = T(
+                            "您目前已是最新版本（v" + res.CurrentVersion + "）。",
+                            "您当前已是最新版本（v" + res.CurrentVersion + "）。",
+                            "KeyKeyWin is up to date (v" + res.CurrentVersion + ").");
+                    }
+                    if (_btnCheckUpdate != null)
+                    {
+                        _btnCheckUpdate.Text = T("檢查更新", "检查更新", "Check for Updates");
+                        _btnCheckUpdate.Enabled = true;
+                    }
+                    if (_btnReleaseNotes != null)
+                    {
+                        _pendingUpdate = res;
+                        _btnReleaseNotes.Visible = !string.IsNullOrEmpty(res.ReleasePageUrl);
+                    }
+                }
+                else if (res.Status == UpdateCheckStatus.UpdateAvailable)
+                {
+                    ApplyUpdateAvailableUi(res);
+                }
+                else
+                {
+                    if (_lblUpdateStatus != null)
+                    {
+                        _lblUpdateStatus.ForeColor = Color.FromArgb(185, 28, 28);
+                        _lblUpdateStatus.Text = T(
+                            "檢查更新失敗：" + (res.ErrorMessage ?? "無法連線至 GitHub。"),
+                            "检查更新失败：" + (res.ErrorMessage ?? "无法连接至 GitHub。"),
+                            "Update check failed: " + (res.ErrorMessage ?? "Unable to reach GitHub Releases."));
+                    }
+                    if (_btnCheckUpdate != null)
+                    {
+                        _btnCheckUpdate.Text = T("重試檢查", "重试检查", "Retry");
+                        _btnCheckUpdate.Enabled = true;
+                    }
+                    if (_btnReleaseNotes != null) _btnReleaseNotes.Visible = true;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (!IsDisposed && !Disposing && _updateCts == cts)
+                {
+                    _updateBusy = false;
+                    ApplyUpdateIdleUi();
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing && _updateCts == cts)
+                {
+                    _updateBusy = false;
+                    if (_prgUpdate != null) _prgUpdate.Visible = false;
+                    if (_lblUpdateStatus != null)
+                    {
+                        _lblUpdateStatus.ForeColor = Color.FromArgb(185, 28, 28);
+                        _lblUpdateStatus.Text = T(
+                            "檢查更新發生錯誤：" + ex.Message,
+                            "检查更新发生错误：" + ex.Message,
+                            "Update check error: " + ex.Message);
+                    }
+                    if (_btnCheckUpdate != null)
+                    {
+                        _btnCheckUpdate.Text = T("重試檢查", "重试检查", "Retry");
+                        _btnCheckUpdate.Enabled = true;
+                    }
+                    if (_btnReleaseNotes != null) _btnReleaseNotes.Visible = true;
+                }
+            }
+            finally
+            {
+                if (_updateCts == cts)
+                {
+                    _updateCts = null;
+                }
+                try { cts.Dispose(); } catch { }
+            }
+        }
+
+        private Func<UpdateCheckResult, IProgress<UpdateDownloadProgress>, CancellationToken, Task<VerifiedInstallerResult>> _updateDownloadOverrideForTest;
+
+        private Task<VerifiedInstallerResult> DownloadUpdateInstallerForUiAsync(
+            UpdateCheckResult targetUpdate,
+            IProgress<UpdateDownloadProgress> progress,
+            CancellationToken ct)
+        {
+            if (_updateDownloadOverrideForTest != null)
+            {
+                return _updateDownloadOverrideForTest(targetUpdate, progress, ct);
+            }
+            return UpdateChecker.DownloadAndVerifyInstallerAsync(targetUpdate, progress, ct);
+        }
+
+        private async void BeginDownloadAndUpgradeAsync()
+        {
+            await BeginDownloadAndUpgradeCoreAsync();
+        }
+
+        private async Task BeginDownloadAndUpgradeCoreAsync()
+        {
+            if (IsDisposed || Disposing || _updateBusy || _pendingUpdate == null || _pendingUpdate.Status != UpdateCheckStatus.UpdateAvailable)
+            {
+                return;
+            }
+
+            if (_isDirty)
+            {
+                DialogResult saveChoice = MessageBox.Show(
+                    this,
+                    T(
+                        "您在偏好設定中有尚未儲存的變更。要在下載並升級前先儲存嗎？\n\n按「是」儲存變更並繼續升級，按「否」略過未儲存變更並繼續，或按「取消」返回。",
+                        "您在偏好设置中有尚未保存的更改。要在下载并升级前先保存吗？\n\n按“是”保存更改并继续升级，按“否”忽略未保存更改并继续，或按“取消”返回。",
+                        "You have unsaved changes in Preferences. Save them before downloading and upgrading?\n\nClick Yes to save and continue, No to discard unsaved edits and continue, or Cancel to stay."),
+                    Text,
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Question);
+                if (saveChoice == DialogResult.Cancel)
+                {
+                    return;
+                }
+                if (saveChoice == DialogResult.Yes)
+                {
+                    SaveSettings(false);
+                }
+            }
+
+            UpdateCheckResult targetUpdate = _pendingUpdate;
+            AbortAndDetachUpdateOperation();
+            _updateBusy = true;
+            var cts = new CancellationTokenSource();
+            _updateCts = cts;
+
+            if (_btnInstallUpdate != null) _btnInstallUpdate.Enabled = false;
+            if (_btnCheckUpdate != null)
+            {
+                _btnCheckUpdate.Text = T("取消下載", "取消下载", "Cancel Download");
+                _btnCheckUpdate.Enabled = true;
+            }
+            if (_prgUpdate != null)
+            {
+                _prgUpdate.Style = ProgressBarStyle.Continuous;
+                _prgUpdate.Minimum = 0;
+                _prgUpdate.Maximum = 100;
+                _prgUpdate.Value = 0;
+                _prgUpdate.Visible = true;
+            }
+            if (_lblUpdateStatus != null)
+            {
+                _lblUpdateStatus.ForeColor = Color.FromArgb(51, 65, 85);
+                _lblUpdateStatus.Text = T(
+                    "正在下載 SHA256SUMS.txt 並準備下載 KeyKeyWin-Setup-" + targetUpdate.LatestVersion + ".exe...",
+                    "正在下载 SHA256SUMS.txt 并准备下载 KeyKeyWin-Setup-" + targetUpdate.LatestVersion + ".exe...",
+                    "Downloading SHA256SUMS.txt and preparing KeyKeyWin-Setup-" + targetUpdate.LatestVersion + ".exe...");
+            }
+
+            var progress = new Progress<UpdateDownloadProgress>(p =>
+            {
+                if (IsDisposed || Disposing || _updateCts != cts || p == null) return;
+                if (p.VerifyingHash)
+                {
+                    if (_prgUpdate != null) _prgUpdate.Style = ProgressBarStyle.Marquee;
+                    if (_lblUpdateStatus != null)
+                    {
+                        _lblUpdateStatus.Text = T(
+                            "正在驗證安裝程式 SHA-256 數位雜湊...",
+                            "正在验证安装程序 SHA-256 校验值...",
+                            "Verifying installer SHA-256 digest...");
+                    }
+                    return;
+                }
+                double recvMb = p.BytesReceived / (1024.0 * 1024.0);
+                double totalMb = p.TotalBytes / (1024.0 * 1024.0);
+                int pct = (p.TotalBytes > 0) ? (int)Math.Max(0, Math.Min(100, (p.BytesReceived * 100L) / p.TotalBytes)) : 0;
+                if (_prgUpdate != null && _prgUpdate.Style == ProgressBarStyle.Continuous)
+                {
+                    _prgUpdate.Value = pct;
+                }
+                if (_lblUpdateStatus != null)
+                {
+                    _lblUpdateStatus.Text = (p.TotalBytes > 0)
+                        ? T(
+                            string.Format(CultureInfo.InvariantCulture, "正在下載 v{0}（{1:0.0} / {2:0.0} MiB，{3}%）...", targetUpdate.LatestVersion, recvMb, totalMb, pct),
+                            string.Format(CultureInfo.InvariantCulture, "正在下载 v{0}（{1:0.0} / {2:0.0} MiB，{3}%）...", targetUpdate.LatestVersion, recvMb, totalMb, pct),
+                            string.Format(CultureInfo.InvariantCulture, "Downloading v{0} ({1:0.0} / {2:0.0} MiB, {3}%)...", targetUpdate.LatestVersion, recvMb, totalMb, pct))
+                        : T(
+                            string.Format(CultureInfo.InvariantCulture, "正在下載 v{0}（{1:0.0} MiB）...", targetUpdate.LatestVersion, recvMb),
+                            string.Format(CultureInfo.InvariantCulture, "正在下载 v{0}（{1:0.0} MiB）...", targetUpdate.LatestVersion, recvMb),
+                            string.Format(CultureInfo.InvariantCulture, "Downloading v{0} ({1:0.0} MiB)...", targetUpdate.LatestVersion, recvMb));
+                }
+            });
+
+            VerifiedInstallerResult verified;
+            try
+            {
+                verified = await DownloadUpdateInstallerForUiAsync(targetUpdate, progress, cts.Token);
+                if (IsDisposed || Disposing || _updateCts != cts) return;
+            }
+            catch (OperationCanceledException)
+            {
+                if (!IsDisposed && !Disposing && _updateCts == cts)
+                {
+                    _updateBusy = false;
+                    ApplyUpdateAvailableUi(targetUpdate);
+                }
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing && _updateCts == cts)
+                {
+                    _updateBusy = false;
+                    if (_prgUpdate != null) _prgUpdate.Visible = false;
+                    if (_btnInstallUpdate != null) _btnInstallUpdate.Enabled = true;
+                    if (_btnCheckUpdate != null)
+                    {
+                        _btnCheckUpdate.Text = T("重新檢查", "重新检查", "Check Again");
+                        _btnCheckUpdate.Enabled = true;
+                    }
+                    if (_lblUpdateStatus != null)
+                    {
+                        _lblUpdateStatus.ForeColor = Color.FromArgb(185, 28, 28);
+                        _lblUpdateStatus.Text = T(
+                            "下載或 SHA-256 驗證失敗（已自動刪除暫存檔）：" + ex.Message,
+                            "下载或 SHA-256 验证失败（已自动删除临时文件）：" + ex.Message,
+                            "Download or SHA-256 verification failed (temporary file deleted): " + ex.Message);
+                    }
+                }
+                return;
+            }
+            finally
+            {
+                if (_updateCts == cts)
+                {
+                    _updateCts = null;
+                }
+                try { cts.Dispose(); } catch { }
+            }
+
+            _updateBusy = false;
+            if (_prgUpdate != null) _prgUpdate.Visible = false;
+            if (_lblUpdateStatus != null)
+            {
+                _lblUpdateStatus.ForeColor = Color.FromArgb(22, 101, 52);
+                _lblUpdateStatus.Text = T(
+                    "SHA-256 驗證通過，正在啟動升級安裝程式...",
+                    "SHA-256 验证通过，正在启动升级安装程序...",
+                    "SHA-256 verified. Launching upgrade installer...");
+            }
+
+            if (_isDirty)
+            {
+                DialogResult saveLate = MessageBox.Show(
+                    this,
+                    T("偏好設定有未儲存的變更，要在啟動升級前儲存嗎？", "偏好设置中有未保存的更改，要在启动升级前保存吗？", "Save unsaved Preferences edits before launching the upgrade installer?"),
+                    Text,
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Question);
+                if (IsDisposed || Disposing) return;
+                if (saveLate == DialogResult.Cancel)
+                {
+                    ApplyUpdateAvailableUi(targetUpdate);
+                    return;
+                }
+                if (saveLate == DialogResult.Yes)
+                {
+                    SaveSettings(false);
+                }
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = verified.InstallerPath,
+                    Arguments = "--upgrade",
+                    WorkingDirectory = verified.StageDirectory,
+                    UseShellExecute = true
+                });
+                Close();
+            }
+            catch (Exception launchEx)
+            {
+                if (!IsDisposed && !Disposing)
+                {
+                    if (_btnInstallUpdate != null) _btnInstallUpdate.Enabled = true;
+                    if (_btnCheckUpdate != null)
+                    {
+                        _btnCheckUpdate.Text = T("重新檢查", "重新检查", "Check Again");
+                        _btnCheckUpdate.Enabled = true;
+                    }
+                    if (_lblUpdateStatus != null)
+                    {
+                        _lblUpdateStatus.ForeColor = Color.FromArgb(185, 28, 28);
+                        _lblUpdateStatus.Text = T(
+                            "安裝程式已通過 SHA-256 驗證，但無法自動啟動：" + launchEx.Message,
+                            "安装程序已通过 SHA-256 验证，但无法自动启动：" + launchEx.Message,
+                            "Installer passed SHA-256 verification, but could not be launched: " + launchEx.Message);
+                    }
+                }
+            }
         }
 
         private static void SelectComboByKey(ComboBox cmb, string key)
@@ -4662,6 +5276,10 @@ namespace KeyKeyPreferences
             bool savedUserEditedReading = _userEditedReading && (!string.IsNullOrWhiteSpace(savedNewPhrase) || !string.IsNullOrWhiteSpace(savedNewReading));
             string savedNewSnipCat = _txtNewSnippetCategory != null ? _txtNewSnippetCategory.Text : string.Empty;
             string savedNewSnipItem = _txtNewSnippetItem != null ? _txtNewSnippetItem.Text : string.Empty;
+            UpdateCheckResult savedPendingUpdate = (_pendingUpdate != null && _pendingUpdate.Status == UpdateCheckStatus.UpdateAvailable)
+                ? _pendingUpdate
+                : null;
+            AbortAndDetachUpdateOperation();
 
             SuspendLayout();
             try
@@ -4691,6 +5309,12 @@ namespace KeyKeyPreferences
                     _aboutEmblem = null;
                 }
                 _picAboutEmblem = null;
+                _grpUpdate = null;
+                _lblUpdateStatus = null;
+                _prgUpdate = null;
+                _btnCheckUpdate = null;
+                _btnInstallUpdate = null;
+                _btnReleaseNotes = null;
 
                 List<Font> retiredFonts = _fonts.DetachAll();
                 ResetFont();
@@ -4735,6 +5359,10 @@ namespace KeyKeyPreferences
                 if (!string.IsNullOrEmpty(savedGenericId))
                 {
                     PopulateGenericTabList(savedGenericId);
+                }
+                if (savedPendingUpdate != null)
+                {
+                    ApplyUpdateAvailableUi(savedPendingUpdate);
                 }
                 SelectPage(_pages[activeIndex < _pages.Count ? activeIndex : 0]);
             }
@@ -5496,6 +6124,17 @@ namespace KeyKeyPreferences
                         bmp.Save(Path.Combine(outDir, names[i]), System.Drawing.Imaging.ImageFormat.Png);
                     }
                 }
+                // Also capture Tab 8 in Update Available state (v1.0.4) for visual audit of all 3 update buttons
+                SelectPage(_tabAbout);
+                SetSimulatedUpdateAvailableForTest("1.0.4", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.4");
+                PerformLayout();
+                Application.DoEvents();
+                using (var bmp = new Bitmap(Width, Height))
+                {
+                    DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                    bmp.Save(Path.Combine(outDir, pfx + "tab8_about_update_available.png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+                ResetUpdateUiForTest();
                 using (Form editDlg = CreateEditPhraseDialog(new PhraseRowKey("\u771F\u4FC2", "\u7CB5:zan,hai")))
                 {
                     try
@@ -6162,6 +6801,150 @@ namespace KeyKeyPreferences
             return true;
         }
 
+        public bool IsAboutTabSelectedForTest()
+        {
+            return _activePage == _tabAbout;
+        }
+
+        public void TriggerIpcForTest(string cmd)
+        {
+            if (!IsHandleCreated)
+            {
+                IntPtr unused = Handle;
+            }
+            HandleIpcCommand(cmd);
+        }
+
+        public void SetSimulatedUpdateAvailableForTest(string version, string releaseUrl)
+        {
+            ApplyUpdateAvailableUi(new UpdateCheckResult
+            {
+                Status = UpdateCheckStatus.UpdateAvailable,
+                CurrentVersion = UpdateChecker.GetCurrentVersion(),
+                LatestVersion = version,
+                ReleasePageUrl = releaseUrl,
+                SetupAssetName = "KeyKeyWin-Setup-" + version + ".exe",
+                SetupDownloadUrl = "https://github.com/keithligh/KeyKeyWin/releases/download/v" + version + "/KeyKeyWin-Setup-" + version + ".exe",
+                SetupAssetSize = 14 * 1024 * 1024,
+                Sha256SumsDownloadUrl = "https://github.com/keithligh/KeyKeyWin/releases/download/v" + version + "/SHA256SUMS.txt"
+            });
+        }
+
+        public void ResetUpdateUiForTest()
+        {
+            AbortAndDetachUpdateOperation();
+            ApplyUpdateIdleUi();
+        }
+
+        public bool TestCancelDownloadPreservesPendingReleaseForTest()
+        {
+            var tcs = new TaskCompletionSource<VerifiedInstallerResult>();
+            bool tokenRegisteredAfterCancelCheck = false;
+            try
+            {
+                WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
+                SelectPage(_tabAbout);
+                SetSimulatedUpdateAvailableForTest("1.0.4", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.4");
+
+                _updateDownloadOverrideForTest = (info, prog, ct) =>
+                {
+                    CancellationTokenRegistration reg = ct.Register(() =>
+                    {
+                        // Verify registering a second callback on ct during cancellation does not throw ObjectDisposedException
+                        using (ct.Register(() => { }))
+                        {
+                            tokenRegisteredAfterCancelCheck = true;
+                        }
+                        tcs.TrySetCanceled();
+                    });
+                    tcs.Task.ContinueWith(_ => reg.Dispose());
+                    return tcs.Task;
+                };
+
+                Task downloadTask = BeginDownloadAndUpgradeCoreAsync();
+                Application.DoEvents();
+                if (!_updateBusy || _btnCheckUpdate == null || !_btnCheckUpdate.Enabled)
+                {
+                    return false;
+                }
+
+                // Trigger Cancel Download via the real button click handler
+                _btnCheckUpdate.PerformClick();
+                var sw = Stopwatch.StartNew();
+                while (!downloadTask.IsCompleted && sw.ElapsedMilliseconds < 3000)
+                {
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(5);
+                }
+
+                return downloadTask.IsCompleted &&
+                       !downloadTask.IsFaulted &&
+                       tokenRegisteredAfterCancelCheck &&
+                       !_updateBusy &&
+                       _pendingUpdate != null &&
+                       string.Equals(_pendingUpdate.LatestVersion, "1.0.4", StringComparison.Ordinal) &&
+                       _btnInstallUpdate != null && _btnInstallUpdate.Visible && _btnInstallUpdate.Enabled &&
+                       _btnCheckUpdate != null && _btnCheckUpdate.Enabled &&
+                       _prgUpdate != null && !_prgUpdate.Visible;
+            }
+            finally
+            {
+                _updateDownloadOverrideForTest = null;
+                tcs.TrySetCanceled();
+                ResetUpdateUiForTest();
+                Hide();
+            }
+        }
+
+        public bool TestLaunchFailureShowsDistinctMessageForTest()
+        {
+            try
+            {
+                WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
+                SelectPage(_tabAbout);
+                SetSimulatedUpdateAvailableForTest("1.0.4", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.4");
+                string missingExe = Path.Combine(Path.GetTempPath(), "keykey-missing-" + Guid.NewGuid().ToString("N") + ".exe");
+
+                _updateDownloadOverrideForTest = (info, prog, ct) => Task.FromResult(new VerifiedInstallerResult
+                {
+                    InstallerPath = missingExe,
+                    StageDirectory = Path.GetTempPath(),
+                    VerifiedSha256Hex = new string('a', 64),
+                    FileBytes = 4096
+                });
+
+                Task downloadTask = BeginDownloadAndUpgradeCoreAsync();
+                var sw = Stopwatch.StartNew();
+                while (!downloadTask.IsCompleted && sw.ElapsedMilliseconds < 3000)
+                {
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(5);
+                }
+
+                string status = _lblUpdateStatus != null ? (_lblUpdateStatus.Text ?? "") : "";
+                bool hasLaunchMsg = status.IndexOf("無法自動啟動", StringComparison.Ordinal) >= 0 ||
+                                    status.IndexOf("无法自动启动", StringComparison.Ordinal) >= 0 ||
+                                    status.IndexOf("could not be launched", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool hasFalseDownloadErr = status.IndexOf("下載或 SHA-256 驗證失敗", StringComparison.Ordinal) >= 0 ||
+                                           status.IndexOf("下载或 SHA-256 验证失败", StringComparison.Ordinal) >= 0 ||
+                                           status.IndexOf("Download or SHA-256 verification failed", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                return downloadTask.IsCompleted &&
+                       !downloadTask.IsFaulted &&
+                       !_updateBusy &&
+                       hasLaunchMsg &&
+                       !hasFalseDownloadErr &&
+                       _btnInstallUpdate != null && _btnInstallUpdate.Enabled &&
+                       _btnCheckUpdate != null && _btnCheckUpdate.Enabled;
+            }
+            finally
+            {
+                _updateDownloadOverrideForTest = null;
+                ResetUpdateUiForTest();
+                Hide();
+            }
+        }
+
         public bool TestAuthorCreditLinksForTest()
         {
             if (_cmbUiLang == null || _cmbUiLang.Items.Count < 1 ||
@@ -6213,6 +6996,17 @@ namespace KeyKeyPreferences
                         "PreferencesForm[" + _lang + "," + variantTag + ",tab=" + p + ",scale=" + scaleStr + "]",
                         _dpiScale);
                 }
+
+                // Also verify Tab 8 (About) zero-clip layout when Update Available buttons + longer status text are active
+                SelectPage(_tabAbout);
+                SetSimulatedUpdateAvailableForTest("1.0.4", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.4");
+                PerformLayout();
+                Application.DoEvents();
+                WinFormsDpiHelper.VerifyNoClippedControls(
+                    this,
+                    "PreferencesForm[" + _lang + "," + variantTag + ",tab=8-updateAvailable,scale=" + scaleStr + "]",
+                    _dpiScale);
+                ResetUpdateUiForTest();
             };
 
             try

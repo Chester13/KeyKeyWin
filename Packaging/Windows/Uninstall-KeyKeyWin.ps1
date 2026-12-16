@@ -1026,6 +1026,18 @@ if ($RemoveUserData -and -not [string]::IsNullOrWhiteSpace($targetCtx.AppData)) 
             if (Test-Path -LiteralPath $localTempFallback) {
                 Remove-Item -LiteralPath $localTempFallback -Recurse -Force -ErrorAction SilentlyContinue
             }
+            $localKeyKeyWinDir = Join-Path $appDataParent "Local\KeyKeyWin"
+            $localUpdatesDir = Join-Path $localKeyKeyWinDir "Updates"
+            if ((Test-Path -LiteralPath $localUpdatesDir) -and
+                (([System.IO.File]::GetAttributes($localUpdatesDir) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                Remove-Item -LiteralPath $localUpdatesDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            if ((Test-Path -LiteralPath $localKeyKeyWinDir) -and
+                (([System.IO.File]::GetAttributes($localKeyKeyWinDir) -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                if (@(Get-ChildItem -LiteralPath $localKeyKeyWinDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                    Remove-Item -LiteralPath $localKeyKeyWinDir -Force -ErrorAction SilentlyContinue
+                }
+            }
             $pkgRoot = Join-Path $appDataParent "Local\Packages"
             if (Test-Path -LiteralPath $pkgRoot) {
                 Get-ChildItem -LiteralPath $pkgRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {

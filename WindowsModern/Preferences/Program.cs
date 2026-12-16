@@ -14,9 +14,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
-[assembly: AssemblyInformationalVersion("1.0.2-win11-2026")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyInformationalVersion("1.0.3-win11-2026")]
 
 namespace KeyKeyPreferences
 {
@@ -173,6 +173,7 @@ namespace KeyKeyPreferences
             bool openPhrases = false;
             bool openGeneric = false;
             bool openSnippets = false;
+            bool openUpdate = false;
             string installCinHeadlessPath = null;
             string installCinUiPath = null;
             string selfTestDir = null;
@@ -192,6 +193,10 @@ namespace KeyKeyPreferences
                 else if (string.Equals(arg, "/snippets", StringComparison.OrdinalIgnoreCase))
                 {
                     openSnippets = true;
+                }
+                else if (string.Equals(arg, "/update", StringComparison.OrdinalIgnoreCase))
+                {
+                    openUpdate = true;
                 }
                 else if (string.Equals(arg, "/install-cin", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
@@ -252,7 +257,7 @@ namespace KeyKeyPreferences
                     {
                         string ipcCmd = !string.IsNullOrEmpty(installCinUiPath)
                             ? "IMPORT_CIN:" + Path.GetFullPath(installCinUiPath)
-                            : (openSnippets ? "OPEN:SNIPPETS" : (openGeneric ? "OPEN:GENERIC" : (openPhrases ? "OPEN:PHRASES" : "OPEN:GENERAL")));
+                            : (openUpdate ? "OPEN:UPDATE" : (openSnippets ? "OPEN:SNIPPETS" : (openGeneric ? "OPEN:GENERIC" : (openPhrases ? "OPEN:PHRASES" : "OPEN:GENERAL"))));
 
                         var sw = Stopwatch.StartNew();
                         while (sw.ElapsedMilliseconds < 5000)
@@ -288,7 +293,7 @@ namespace KeyKeyPreferences
                         return ok ? 0 : 1;
                     }
 
-                    using (var form = new PreferencesForm(userDir, systemDbPath, openPhrases, null, openGeneric, null, openSnippets))
+                    using (var form = new PreferencesForm(userDir, systemDbPath, openPhrases, null, openGeneric, null, openSnippets, openUpdate))
                     {
                         Application.Run(form);
                     }
@@ -760,7 +765,28 @@ namespace KeyKeyPreferences
                     Environment.SetEnvironmentVariable("USERPROFILE", prevUserProf);
                 }
 
-                Console.WriteLine("KeyKeyPreferences self-test PASSED (3 locales x 6 DPI scales zero-clip layout, Module Management, Generic tab, UTF-8/Big5 .cin import/remove, PhraseBridge CRUD/import/export).");
+                // 10. Verify UpdateChecker (SemVer, HTTPS/GitHub allowlist, redirect blocking,
+                //     SHA256SUMS + digest verification, tamper cleanup, ACL-protected staging, and /update IPC)
+                UpdateChecker.RunUnitTests(isolatedDir);
+                using (var updForm = new PreferencesForm(isolatedDir, systemDb, false, "zh-HK", false, null, false, true))
+                {
+                    int triggered = 0;
+                    updForm.OnUpdateCheckTriggeredForTest = () => { triggered++; };
+                    if (updForm.Handle == IntPtr.Zero || !updForm.IsHandleCreated)
+                        throw new Exception("updForm handle was not created.");
+                    if (!updForm.IsAboutTabSelectedForTest())
+                        throw new Exception("PreferencesForm(openUpdateTab: true) did not select About tab.");
+                    updForm.SelectPageByIndexForTest(0);
+                    updForm.TriggerIpcForTest("OPEN:UPDATE");
+                    if (!updForm.IsAboutTabSelectedForTest() || triggered != 1)
+                        throw new Exception("HandleIpcCommand(OPEN:UPDATE) did not select About tab and trigger update check.");
+                    if (!updForm.TestCancelDownloadPreservesPendingReleaseForTest())
+                        throw new Exception("Cancel Download did not preserve pending update or faulted on CancellationTokenSource lifecycle.");
+                    if (!updForm.TestLaunchFailureShowsDistinctMessageForTest())
+                        throw new Exception("Installer launch failure did not display distinct post-SHA-256 launch error.");
+                }
+
+                Console.WriteLine("KeyKeyPreferences self-test PASSED (3 locales x 6 DPI scales zero-clip layout, Module Management, Generic tab, UTF-8/Big5 .cin import/remove, PhraseBridge CRUD/import/export, SHA-256 UpdateChecker).");
                 return 0;
             }
             catch (Exception ex)

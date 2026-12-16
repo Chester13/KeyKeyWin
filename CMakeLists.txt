@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
-project(KeyKeyWin VERSION 1.0.2 LANGUAGES CXX)
+project(KeyKeyWin VERSION 1.0.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -227,6 +227,7 @@ if(KEYKEY_IS_X64)
                 "/out:${PREF_OUT_EXE}"
                 /r:System.dll
                 /r:System.Drawing.dll
+                /r:System.Runtime.Serialization.dll
                 /r:System.Windows.Forms.dll
                 /r:System.Xml.dll
                 "${PREF_SRC_DIR}/Program.cs"
@@ -234,6 +235,7 @@ if(KEYKEY_IS_X64)
                 "${PREF_SRC_DIR}/PhraseNative.cs"
                 "${PREF_SRC_DIR}/CinHelper.cs"
                 "${PREF_SRC_DIR}/WinFormsDpiHelper.cs"
+                "${PREF_SRC_DIR}/UpdateChecker.cs"
                 "${PREF_SRC_DIR}/PreferencesForm.cs"
             DEPENDS
                 KeyKeyPhraseHelper
@@ -244,6 +246,7 @@ if(KEYKEY_IS_X64)
                 "${PREF_SRC_DIR}/PhraseNative.cs"
                 "${PREF_SRC_DIR}/CinHelper.cs"
                 "${PREF_SRC_DIR}/WinFormsDpiHelper.cs"
+                "${PREF_SRC_DIR}/UpdateChecker.cs"
                 "${PREF_SRC_DIR}/PreferencesForm.cs"
             COMMENT "Compiling KeyKeyPreferences.exe (.NET Framework 4.8, Per-Monitor DPI V2)"
             VERBATIM

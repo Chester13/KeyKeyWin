@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.2" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.3" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 與 WOW64 x86" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
@@ -66,7 +66,7 @@
 - **貼近香港日常口語的智慧粵語：** 支援連續多字詞整句輸入，內建**耶魯粵語（Yale，預設）**、**香港粵拼（LSHK Jyutping）**、**劉錫祥（Sidney Lau）**及**教院拼音（EduHK）**。提供香港**懶音容錯**（`n/l`、`ng/∅`、`gw/g`、`-n/-ng`、`-t/-k`）、2 至 4 字**首字母簡拼**（`mgs → 唔該晒`、`gdw → 廣東話`）、可自訂空白鍵翻頁或送出候選字，加上自動記住常用詞頻，越打越順手。
 - **齊備所有香港與經典 KeyKey 輸入法：** 隨時一鍵切換**速成五代（香港）**、**倉頡五代（香港）**、經典 **速成三代**、**倉頡三代**、**五筆畫**、**好打注音**與**傳統注音**，完整保留香港繁體標準字形（`裏`、`着`、`羣`、`啓`、`峯`、`污`、`衞`、`綫`、`邨`、`滙`、`恒`、`麪`、`菓`、`鈎`）及香港增補字符集第二平面字元（如 `𨋢`），絕不出現私用區（PUA）亂碼豆腐方格。
 - **雙擊即匯入自訂 `.cin` 碼表：** 手上有慣用的 `.cin` 表格（例如 `HK.cin`、粵語形碼或個人速記碼表）？只需於檔案總管直接雙擊檔案（自動支援 UTF-8、UTF-16 及 Big5/CP950），即可立即啟用並自動依最近使用頻率排序候選字。
-- **全面原生支援 Windows 11，100% 完全離線：** 支援每螢幕獨立 DPI 高清繪製，提供 *Windows 11 自動深淺色（Fluent）* 與懷舊 *經典 KeyKey 紫黑主題*，在 Chrome、Edge、新版記事本、Windows Terminal、WinUI 3、Office、開始功能表以至全螢幕遊戲同樣流暢，**零聯網請求、零遙測追蹤、無廣告、無需另裝任何執行階段元件**。
+- **全面原生支援 Windows 11，100% 離線輸入法引擎：** 支援每螢幕獨立 DPI 高清繪製，提供 *Windows 11 自動深淺色（Fluent）* 與懷舊 *經典 KeyKey 紫黑主題*，在 Chrome、Edge、新版記事本、Windows Terminal、WinUI 3、Office、開始功能表以至全螢幕遊戲同樣流暢，**打字全程零聯網、零遙測追蹤、無廣告、無需另裝任何執行階段元件**。
 
 ---
 
@@ -76,15 +76,20 @@
 
 | 安裝檔案 | 說明 | 檔案大小 |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.2.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Setup-1.0.2.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~14 MiB` |
-| [`KeyKeyWin-Portable-1.0.2-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Portable-1.0.2-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~13.5 MiB` |
-| [所有版本（`v1.0.2`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
+| **[`KeyKeyWin-Setup-1.0.3.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Setup-1.0.3.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~14 MiB` |
+| [`KeyKeyWin-Portable-1.0.3-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Portable-1.0.3-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~13.5 MiB` |
+| [所有版本（`v1.0.3`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
 
 ### 3 步圖形介面安裝（60 秒完成，無需重新開機）
 
-1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.2.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Setup-1.0.2.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
+1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.3.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Setup-1.0.3.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
 2. **一頁完成個人化設定：** 點按「**下一步 &gt;**」，選擇介面語言（`繁體中文`、`简体中文` 或 `English`）、預設主要輸入法（*智慧粵語：耶魯／粵拼*、*速成五代（香港）*、*倉頡五代（香港）*、*速成三代*、*倉頡三代*、*五筆畫* 或 *好打注音*）及配色風格（*Windows 11 自動深淺色* 或 *經典 KeyKey 紫黑主題*），亦可在精靈內直接預先匯入自訂 `.cin` 檔案，然後按「**立即安裝**」。
 3. **在 Windows 11 任何位置按 `Win + Space`** 切換至 **KeyKey** 即可開始打字，無需登出或重啟電腦（完成頁更內建即時試打區）。
+
+### 如何更新版本
+
+- **一鍵應用程式內檢查更新：** 點按浮動語言列或工作列圖示的 `⚙` → **檢查更新...**（或開啟 **偏好設定 → 關於 → 檢查更新**）。`KeyKeyPreferences.exe` 會透過 HTTPS 查詢 GitHub Releases，自動核對下載安裝檔的 `SHA256SUMS.txt` 校驗值，再啟動一鍵 **立即升級** 精靈。
+- **直接覆蓋升級安裝：** 您亦可直接下載並執行最新版 `KeyKeyWin-Setup-X.Y.Z.exe`，無需先行移除舊版。兩種方式均會免重啟熱更新執行中的輸入法引擎，並 100% 完整保留 `%APPDATA%\KeyKey` 內的個人詞庫、粵語常用詞頻、自訂 `.cin` 碼表及偏好設定。
 
 <details>
 <summary><strong>免安裝 ZIP、靜默命令列部署與零殘留完整解除安裝</strong></summary>
@@ -93,9 +98,9 @@
 
 - **靜默圖形安裝程式：**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.2.exe --quiet
+  .\KeyKeyWin-Setup-1.0.3.exe --quiet
   ```
-- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.2-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.2/KeyKeyWin-Portable-1.0.2-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
+- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.3-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.3/KeyKeyWin-Portable-1.0.3-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -189,7 +194,7 @@
 
 **KeyKeyWin** 是**由零編寫的淨室架構（Clean-Room Build），並非舊版分支（Fork）**，亦不因遷就跨平台抽象層而犧牲桌面體驗；每個子系統均專為 **Windows 11 與未來各代 Windows** 的長遠穩定運作而設。
 
-| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.2`，2026） |
+| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.3`，2026） |
 | :--- | :--- | :--- |
 | **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static`，**免裝 VC++ 執行階段**） |
 | **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（約 `14 MiB` 安裝包） |
@@ -236,7 +241,8 @@
 ## 私隱保障與開源詞庫授權
 
 ### 私隱承諾
-- **執行期 100% 完全離線：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll`、`KeyKeyPhraseHelper.dll` 與 `KeyKeyPreferences.exe` 均不建立任何網路連線，絕不上傳你的任何打字內容。
+- **輸入法引擎 100% 完全離線：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll` 與 `KeyKeyPhraseHelper.dll` 絕不含任何網路程式碼，亦絕不上傳你的任何打字內容或個人詞庫。
+- **僅於主動點按時檢查更新：** `KeyKeyPreferences.exe` 於啟動及背景均零聯網，**僅在您主動點按「檢查更新」時**才透過 HTTPS 連線至 GitHub Releases，並於啟動升級前嚴格驗證下載檔的 `SHA256SUMS.txt` 數位校驗值。
 - **零遙測、無常駐背景服務：** 沒有統計追蹤、沒有自動回報程式、也沒有常駐背景 Daemon；所有個人設定皆以清晰可讀的原子 XML `.plist` 與本機 SQLite WAL 儲存於 `%APPDATA%\KeyKey`。
 
 ### 可重現的 19 個寬鬆授權語料建置流程（`Tools/BuildDatabase.py`）
@@ -287,7 +293,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.2.exe）、免安裝 ZIP 與 SHA256SUMS.txt
+# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.3.exe）、免安裝 ZIP 與 SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 

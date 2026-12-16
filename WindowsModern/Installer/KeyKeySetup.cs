@@ -36,15 +36,15 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
-[assembly: AssemblyInformationalVersion("1.0.2-win11-2026")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyInformationalVersion("1.0.3-win11-2026")]
 
 namespace KeyKeyInstaller
 {
     internal static class KeyKeySetupProgram
     {
-        public const string ReleaseVersion = "1.0.2";
+        public const string ReleaseVersion = "1.0.3";
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
         private const string TipIdHk = TsfHotSwapInterop.TipIdHk;
@@ -58,6 +58,7 @@ namespace KeyKeyInstaller
 
             bool elevatedWorker = false;
             bool quiet = false;
+            bool upgradeRequested = false;
             string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "KeyKeyWin");
             string targetSid = "";
             string targetAppData = "";
@@ -72,6 +73,8 @@ namespace KeyKeyInstaller
                     elevatedWorker = true;
                 else if (string.Equals(a, "--quiet", StringComparison.OrdinalIgnoreCase) || string.Equals(a, "/S", StringComparison.OrdinalIgnoreCase))
                     quiet = true;
+                else if (string.Equals(a, "--upgrade", StringComparison.OrdinalIgnoreCase))
+                    upgradeRequested = true;
                 else if (string.Equals(a, "--install-dir", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     installDir = args[++i];
                 else if (string.Equals(a, "--target-sid", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
@@ -145,7 +148,7 @@ namespace KeyKeyInstaller
                 return rc;
             }
 
-            using (var wizard = new SetupWizardForm(installDir, callerSid, callerAppData))
+            using (var wizard = new SetupWizardForm(installDir, callerSid, callerAppData, null, null, upgradeRequested))
             {
                 Application.Run(wizard);
                 return wizard.CompletedSuccessfully ? 0 : 1602;
@@ -691,6 +694,56 @@ namespace KeyKeyInstaller
             return false;
         }
 
+        internal static string SanitizeInstalledVersion(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return "";
+            }
+            string trimmed = raw.Trim();
+            if (trimmed.Length > 1 && (trimmed[0] == 'v' || trimmed[0] == 'V'))
+            {
+                trimmed = trimmed.Substring(1);
+            }
+            var sb = new StringBuilder(Math.Min(32, trimmed.Length));
+            for (int i = 0; i < trimmed.Length && sb.Length < 32; ++i)
+            {
+                char c = trimmed[i];
+                bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_';
+                if (!ok)
+                {
+                    return "";
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        internal static string GetInstalledVersion()
+        {
+            try
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey k = baseKey.OpenSubKey(UninstallRegPath, false))
+                {
+                    if (k != null)
+                    {
+                        string activeRt = k.GetValue("ActiveRuntimeDir") as string;
+                        if (string.IsNullOrWhiteSpace(activeRt))
+                        {
+                            return "";
+                        }
+                        string dispVer = k.GetValue("DisplayVersion") as string;
+                        return SanitizeInstalledVersion(dispVer);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return "";
+        }
+
         internal static string ResolveInstalledPreferencesExe(string fallbackInstallDir)
         {
             try
@@ -1061,8 +1114,32 @@ namespace KeyKeyInstaller
                         throw new Exception("Upgrade SetupWizardForm clobbered EduHK when PrimaryInputMethod was absent: im=" + selIm + ", scheme=" + selScheme);
                 }
 
+                // 7. Verify SanitizeInstalledVersion and upgrade-mode 1-click Step 0 state
+                if (SanitizeInstalledVersion("v1.0.2") != "1.0.2" ||
+                    SanitizeInstalledVersion(" 1.0.3 ") != "1.0.3" ||
+                    SanitizeInstalledVersion("1.0.2;evil") != "" ||
+                    SanitizeInstalledVersion("..\\bad") != "")
+                {
+                    throw new Exception("SanitizeInstalledVersion failed safe version filtering assertions.");
+                }
+                using (var upgStep0Wiz = new SetupWizardForm(isolatedDir, "S-1-5-21-0", upgAppData, "zh-HK", 1.0f, true, "1.0.2"))
+                {
+                    try
+                    {
+                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(upgStep0Wiz);
+                        if (!upgStep0Wiz.IsUpgradeModeActiveForTest() || !upgStep0Wiz.IsCustomizeButtonVisibleForTest())
+                        {
+                            throw new Exception("SetupWizardForm in upgrade mode did not expose direct Step 0 Upgrade Now + Customize Settings CTA.");
+                        }
+                    }
+                    finally
+                    {
+                        upgStep0Wiz.Hide();
+                    }
+                }
+
                 Directory.Delete(isolatedDir, true);
-                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip layout, HK personalization & .cin pre-import).");
+                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization & .cin pre-import).");
                 return 0;
             }
             catch (Exception ex)
@@ -1141,6 +1218,9 @@ namespace KeyKeyInstaller
             private string _lang;
             private int _step;
             private bool _installing;
+            private bool _isExistingInstall;
+            private string _installedVersion;
+            private int _installOriginStep = 1;
             private bool _wasUpgrade;
             private bool _loadingExistingPrefs;
             private bool _userChangedIm;
@@ -1157,6 +1237,7 @@ namespace KeyKeyInstaller
             private Label _lblBannerSub;
             private ComboBox _cmbLang;
             private Panel _contentHost;
+            private Button _btnCustomize;
             private Button _btnBack;
             private Button _btnNext;
             private Button _btnCancel;
@@ -1201,7 +1282,14 @@ namespace KeyKeyInstaller
 
             public bool CompletedSuccessfully { get; private set; }
 
-            public SetupWizardForm(string installDir, string callerSid, string callerAppData, string forceLang = null, float? testDpiScale = null)
+            public SetupWizardForm(
+                string installDir,
+                string callerSid,
+                string callerAppData,
+                string forceLang = null,
+                float? testDpiScale = null,
+                bool forceUpgradeMode = false,
+                string simulatedInstalledVersionForTest = null)
                 : base(testDpiScale.HasValue)
             {
                 _installDir = installDir;
@@ -1210,7 +1298,27 @@ namespace KeyKeyInstaller
                 _testDpiScale = testDpiScale;
                 _lang = !string.IsNullOrEmpty(forceLang) ? forceLang : DetectInitialLanguage(callerAppData);
 
+                if (simulatedInstalledVersionForTest != null)
+                {
+                    _installedVersion = SanitizeInstalledVersion(simulatedInstalledVersionForTest);
+                    _isExistingInstall = forceUpgradeMode || !string.IsNullOrEmpty(_installedVersion);
+                }
+                else if (testDpiScale.HasValue && !forceUpgradeMode)
+                {
+                    _installedVersion = "";
+                    _isExistingInstall = false;
+                }
+                else
+                {
+                    _installedVersion = GetInstalledVersion();
+                    _isExistingInstall = forceUpgradeMode || !string.IsNullOrEmpty(_installedVersion) || HasExistingInstallation();
+                }
+
                 InitializeUi();
+                if (_chkOpenPrefs != null)
+                {
+                    _chkOpenPrefs.Checked = !_isExistingInstall;
+                }
                 LoadExistingPreferencesFromDisk();
                 ApplyLocalization();
                 ShowStep(0);
@@ -1577,17 +1685,20 @@ namespace KeyKeyInstaller
                         e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
                 };
                 var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false };
-                _btnCancel = new Button { AutoSize = true, MinimumSize = SSize(96, 34), Padding = SPad(10, 2, 10, 2), Margin = SPad(6, 0, 0, 0) };
-                _btnNext = new Button { AutoSize = true, MinimumSize = SSize(116, 34), Padding = SPad(12, 2, 12, 2), Margin = SPad(6, 0, 0, 0) };
-                _btnBack = new Button { AutoSize = true, MinimumSize = SSize(96, 34), Padding = SPad(10, 2, 10, 2), Margin = new Padding(0) };
+                _btnCancel = new Button { UseMnemonic = false, AutoSize = true, MinimumSize = SSize(96, 34), Padding = SPad(10, 2, 10, 2), Margin = SPad(6, 0, 0, 0) };
+                _btnNext = new Button { UseMnemonic = false, AutoSize = true, MinimumSize = SSize(116, 34), Padding = SPad(12, 2, 12, 2), Margin = SPad(6, 0, 0, 0) };
+                _btnBack = new Button { UseMnemonic = false, AutoSize = true, MinimumSize = SSize(96, 34), Padding = SPad(10, 2, 10, 2), Margin = new Padding(0) };
+                _btnCustomize = new Button { UseMnemonic = false, AutoSize = true, MinimumSize = SSize(124, 34), Padding = SPad(10, 2, 10, 2), Margin = new Padding(0), Visible = false };
 
                 _btnCancel.Click += (s, e) => { if (!_installing) Close(); };
                 _btnBack.Click += (s, e) => { if (_step > 0 && !_installing) ShowStep(_step - 1); };
+                _btnCustomize.Click += (s, e) => { if (_step == 0 && !_installing) ShowStep(1); };
                 _btnNext.Click += OnNextClicked;
 
                 btnBar.Controls.Add(_btnCancel);
                 btnBar.Controls.Add(_btnNext);
                 btnBar.Controls.Add(_btnBack);
+                btnBar.Controls.Add(_btnCustomize);
                 footer.Controls.Add(btnBar);
                 root.Controls.Add(footer, 0, 2);
 
@@ -1818,23 +1929,56 @@ namespace KeyKeyInstaller
                 _contentHost.Controls.Add(_stepFinish);
             }
 
+            private bool IsSameVersionReinstall()
+            {
+                return _isExistingInstall &&
+                       !string.IsNullOrEmpty(_installedVersion) &&
+                       string.Equals(_installedVersion, ReleaseVersion, StringComparison.OrdinalIgnoreCase);
+            }
+
             private void ApplyLocalization()
             {
-                Text = T("安裝 KeyKey for Windows 11", "安装 KeyKey for Windows 11", "KeyKey for Windows 11 Setup");
+                Text = _isExistingInstall
+                    ? T("升級 KeyKey for Windows 11", "升级 KeyKey for Windows 11", "Upgrade KeyKey for Windows 11")
+                    : T("安裝 KeyKey for Windows 11", "安装 KeyKey for Windows 11", "KeyKey for Windows 11 Setup");
                 _lblBannerTitle.Text = "KeyKey for Windows 11  (v" + ReleaseVersion + ")";
                 _lblBannerSub.Text = T(
                     "向經典 KeyKey 致敬：粵語優先的全套繁體中文輸入法",
                     "向经典 KeyKey 致敬：粤语优先的全套繁体中文输入法",
                     "Classic KeyKey reborn for Windows 11: Cantonese-first Traditional Chinese IME");
 
-                _lblWelcomeLead.Text = T(
-                    "歡迎安裝 KeyKey！安裝完成後按 Win + Space 即可切換使用，無需重新登入。",
-                    "欢迎安装 KeyKey！安装完成后按 Win + Space 即可切换使用，无需重新登录。",
-                    "Welcome to KeyKey! After setup completes, press Win + Space to start typing immediately, with no sign-out required.");
+                if (IsSameVersionReinstall())
+                {
+                    _lblWelcomeLead.Text = T(
+                        "偵測到已安裝相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安裝或修復引擎，所有個人詞庫、自訂 .cin 碼表與偏好設定都會 100% 保留。",
+                        "检测到已安装相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安装或修复引擎，所有个人词库、自定义 .cin 码表与偏好设置都会 100% 保留。",
+                        "KeyKey v" + ReleaseVersion + " is already installed. You can reinstall or repair the engine now while preserving 100% of your user phrases, custom .cin tables, and preferences.");
+                }
+                else if (_isExistingInstall && !string.IsNullOrEmpty(_installedVersion))
+                {
+                    _lblWelcomeLead.Text = T(
+                        "偵測到已安裝 KeyKey v" + _installedVersion + "，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留，無需重新開機。",
+                        "检测到已安装 KeyKey v" + _installedVersion + "，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留，无需重启电脑。",
+                        "Detected KeyKey v" + _installedVersion + ", ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved with no reboot required.");
+                }
+                else if (_isExistingInstall)
+                {
+                    _lblWelcomeLead.Text = T(
+                        "偵測到已安裝舊版 KeyKey，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留，無需重新開機。",
+                        "检测到已安装旧版 KeyKey，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留，无需重启电脑。",
+                        "Detected an existing KeyKey installation, ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved with no reboot required.");
+                }
+                else
+                {
+                    _lblWelcomeLead.Text = T(
+                        "歡迎安裝 KeyKey！安裝完成後按 Win + Space 即可切換使用，無需重新登入。",
+                        "欢迎安装 KeyKey！安装完成后按 Win + Space 即可切换使用，无需重新登录。",
+                        "Welcome to KeyKey! After setup completes, press Win + Space to start typing immediately, with no sign-out required.");
+                }
                 _txtLicense.Text = T(
                     "KeyKey for Windows 11（v" + ReleaseVersion + "）\r\n" +
                     "KeyKeyWin 由 Keith Li 創作\r\n" +
-                    "授權條款：MIT 開源軟件（完全離線、零追蹤、無廣告）\r\n\r\n" +
+                    "授權條款：MIT 開源軟件（輸入法引擎 100% 離線、零追蹤、無廣告）\r\n\r\n" +
                     "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
                     "• 智慧粵語：支援耶魯拼音（預設）、香港粵拼 (Jyutping)、劉錫祥及教院拼音，可自選空白鍵翻頁或送出候選字。\r\n" +
                     "• 香港速成五代、倉頡五代（香港字形）、經典 KeyKey 速成三代、倉頡三代與五筆畫。\r\n" +
@@ -1848,7 +1992,7 @@ namespace KeyKeyInstaller
 
                     "KeyKey for Windows 11（v" + ReleaseVersion + "）\r\n" +
                     "KeyKeyWin 由 Keith Li 创作\r\n" +
-                    "许可协议：MIT 开源软件（完全离线、零追踪、无广告）\r\n\r\n" +
+                    "许可协议：MIT 开源软件（输入法引擎 100% 离线、零追踪、无广告）\r\n\r\n" +
                     "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
                     "• 智慧粤语：支持耶鲁拼音（默认）、香港粤拼 (Jyutping)、刘锡祥及教院拼音，可自选空格键翻页或送出候选字。\r\n" +
                     "• 香港速成五代、仓颉五代（香港字形）、经典 KeyKey 速成三代、仓颉三代与五笔画。\r\n" +
@@ -1862,7 +2006,7 @@ namespace KeyKeyInstaller
 
                     "KeyKey for Windows 11 (v" + ReleaseVersion + ")\r\n" +
                     "KeyKeyWin created by Keith Li\r\n" +
-                    "License: MIT Open-Source Software (100% offline, zero telemetry)\r\n\r\n" +
+                    "License: MIT Open-Source Software (100% offline IME engine, zero telemetry)\r\n\r\n" +
                     "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
                     "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (next page or send candidate).\r\n" +
                     "• Hong Kong Quick 5 & Cangjie 5, classic KeyKey Quick 3 & Cangjie 3, and 5-Stroke.\r\n" +
@@ -1890,12 +2034,19 @@ namespace KeyKeyInstaller
                 _grpCin.Text = T("（可選）立即匯入您的自訂 .cin 表格", "（可选）立即导入您的自定义 .cin 码表", "(Optional) Pre-Import Your Custom .cin Table");
                 _btnBrowseCin.Text = T("選擇 .cin 檔案...", "选择 .cin 文件...", "Browse .cin...");
 
-                _lblProgressMsg.Text = T(
-                    "正在安裝 KeyKey，請於系統提示按「是」...",
-                    "正在安装 KeyKey，请在系统提示按“是”...",
-                    "Installing KeyKey (please approve the Windows prompt)...");
+                _lblProgressMsg.Text = (_isExistingInstall || _wasUpgrade)
+                    ? T(
+                        "正在升級 KeyKey 並熱更新輸入法引擎，請於系統提示按「是」...",
+                        "正在升级 KeyKey 并热更新输入法引擎，请在系统提示按“是”...",
+                        "Upgrading KeyKey and hot-swapping the IME engine (please approve the Windows prompt)...")
+                    : T(
+                        "正在安裝 KeyKey，請於系統提示按「是」...",
+                        "正在安装 KeyKey，请在系统提示按“是”...",
+                        "Installing KeyKey (please approve the Windows prompt)...");
 
-                _lblFinishTitle.Text = T("安裝完成！KeyKey 已準備就緒。", "安装完成！KeyKey 已准备就绪。", "Installation Complete! KeyKey is ready.");
+                _lblFinishTitle.Text = _wasUpgrade
+                    ? T("升級完成！KeyKey v" + ReleaseVersion + " 已即時生效。", "升级完成！KeyKey v" + ReleaseVersion + " 已即时生效。", "Upgrade Complete! KeyKey v" + ReleaseVersion + " is active now.")
+                    : T("安裝完成！KeyKey 已準備就緒。", "安装完成！KeyKey 已准备就绪。", "Installation Complete! KeyKey is ready.");
                 string upgradeNote = _wasUpgrade
                     ? T(
                         "\n• 已自動為開啟中的瀏覽器與應用程式切換至最新 KeyKey 引擎（若個別程式仍未生效，重新啟動該程式即可）",
@@ -1918,6 +2069,7 @@ namespace KeyKeyInstaller
                 _grpSandbox.Text = T("立即試打（按 Win + Space 切換至 KeyKey 後在此輸入）", "立即试打（按 Win + Space 切换至 KeyKey 后在此输入）", "Try Typing Here Now (Press Win + Space -> KeyKey)");
                 _chkOpenPrefs.Text = T("完成後開啟 KeyKey 偏好設定", "完成后打开 KeyKey 偏好设置", "Open KeyKey Preferences after closing Setup");
 
+                _btnCustomize.Text = T("自訂設定...", "自定义设置...", "Customize Settings...");
                 _btnBack.Text = T("上一步", "上一步", "Back");
                 _btnCancel.Text = T("取消", "取消", "Cancel");
                 UpdateAuthorCreditLink(_lnkWelcomeCredit);
@@ -1946,25 +2098,61 @@ namespace KeyKeyInstaller
 
             private void UpdateButtonsForStep()
             {
+                _btnCustomize.Visible = (_step == 0 && _isExistingInstall);
+                _btnCustomize.Enabled = !_installing;
                 _btnBack.Visible = (_step == 1);
                 _btnCancel.Visible = (_step < 3);
                 _btnCancel.Enabled = !_installing;
                 _btnNext.Enabled = !_installing;
-                if (_step == 0) _btnNext.Text = T("下一步 >", "下一步 >", "Next >");
-                else if (_step == 1) _btnNext.Text = T("立即安裝", "立即安装", "Install Now");
-                else if (_step == 2) _btnNext.Text = T("安裝中...", "安装中...", "Installing...");
-                else _btnNext.Text = T("完成", "完成", "Finish");
+                if (_step == 0)
+                {
+                    if (IsSameVersionReinstall())
+                        _btnNext.Text = T("重新安裝", "重新安装", "Reinstall Now");
+                    else if (_isExistingInstall)
+                        _btnNext.Text = T("立即升級", "立即升级", "Upgrade Now");
+                    else
+                        _btnNext.Text = T("下一步 >", "下一步 >", "Next >");
+                }
+                else if (_step == 1)
+                {
+                    if (IsSameVersionReinstall())
+                        _btnNext.Text = T("重新安裝", "重新安装", "Reinstall Now");
+                    else if (_isExistingInstall)
+                        _btnNext.Text = T("立即升級", "立即升级", "Upgrade Now");
+                    else
+                        _btnNext.Text = T("立即安裝", "立即安装", "Install Now");
+                }
+                else if (_step == 2)
+                {
+                    if (IsSameVersionReinstall())
+                        _btnNext.Text = T("重新安裝中...", "重新安装中...", "Reinstalling...");
+                    else if (_isExistingInstall || _wasUpgrade)
+                        _btnNext.Text = T("升級中...", "升级中...", "Upgrading...");
+                    else
+                        _btnNext.Text = T("安裝中...", "安装中...", "Installing...");
+                }
+                else
+                {
+                    _btnNext.Text = T("完成", "完成", "Finish");
+                }
             }
 
             private async void OnNextClicked(object sender, EventArgs e)
             {
                 if (_step == 0)
                 {
+                    if (_isExistingInstall)
+                    {
+                        _installOriginStep = 0;
+                        await PerformInstallAsync();
+                        return;
+                    }
                     ShowStep(1);
                     return;
                 }
                 if (_step == 1)
                 {
+                    _installOriginStep = 1;
                     await PerformInstallAsync();
                     return;
                 }
@@ -1991,8 +2179,19 @@ namespace KeyKeyInstaller
                 }
             }
 
+            internal bool IsUpgradeModeActiveForTest()
+            {
+                return _isExistingInstall;
+            }
+
+            internal bool IsCustomizeButtonVisibleForTest()
+            {
+                return _btnCustomize != null && _btnCustomize.Visible;
+            }
+
             internal void SetUpgradeModeForTest(bool isUpgrade)
             {
+                _isExistingInstall = isUpgrade;
                 _wasUpgrade = isUpgrade;
                 ApplyLocalization();
             }
@@ -2009,6 +2208,8 @@ namespace KeyKeyInstaller
                     string scaleStr = _scale.ToString("0.00", CultureInfo.InvariantCulture);
                     for (int step = 0; step <= 3; ++step)
                     {
+                        _isExistingInstall = false;
+                        _installedVersion = "";
                         _wasUpgrade = false;
                         ApplyLocalization();
                         if (_cmbLang == null || _cmbLang.Items.Count < 1 ||
@@ -2046,15 +2247,42 @@ namespace KeyKeyInstaller
                             "SetupWizardForm[" + _lang + "," + tag + ",step=" + step + ",scale=" + scaleStr + "]",
                             _scale);
                     }
+                    // Verify Upgrade mode (1.0.2 -> ReleaseVersion) on Step 0, Step 2, and Step 3
+                    _isExistingInstall = true;
+                    _installedVersion = "1.0.2";
                     _wasUpgrade = true;
                     ApplyLocalization();
-                    ShowStep(3);
-                    PerformLayout();
-                    Application.DoEvents();
-                    WinFormsDpiHelper.VerifyNoClippedControls(
-                        this,
-                        "SetupWizardForm[" + _lang + "," + tag + ",step=3-upgrade,scale=" + scaleStr + "]",
-                        _scale);
+                    foreach (int upgStep in new[] { 0, 2, 3 })
+                    {
+                        ShowStep(upgStep);
+                        PerformLayout();
+                        Application.DoEvents();
+                        WinFormsDpiHelper.VerifyNoClippedControls(
+                            this,
+                            "SetupWizardForm[" + _lang + "," + tag + ",step=" + upgStep + "-upgrade,scale=" + scaleStr + "]",
+                            _scale);
+                    }
+                    // Verify Same-version Reinstall mode on Step 0 and Step 1 (Customize Settings -> Reinstall Now)
+                    _installedVersion = ReleaseVersion;
+                    ApplyLocalization();
+                    foreach (int reStep in new[] { 0, 1 })
+                    {
+                        ShowStep(reStep);
+                        PerformLayout();
+                        Application.DoEvents();
+                        string expectedReinstallBtn = T("重新安裝", "重新安装", "Reinstall Now");
+                        if (!string.Equals(_btnNext.Text, expectedReinstallBtn, StringComparison.Ordinal))
+                        {
+                            throw new Exception("SetupWizardForm same-version reinstall step " + reStep + " button text mismatch: got '" + _btnNext.Text + "', expected '" + expectedReinstallBtn + "'.");
+                        }
+                        WinFormsDpiHelper.VerifyNoClippedControls(
+                            this,
+                            "SetupWizardForm[" + _lang + "," + tag + ",step=" + reStep + "-reinstall,scale=" + scaleStr + "]",
+                            _scale);
+                    }
+
+                    _isExistingInstall = false;
+                    _installedVersion = "";
                     _wasUpgrade = false;
                     ApplyLocalization();
                 };
@@ -2118,6 +2346,29 @@ namespace KeyKeyInstaller
                             bmp.Save(Path.Combine(outDir, "setup_" + tag + "_150_" + names[i] + ".png"), System.Drawing.Imaging.ImageFormat.Png);
                         }
                     }
+
+                    // Also dump Upgrade Mode Step 0 (1-click Upgrade Now) & Step 3 Finish Upgrade at 150% DPI
+                    _isExistingInstall = true;
+                    _installedVersion = "1.0.2";
+                    _wasUpgrade = true;
+                    ApplyLocalization();
+                    int[] upgSteps = new[] { 0, 3 };
+                    string[] upgNames = new[] { "step0_upgrade", "step3_finish_upgrade" };
+                    for (int i = 0; i < upgSteps.Length; ++i)
+                    {
+                        ShowStep(upgSteps[i]);
+                        PerformLayout();
+                        Application.DoEvents();
+                        using (var bmp = new Bitmap(Width, Height))
+                        {
+                            DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                            bmp.Save(Path.Combine(outDir, "setup_" + tag + "_150_" + upgNames[i] + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    _isExistingInstall = false;
+                    _installedVersion = "";
+                    _wasUpgrade = false;
+                    ApplyLocalization();
                 }
                 finally
                 {
@@ -2154,7 +2405,8 @@ namespace KeyKeyInstaller
                 }
 
                 _installing = true;
-                _wasUpgrade = HasExistingInstallation();
+                _wasUpgrade = _isExistingInstall || HasExistingInstallation();
+                ApplyLocalization();
                 ShowStep(2);
 
                 string primaryIm;
@@ -2203,7 +2455,7 @@ namespace KeyKeyInstaller
                 _installing = false;
                 if (rc == 1223)
                 {
-                    ShowStep(1);
+                    ShowStep(_installOriginStep);
                     return;
                 }
                 if (rc != 0)
@@ -2214,7 +2466,7 @@ namespace KeyKeyInstaller
                         Text,
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);
-                    ShowStep(1);
+                    ShowStep(_installOriginStep);
                     return;
                 }
 
