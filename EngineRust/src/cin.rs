@@ -260,19 +260,31 @@ impl CinTable {
                 .map(|s| s.to_string())
                 .map_err(|e| format!("invalid UTF-8 BOM .cin file: {e}"));
         }
-        if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() % 2 == 0 {
+        if bytes.starts_with(&[0xFF, 0xFE]) {
+            if bytes.len() % 2 != 0 {
+                return Err("truncated UTF-16LE .cin file".to_string());
+            }
             let units: Vec<u16> = bytes[2..]
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
+            if units.contains(&0) {
+                return Err("binary NUL code unit in UTF-16LE .cin file".to_string());
+            }
             return String::from_utf16(&units)
                 .map_err(|e| format!("invalid UTF-16LE .cin file: {e}"));
         }
-        if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() % 2 == 0 {
+        if bytes.starts_with(&[0xFE, 0xFF]) {
+            if bytes.len() % 2 != 0 {
+                return Err("truncated UTF-16BE .cin file".to_string());
+            }
             let units: Vec<u16> = bytes[2..]
                 .chunks_exact(2)
                 .map(|c| u16::from_be_bytes([c[0], c[1]]))
                 .collect();
+            if units.contains(&0) {
+                return Err("binary NUL code unit in UTF-16BE .cin file".to_string());
+            }
             return String::from_utf16(&units)
                 .map_err(|e| format!("invalid UTF-16BE .cin file: {e}"));
         }
@@ -890,8 +902,12 @@ mod tests {
         let b5_tbl = CinTable::parse_str("Generic-HK-cin", &decoded_b5).expect("parse b5 ok");
         assert_eq!(b5_tbl.lookup_exact("hk"), vec!["香港"]);
 
-        // Reject binary NUL garbage
+        // Reject binary NUL garbage (raw, UTF-16LE embedded NUL, UTF-16BE embedded NUL, and odd-byte UTF-16)
         assert!(CinTable::decode_cin_bytes(&[0x00, 0x01, 0x02]).is_err());
+        assert!(CinTable::decode_cin_bytes(&[0xFF, 0xFE, b'a', 0x00, 0x00, 0x00, b'b', 0x00]).is_err());
+        assert!(CinTable::decode_cin_bytes(&[0xFE, 0xFF, 0x00, b'a', 0x00, 0x00, 0x00, b'b']).is_err());
+        assert!(CinTable::decode_cin_bytes(&[0xFF, 0xFE, b'a', 0x00, b'b']).is_err());
+        assert!(CinTable::decode_cin_bytes(&[0xFE, 0xFF, 0x00, b'a', b'b']).is_err());
     }
 
     #[test]

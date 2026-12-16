@@ -133,7 +133,7 @@ pub fn is_valid_jyutping_base(base: &str) -> bool {
         return true;
     }
     if is_valid_jyutping_final(base) {
-        return true;
+        return !matches!(base, "yu" | "yun" | "yut");
     }
     for &init in JYUTPING_INITIALS {
         if let Some(rest) = base.strip_prefix(init) {
@@ -679,14 +679,18 @@ pub fn is_valid_cantonese_prefix(scheme: CantoneseScheme, raw: &str) -> bool {
     if !parse_cantonese_syllable(scheme, raw).is_empty() {
         return true;
     }
-    // Check if appending 1..=3 common continuation letters forms a valid syllable.
+    // Check if appending common continuation letters forms a valid syllable
+    // (including `h`+vowel completions for Yale/Sidney Lau `ch...` initials and `z`/`s`/`w`+vowel).
     const CONTINUATIONS: &[&str] = &[
         "a", "aa", "ai", "au", "am", "an", "ang", "ap", "at", "ak", "e", "ei", "eu", "eng", "ek",
         "eung", "euk", "eui", "eun", "eut", "i", "iu", "im", "in", "ing", "ip", "it", "ik", "o",
         "oi", "ou", "on", "ong", "ot", "ok", "oh", "oo", "ooi", "oon", "oot", "oe", "oeng", "oek",
         "oey", "oen", "oet", "eoi", "eon", "eot", "u", "ui", "un", "ung", "ut", "uk", "ue", "uen",
         "uet", "yu", "yun", "yut", "y", "yn", "yt", "g", "h", "n", "m", "p", "t", "k", "ng", "hng",
-        "hn", "ht", "hk", "hm", "hp",
+        "hn", "ht", "hk", "hm", "hp", "ha", "haa", "hai", "hau", "ham", "han", "hang", "hap",
+        "hat", "hak", "he", "hei", "heu", "heng", "hek", "heung", "heuk", "heui", "heun", "heut",
+        "hi", "him", "hin", "hing", "hip", "hit", "hik", "ho", "hoi", "hou", "hon", "hong", "hot",
+        "hok", "hoh", "hoo", "hu", "hung", "huk", "hue", "hyu", "hyun", "hyut", "za", "sa", "wa",
     ];
     for &suf in CONTINUATIONS {
         if raw.len() + suf.len() > MAX_SYLLABLE_BYTES {
@@ -4721,6 +4725,70 @@ mod tests {
             "Bijection failures ({}):\n{}",
             failures.len(),
             failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn test_wave2a_all_scheme_prefixes_and_zero_initial_yu() {
+        // A-10: Bare "c" in Yale & Sidney Lau (`ch...` initials) must be a valid Cantonese prefix.
+        assert!(is_valid_cantonese_prefix(CantoneseScheme::Yale, "c"));
+        assert!(is_valid_cantonese_prefix(CantoneseScheme::SidneyLau, "c"));
+        assert!(is_valid_cantonese_prefix(CantoneseScheme::Yale, "ch"));
+        assert!(is_valid_cantonese_prefix(CantoneseScheme::SidneyLau, "ch"));
+
+        // A-15: Bare zero-initial "yu"/"yun"/"yut" are NOT canonical Jyutping bases so unprefixed
+        // Yale `"yu,gwok"` resolves to `@C:jyu-gwok` (not nonexistent `@C:yu-gwok`).
+        assert!(!is_valid_jyutping_base("yu"));
+        assert!(!is_valid_jyutping_base("yun"));
+        assert!(!is_valid_jyutping_base("yut"));
+        assert!(is_valid_jyutping_base("jyu"));
+        assert!(is_valid_jyutping_base("jyun"));
+        assert!(is_valid_jyutping_base("jyut"));
+        assert_eq!(
+            parse_user_cantonese_qstring("yu,gwok", 2, true),
+            Some("@C:jyu-gwok".to_string())
+        );
+
+        // Exhaustive all-syllables x 4-schemes x all-prefixes check over canonical syllables.
+        let mut bases: Vec<String> = vec!["m".to_string(), "ng".to_string()];
+        for &fin in JYUTPING_FINALS {
+            if is_valid_jyutping_base(fin) {
+                bases.push(fin.to_string());
+            }
+            for &init in JYUTPING_INITIALS {
+                let b = format!("{init}{fin}");
+                if is_valid_jyutping_base(&b) {
+                    bases.push(b);
+                }
+            }
+        }
+        let schemes = [
+            CantoneseScheme::Yale,
+            CantoneseScheme::Jyutping,
+            CantoneseScheme::SidneyLau,
+            CantoneseScheme::EduHK,
+        ];
+        let mut prefix_failures = Vec::new();
+        for base in &bases {
+            let toned = format!("{base}1");
+            for &scheme in &schemes {
+                let surface = jyutping_toned_to_scheme(scheme, &toned, false);
+                if surface.is_empty() || !surface.bytes().all(|b| b.is_ascii_lowercase()) {
+                    continue;
+                }
+                for k in 1..=surface.len() {
+                    let pfx = &surface[..k];
+                    if !is_valid_cantonese_prefix(scheme, pfx) {
+                        prefix_failures.push(format!("{scheme:?}: '{base}' -> '{surface}' failed at prefix '{pfx}'"));
+                    }
+                }
+            }
+        }
+        assert!(
+            prefix_failures.is_empty(),
+            "Exhaustive 4-scheme prefix failures ({}):\n{}",
+            prefix_failures.len(),
+            prefix_failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
         );
     }
 }

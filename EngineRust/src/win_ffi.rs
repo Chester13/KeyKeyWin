@@ -490,6 +490,7 @@ const CP_BIG5: u32 = 950;
 const MB_ERR_INVALID_CHARS: u32 = 0x0000_0008;
 const WC_NO_BEST_FIT_CHARS: u32 = 0x0000_0400;
 const NORMALIZATION_C: c_int = 1;
+const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 
 /// Normalizes a UTF-8 string to Unicode Normalization Form C (NFC) using Windows 11 inbox
 /// `kernel32!NormalizeString`. Maps CJK Compatibility Ideographs (`U+F900..=U+FAFF`,
@@ -499,14 +500,17 @@ pub fn normalize_nfc(text: &str) -> String {
         return text.to_string();
     }
     let wide: Vec<u16> = text.encode_utf16().collect();
-    if wide.is_empty() || wide.len() > (i32::MAX as usize) {
+    let Ok(src_len) = c_int::try_from(wide.len()) else {
+        return text.to_string();
+    };
+    if src_len <= 0 {
         return text.to_string();
     }
     let est = unsafe {
         NormalizeString(
             NORMALIZATION_C,
             wide.as_ptr(),
-            wide.len() as c_int,
+            src_len,
             ptr::null_mut(),
             0,
         )
@@ -514,21 +518,38 @@ pub fn normalize_nfc(text: &str) -> String {
     if est <= 0 {
         return text.to_string();
     }
-    let mut buf = vec![0u16; (est as usize).max(wide.len()) + 4];
-    let written = unsafe {
-        NormalizeString(
-            NORMALIZATION_C,
-            wide.as_ptr(),
-            wide.len() as c_int,
-            buf.as_mut_ptr(),
-            buf.len() as c_int,
-        )
-    };
-    if written <= 0 {
-        return text.to_string();
+    let mut cap = (est as usize).max(wide.len()).saturating_add(4);
+    for _ in 0..3 {
+        let Ok(dst_cap) = c_int::try_from(cap) else {
+            return text.to_string();
+        };
+        let mut buf = vec![0u16; cap];
+        let written = unsafe {
+            NormalizeString(
+                NORMALIZATION_C,
+                wide.as_ptr(),
+                src_len,
+                buf.as_mut_ptr(),
+                dst_cap,
+            )
+        };
+        if written > 0 {
+            buf.truncate(written as usize);
+            return String::from_utf16(&buf).unwrap_or_else(|_| text.to_string());
+        }
+        let err = unsafe { GetLastError() };
+        if err == ERROR_INSUFFICIENT_BUFFER {
+            let needed = if written < 0 {
+                written.unsigned_abs() as usize
+            } else {
+                0
+            };
+            cap = needed.max(cap.saturating_mul(2)).saturating_add(8);
+            continue;
+        }
+        break;
     }
-    buf.truncate(written as usize);
-    String::from_utf16(&buf).unwrap_or_else(|_| text.to_string())
+    text.to_string()
 }
 
 /// Returns `true` if every character in `text` can be losslessly represented in CP950 (Big5)

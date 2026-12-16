@@ -15,6 +15,7 @@ const MAX_PHRASE_LEN: usize = 6;
 const UNK_UNIGRAM_SCORE: f32 = -9.5;
 const UNK_BACKOFF: f32 = -0.35;
 const USER_OVERRIDE_BONUS: f32 = 6.5;
+const SINGLE_CHAR_MULTI_RUN_OVERRIDE_BONUS: f32 = 1.0;
 const PINNED_BONUS: f32 = 25.0;
 const PHRASE_LENGTH_BONUS_PER_EXTRA_SLOT: f32 = 0.30;
 
@@ -641,7 +642,11 @@ impl SmartMandarinComposer {
                         }
                         if let Some(ov) = user_override {
                             if ov == &text {
-                                bonus += USER_OVERRIDE_BONUS;
+                                if span > 1 || n == 1 {
+                                    bonus += USER_OVERRIDE_BONUS;
+                                } else {
+                                    bonus += SINGLE_CHAR_MULTI_RUN_OVERRIDE_BONUS;
+                                }
                             }
                         }
                         LatticeNode {
@@ -1300,5 +1305,58 @@ mod tests {
         assert_eq!(comp.cursor_slot(), 2);
         let qp = comp.quick_phrase_before_cursor(2).expect("2 syllables precede cursor");
         assert_eq!(qp.1, "茶香");
+    }
+
+    #[test]
+    fn test_viterbi_single_char_override_does_not_split_two_char_phrase() {
+        let q_dian = BopomofoSyllable::from_composed_string("ㄉㄧㄢˋ").absolute_order_string();
+        let q_nao = BopomofoSyllable::from_composed_string("ㄋㄠˇ").absolute_order_string();
+        let q_zai = BopomofoSyllable::from_composed_string("ㄗㄞˋ").absolute_order_string();
+        let q_diannao = format!("{q_dian}{q_nao}");
+
+        let mut unigrams = BTreeMap::new();
+        unigrams.insert(
+            q_dian.clone(),
+            vec![("電".to_string(), -2.8, -0.35), ("店".to_string(), -3.4, -0.35)],
+        );
+        unigrams.insert(q_nao.clone(), vec![("腦".to_string(), -3.6, -0.35)]);
+        unigrams.insert(q_zai.clone(), vec![("在".to_string(), -2.9, -0.35)]);
+        unigrams.insert(q_diannao, vec![("電腦".to_string(), -3.2, -0.25)]);
+
+        let bytes = build_klm_bytes(&KlmBuildInput {
+            version: "test".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        let store = LexiconStore::from_owned_bytes(bytes).unwrap();
+        let mut cache = UserLearningCache::default();
+        cache.overrides.insert(q_dian.clone(), "店".to_string());
+
+        // 1. Standalone 1-syllable (`n == 1`) gets full USER_OVERRIDE_BONUS -> decodes "店".
+        let mut comp = SmartMandarinComposer::default();
+        comp.insert_slot(q_dian.clone(), "ㄉㄧㄢˋ".to_string(), &store, &cache);
+        assert_eq!(comp.full_text(), "店");
+
+        // 2. Multi-syllable 2-char phrase (`n == 2`) stays intact -> decodes "電腦" (NOT "店腦").
+        comp.insert_slot(q_nao, "ㄋㄠˇ".to_string(), &store, &cache);
+        assert_eq!(
+            comp.full_text(),
+            "電腦",
+            "Single-char override must not split a valid 2-char Mandarin phrase"
+        );
+
+        // 3. Multi-syllable non-phrase (`ㄉㄧㄢˋ ㄗㄞˋ`) still prefers overridden "店" -> "店在".
+        comp.clear();
+        comp.insert_slot(q_dian, "ㄉㄧㄢˋ".to_string(), &store, &cache);
+        comp.insert_slot(q_zai, "ㄗㄞˋ".to_string(), &store, &cache);
+        assert_eq!(comp.full_text(), "店在");
     }
 }

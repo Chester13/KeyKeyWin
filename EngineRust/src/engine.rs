@@ -1100,9 +1100,16 @@ impl EngineRuntime {
         }
         // For Hong Kong 5-Stroke (`Generic-stroke5-cin`), also append prefix-matching characters
         // (shortest stroke length first) so typing the first 3–6 strokes surfaces matching chars live.
+        // Gather up to `limit.max(256)` when dynamic frequency is enabled so promoted prefix hits
+        // beyond `limit` (e.g. punctuation auto-commit `limit = 4`) are still promoted before truncation.
+        let stroke_gather_limit = if !has_wc && cfg.use_dynamic_frequency {
+            limit.max(256)
+        } else {
+            limit
+        };
         if !has_wc
             && module_id.eq_ignore_ascii_case("Generic-stroke5-cin")
-            && cands.len() < limit
+            && cands.len() < stroke_gather_limit
             && !eff_pat.is_empty()
         {
             let mut seen: HashSet<String> = cands.iter().cloned().collect();
@@ -1117,19 +1124,19 @@ impl EngineRuntime {
                 for v in vals {
                     if seen.insert(v.clone()) {
                         prefix_hits.push((k.len(), v.clone()));
-                        if prefix_hits.len() >= limit * 2 {
+                        if prefix_hits.len() >= stroke_gather_limit * 2 {
                             break;
                         }
                     }
                 }
-                if prefix_hits.len() >= limit * 2 {
+                if prefix_hits.len() >= stroke_gather_limit * 2 {
                     break;
                 }
             }
             prefix_hits.sort_by_key(|(len, _)| *len);
             for (_, v) in prefix_hits {
                 cands.push(v);
-                if cands.len() >= limit {
+                if cands.len() >= stroke_gather_limit {
                     break;
                 }
             }
@@ -1139,9 +1146,9 @@ impl EngineRuntime {
         {
             cands.retain(|c| win_ffi::is_cp950_encodable(c));
         }
-        if cands.len() > limit {
-            cands.truncate(limit);
-        }
+        // Promote MRU / dynamic-frequency candidates BEFORE truncating to `limit` so auto-commit
+        // queries with small limits (e.g. punctuation auto-commit `limit = 4`) honor promoted #1
+        // choices even when their static table index was `>= 4`.
         if !has_wc && cfg.use_dynamic_frequency && cands.len() > 1 {
             if let Some(ordered) = self
                 .user_cache
@@ -1163,6 +1170,9 @@ impl EngineRuntime {
                 }
                 cands = reordered;
             }
+        }
+        if cands.len() > limit {
+            cands.truncate(limit);
         }
         (cands, has_wc)
     }
@@ -1194,11 +1204,10 @@ impl EngineRuntime {
 
     fn scan_user_cins(&mut self, force: bool) -> bool {
         let mut current_stamps: BTreeMap<PathBuf, (u64, u64)> = BTreeMap::new();
-        let search_dirs = [
-            self.user_dir.join("DataTables").join("Generic"),
-            self.data_dir.join("DataTables").join("Generic"),
-        ];
-        for dir in &search_dirs {
+        let data_gen_dir = self.data_dir.join("DataTables").join("Generic");
+        let user_gen_dir = self.user_dir.join("DataTables").join("Generic");
+        let collect_dir = |dir: &Path, stamps: &mut BTreeMap<PathBuf, (u64, u64)>| -> Vec<PathBuf> {
+            let mut files = Vec::new();
             if let Ok(entries) = fs::read_dir(dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
@@ -1209,23 +1218,39 @@ impl EngineRuntime {
                         .unwrap_or(false)
                     {
                         let stamp = win_ffi::file_write_stamp(&path).unwrap_or((1, 0));
-                        current_stamps.insert(path, stamp);
+                        stamps.insert(path.clone(), stamp);
+                        files.push(path);
                     }
                 }
             }
-        }
+            files.sort();
+            files
+        };
+        let data_files = collect_dir(&data_gen_dir, &mut current_stamps);
+        let user_files = if user_gen_dir == data_gen_dir {
+            Vec::new()
+        } else {
+            collect_dir(&user_gen_dir, &mut current_stamps)
+        };
         if !force && current_stamps == self.user_cin_stamps {
             return false;
         }
         self.user_cins.clear();
-        for path in current_stamps.keys() {
-            // Match PreferencesForm.cs / CinHelper.cs (`"Generic-" + fileName.Replace('.', '-')`)
-            // preserving case and replacing all dots (e.g. `Boshiamy.v2.cin` -> `Generic-Boshiamy-v2-cin`).
-            if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
-                let id = format!("Generic-{}", file_name.replace('.', "-"));
-                if let Ok(tbl) = CinTable::parse_file(&id, path) {
-                    if !tbl.entries.is_empty() {
-                        self.user_cins.insert(id, Arc::new(tbl));
+        // Load `data_dir` tables FIRST and `user_dir` tables SECOND so user `.cin` tables ALWAYS
+        // override same-named system/shared `data_dir` tables regardless of drive letters or casing.
+        for (is_user_tier, files) in [(false, data_files), (true, user_files)] {
+            for path in files {
+                // Match PreferencesForm.cs / CinHelper.cs (`"Generic-" + fileName.Replace('.', '-')`)
+                // preserving case and replacing all dots (e.g. `Boshiamy.v2.cin` -> `Generic-Boshiamy-v2-cin`).
+                if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+                    let id = format!("Generic-{}", file_name.replace('.', "-"));
+                    if let Ok(tbl) = CinTable::parse_file(&id, &path) {
+                        if !tbl.entries.is_empty() {
+                            if is_user_tier {
+                                self.user_cins.retain(|k, _| !k.eq_ignore_ascii_case(&id));
+                            }
+                            self.user_cins.insert(id, Arc::new(tbl));
+                        }
                     }
                 }
             }
@@ -3061,8 +3086,10 @@ impl EngineSession {
                         let global = self.cand_page * self.per_page() + self.cand_highlight;
                         Some(self.apply_candidate_index(rt, global))
                     } else {
-                        self.cand_page = (self.cand_page + 1) % pc;
-                        self.cand_highlight = 0;
+                        if pc > 1 {
+                            self.cand_page = (self.cand_page + 1) % pc;
+                            self.cand_highlight = 0;
+                        }
                         self.state_changed = true;
                         Some(true)
                     }
@@ -3087,8 +3114,9 @@ impl EngineSession {
                     } else if pc == 1 && !is_live && send_first_one_page {
                         let global = self.cand_page * self.per_page() + self.cand_highlight;
                         Some(self.apply_candidate_index(rt, global))
-                    } else if pc == 1 && is_live {
-                        // Lock a multi-candidate live list on Space (like OVIMGeneric) so user can pick 1..0 / Enter.
+                    } else if pc == 1 {
+                        // Lock a multi-candidate live list on Space (like OVIMGeneric) and preserve
+                        // current highlight when already locked on a single-page list.
                         self.lock_generic_live_compose_if_any();
                         self.state_changed = true;
                         Some(true)
@@ -3101,8 +3129,10 @@ impl EngineSession {
                     }
                 }
                 _ => {
-                    self.cand_page = (self.cand_page + 1) % pc;
-                    self.cand_highlight = 0;
+                    if pc > 1 {
+                        self.cand_page = (self.cand_page + 1) % pc;
+                        self.cand_highlight = 0;
+                    }
                     self.state_changed = true;
                     Some(true)
                 }
@@ -3490,8 +3520,12 @@ impl EngineSession {
                     self.state_changed = true;
                     return Some(true);
                 }
-                if !focused && self.cantonese.is_cursor_before_end() {
-                    self.refresh_cantonese_live_candidates(rt, true);
+                if !focused
+                    && (cfg.show_candidate_list_with_space || self.cantonese.is_cursor_before_end())
+                {
+                    if let CandidateState::Cantonese { focused: f, .. } = &mut self.candidates {
+                        *f = true;
+                    }
                     self.state_changed = true;
                     return Some(true);
                 }
@@ -5336,7 +5370,15 @@ impl EngineSession {
             && cin.is_valid_key(ch, cfg.match_one_char, cfg.match_zero_or_more_char)
         {
             let is_wc = Some(ch) == cfg.match_one_char || Some(ch) == cfg.match_zero_or_more_char;
-            if self.generic_keys.len() < cfg.max_radical_length || is_wc {
+            let max_key_cap = if is_wc
+                || self.generic_keys.iter().any(|&k| {
+                    Some(k) == cfg.match_one_char || Some(k) == cfg.match_zero_or_more_char
+                }) {
+                cfg.max_radical_length.saturating_add(2)
+            } else {
+                cfg.max_radical_length
+            };
+            if self.generic_keys.len() < max_key_cap {
                 let stored = if cin.case_sensitive {
                     ch
                 } else {
@@ -8159,6 +8201,131 @@ go 哥
             1,
             "Typing in Generic-cj5-hk-cin must lazily decode only 1 of 2 system .cin tables"
         );
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_wave2a_mru_before_truncate_space_stability_wildcard_cap_and_cin_precedence() {
+        let root = std::env::temp_dir().join(format!("kk_wave2a_engine_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // Intentionally name `z_data` > `a_user` lexicographically to prove `user_dir` overrides
+        // `data_dir` regardless of alphabetical path / drive-letter order (`A-13#3`).
+        let data_dir = root.join("z_data");
+        let user_dir = root.join("a_user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(data_dir.join("DataTables").join("Generic")).unwrap();
+        fs::create_dir_all(user_dir.join("DataTables").join("Generic")).unwrap();
+
+        let mut unigrams = BTreeMap::new();
+        unigrams.insert(
+            "@C:sik".to_string(),
+            vec![("食".to_string(), -1.5, 0.0), ("識".to_string(), -2.0, 0.0)],
+        );
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "2.3.1-wave2a".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+
+        // Shared `data_dir` table defines `ab -> 舊` while `user_dir` overrides `ab -> 壹..柒` (7 entries).
+        fs::write(
+            data_dir.join("DataTables").join("Generic").join("Overlap.cin"),
+            "%gen_inp\n%ename Overlap\n%cname 舊版\n%selkey 123456789\n%keyname begin\na a\nb b\n%keyname end\n%chardef begin\nab 舊\n%chardef end\n",
+        )
+        .unwrap();
+        fs::write(
+            user_dir.join("DataTables").join("Generic").join("Overlap.cin"),
+            "%gen_inp\n%ename Overlap\n%cname 用戶版\n%selkey 123456789\n%max_keystroke 3\n%keyname begin\na a\nb b\n%keyname end\n%chardef begin\nab 壹\nab 貳\nab 參\nab 肆\nab 伍\nab 陸\nab 柒\n%chardef end\n",
+        )
+        .unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>Generic-Overlap-cin</string></dict></plist>",
+        )
+        .unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.Generic-Overlap-cin.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>ComposeWhileTyping</key><string>false</string><key>UseDynamicFrequency</key><string>true</string><key>SendFirstCandidateWithSpaceWithOnePageList</key><string>false</string><key>MatchZeroOrMoreChar</key><string>*</string></dict></plist>",
+        )
+        .unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. A-13#3: `a_user` (`用戶版`) must override `z_data` (`舊版`).
+        assert_eq!(rt.primary_input_method_localized_name(), "用戶版");
+
+        // 2. A-11: On a single-page locked Generic panel (`pc == 1`), moving highlight to index 5 (`陸`)
+        //    and pressing Space must NOT reset `cand_highlight` back to 0.
+        sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'b' as u32, 0, "");
+        let open = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(open.candidate_visible && open.page_count == 1 && open.candidates.len() == 7);
+        for _ in 0..5 {
+            sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        }
+        let after_space = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(
+            after_space.highlighted_candidate_index, 5,
+            "Space on a 1-page locked Generic panel must preserve cand_highlight instead of resetting to 0"
+        );
+        // Commit index 5 (`陸`, static index >= 4) so MRU promotes `陸` to #1!
+        let cm_lu = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_eq!(cm_lu.committed_text, "陸");
+
+        // 3. A-06: Type `ab` then `,` (punctuation auto-commit uses `limit = 4`): must commit MRU #1 `陸` + `，`
+        //    even though `陸` sat at static index 5 >= 4!
+        sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'b' as u32, 0, "");
+        let auto_punct = sess.handle_ov_key(&mut rt, b',' as u32, 0, "");
+        assert_eq!(
+            auto_punct.committed_text, "陸，",
+            "Punctuation auto-commit (limit=4) must promote MRU #1 candidate from static index >= 4 before truncating"
+        );
+
+        // 4. A-13#2: Wildcard buffer is capped at `max_radical_length + 2` (3 + 2 = 5); 6th `*` must beep!
+        for _ in 0..5 {
+            let step = sess.handle_ov_key(&mut rt, b'*' as u32, 0, "");
+            assert!(!step.beep);
+        }
+        let overflow_wc = sess.handle_ov_key(&mut rt, b'*' as u32, 0, "");
+        assert!(overflow_wc.beep, "Wildcard radical buffer must cap growth and beep past max_radical_length + 2");
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 5. A-11: SmartCantonese `UseSpaceAsFirstCandidateSelectionKey=true` + `ShowCandidateListWithSpace=true`
+        //    focuses the live panel on first Space and commits #1 on second Space.
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>UseSpaceAsFirstCandidateSelectionKey</key><string>true</string><key>ShowCandidateListWithSpace</key><string>true</string></dict></plist>",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        assert!(rt.set_primary_input_method("SmartCantonese"));
+        sess.deactivate(&mut rt);
+        sess.activate(&mut rt);
+        for b in b"sik" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let sp1 = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(
+            sp1.committed_text.is_empty() && sp1.candidate_visible && sp1.candidate_in_control,
+            "First Space with ShowCandidateListWithSpace=true must focus live Cantonese panel"
+        );
+        let sp2 = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(sp2.committed_text, "食", "Second Space must commit highlighted Cantonese candidate");
 
         drop(sess);
         drop(rt);

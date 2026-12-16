@@ -534,12 +534,41 @@ int main(int argc, char* argv[]) {
                "C4a: Sibling phrase 台灣 remains untouched after key-based deletion");
     }
 
-    // 13. (C5 & C4c) Transactional ImportFile rollback on corrupt/keyed <database> cache; ExportFile error handling
+    // 13. (C5 & C4c & A-08) Pure read-only GetCount + FILE_ATTRIBUTE_READONLY queries;
+    //     Transactional ImportFile rollback on corrupt/keyed <database> cache; ExportFile error handling
     {
         std::filesystem::path c5Dir = tempUser / "PhraseHelperC5";
         std::filesystem::create_directories(c5Dir, ec);
         std::wstring c5DbPath = (c5Dir / "SmartMandarinUserData.db").wstring();
-        Expect(KeyKeyPhrase_GetCount(c5DbPath.c_str()) == 0, "Initialized C5 test database via winsqlite3");
+        Expect(KeyKeyPhrase_GetCount(c5DbPath.c_str()) == 0 && !std::filesystem::exists(c5DbPath),
+               "A-08: KeyKeyPhrase_GetCount returns 0 on missing DB without creating a file on disk");
+        // Initialize schema via write API before direct SQLite seeding
+        Expect(KeyKeyPhrase_AddOrUpdate(c5DbPath.c_str(), L"\u4F60\u597D", L"\u310B\u3127\u02C7,\u310F\u3120\u02C7") == 1 &&
+               KeyKeyPhrase_DeletePhrase(c5DbPath.c_str(), L"\u4F60\u597D", L"\u310B\u3127\u02C7,\u310F\u3120\u02C7") == 1 &&
+               KeyKeyPhrase_GetCount(c5DbPath.c_str()) == 0,
+               "Initialized C5 test database via write API");
+
+        // A-08: Verify read-only PhraseBridge APIs (GetCount/GetRow/GetExclusionCount/GetExclusionRow/ExportFile)
+        // succeed on a FILE_ATTRIBUTE_READONLY SQLite database without attempting DDL or writes.
+        {
+            std::wstring roDb = (c5Dir / "ReadOnlyPhrase.db").wstring();
+            Expect(KeyKeyPhrase_AddOrUpdate(roDb.c_str(), L"\u9999\u6E2F", L"\u7CB5:hoeng,gong") == 1 &&
+                   KeyKeyPhrase_AddExclusion(roDb.c_str(), L"\u6E2C\u8A66", L"\u3118\u311C\u02CB,\u3115\u02CB") == 1,
+                   "A-08: Seeded ReadOnlyPhrase.db with 1 phrase + 1 exclusion");
+            DWORD origAttr = GetFileAttributesW(roDb.c_str());
+            Expect(origAttr != INVALID_FILE_ATTRIBUTES && SetFileAttributesW(roDb.c_str(), origAttr | FILE_ATTRIBUTE_READONLY) != 0,
+                   "A-08: Marked ReadOnlyPhrase.db FILE_ATTRIBUTE_READONLY");
+            wchar_t pBuf[64] = {}, rBuf[128] = {};
+            std::wstring roExport = (c5Dir / "ro_export.txt").wstring();
+            Expect(KeyKeyPhrase_GetCount(roDb.c_str()) == 1 &&
+                   KeyKeyPhrase_GetRow(roDb.c_str(), 0, pBuf, 64, rBuf, 128) == 1 &&
+                   std::wstring(pBuf) == L"\u9999\u6E2F" &&
+                   KeyKeyPhrase_GetExclusionCount(roDb.c_str()) == 1 &&
+                   KeyKeyPhrase_GetExclusionRow(roDb.c_str(), 0, pBuf, 64, rBuf, 128) == 1 &&
+                   KeyKeyPhrase_ExportFile(roDb.c_str(), roExport.c_str()) == 1,
+                   "A-08: All read-only PhraseBridge queries and ExportFile succeed on FILE_ATTRIBUTE_READONLY DB");
+            SetFileAttributesW(roDb.c_str(), origAttr & ~FILE_ATTRIBUTE_READONLY);
+        }
 
         sqlite3* db = nullptr;
         Expect(sqlite3_open_v2(KeyKeyEngineRuntime::WideToUtf8(c5DbPath).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK && db != nullptr,

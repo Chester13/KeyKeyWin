@@ -1981,11 +1981,18 @@ fn cook_cantonese_and_hk_tables(
                     }
                     (parts[0], parts[1..].to_vec())
                 };
-                if raw_word.is_empty() || syl_tokens.is_empty() || contains_legacy_brand(raw_word) {
+                if raw_word.is_empty()
+                    || syl_tokens.is_empty()
+                    || contains_legacy_brand(raw_word)
+                    || is_private_use_tofu(raw_word)
+                {
                     continue;
                 }
-                let normalized_word = normalize_hk_yuetyam_word(raw_word);
+                let normalized_word = normalize_nfc(&normalize_hk_yuetyam_word(raw_word));
                 let word = normalized_word.as_str();
+                if word.is_empty() || is_private_use_tofu(word) {
+                    continue;
+                }
                 let chars: Vec<char> = word.chars().collect();
                 if chars.len() > 6 || syl_tokens.len() != chars.len() {
                     continue;
@@ -2101,9 +2108,17 @@ fn cook_cantonese_and_hk_tables(
                 if cols.len() < 2 {
                     continue;
                 }
-                let ch = cols[0].trim();
+                let raw_ch = cols[0].trim();
                 let jp = cols[1].trim();
-                if ch.chars().count() != 1 || contains_legacy_brand(ch) {
+                if raw_ch.chars().count() != 1
+                    || contains_legacy_brand(raw_ch)
+                    || is_private_use_tofu(raw_ch)
+                {
+                    continue;
+                }
+                let ch_nfc = normalize_nfc(raw_ch);
+                let ch = ch_nfc.as_str();
+                if ch.chars().count() != 1 || is_private_use_tofu(ch) {
                     continue;
                 }
                 let Some((base, tone_opt)) = split_jyutping_syllable(jp) else {
@@ -2160,9 +2175,17 @@ fn cook_cantonese_and_hk_tables(
                 if cols.len() < 2 {
                     continue;
                 }
-                let word = cols[0].trim();
+                let raw_word = cols[0].trim();
                 let syls: Vec<&str> = cols[1].split_whitespace().collect();
-                if word.is_empty() || contains_legacy_brand(word) {
+                if raw_word.is_empty()
+                    || contains_legacy_brand(raw_word)
+                    || is_private_use_tofu(raw_word)
+                {
+                    continue;
+                }
+                let word_nfc = normalize_nfc(raw_word);
+                let word = word_nfc.as_str();
+                if word.is_empty() || is_private_use_tofu(word) {
                     continue;
                 }
                 let chars: Vec<char> = word.chars().collect();
@@ -2539,6 +2562,7 @@ fn cook_cantonese_and_hk_tables(
     // 5. Build Generic-cj5-hk-cin (`倉頡五代（香港）`, MIT Jackchows/Cangjie5)
     let cj_keynames = build_cangjie_keynames();
     let mut cj5_entries: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut cj5_nfc_maps: HashMap<String, HashMap<String, usize>> = HashMap::new();
     let mut cj5_loaded_from_file = false;
     if let Some(dir) = cantonese_dir {
         let cj5_path = dir.join("Cangjie5_HK.txt");
@@ -2574,13 +2598,12 @@ fn cook_cantonese_and_hk_tables(
                     None
                 };
                 if let Some((code, ch)) = pair {
-                    if contains_legacy_brand(&ch) {
+                    if contains_legacy_brand(&ch) || is_private_use_tofu(&ch) {
                         continue;
                     }
-                    let bucket = cj5_entries.entry(code).or_default();
-                    if !bucket.contains(&ch) {
-                        bucket.push(ch);
-                    }
+                    let bucket = cj5_entries.entry(code.clone()).or_default();
+                    let nfc_pos = cj5_nfc_maps.entry(code).or_default();
+                    push_bucket_dedup_nfc(bucket, nfc_pos, ch);
                 }
             }
             if !cj5_entries.is_empty() {
@@ -2630,6 +2653,7 @@ fn cook_cantonese_and_hk_tables(
 
     // 6. Derive Generic-simplex5-hk-cin (`速成五代（香港）`) from Cangjie 5 HK, sorted by HK frequency
     let mut q5_entries: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut q5_nfc_maps: HashMap<String, HashMap<String, usize>> = HashMap::new();
     for (code, vals) in &cj5_table.entries {
         let b = code.as_bytes();
         let qkey = if b.len() <= 2 {
@@ -2640,11 +2664,13 @@ fn cook_cantonese_and_hk_tables(
             s.push(b[b.len() - 1] as char);
             s
         };
-        let bucket = q5_entries.entry(qkey).or_default();
+        let bucket = q5_entries.entry(qkey.clone()).or_default();
+        let nfc_pos = q5_nfc_maps.entry(qkey).or_default();
         for ch in vals {
-            if !bucket.contains(ch) {
-                bucket.push(ch.clone());
+            if is_private_use_tofu(ch) {
+                continue;
             }
+            push_bucket_dedup_nfc(bucket, nfc_pos, ch.clone());
         }
     }
     for vals in q5_entries.values_mut() {
@@ -2673,6 +2699,7 @@ fn cook_cantonese_and_hk_tables(
 
     // 7. Build Generic-stroke5-cin (`五筆畫`, CC0-1.0 yuetyam/jyutping stroke.txt, canonical `hspnz`)
     let mut stroke_entries: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut stroke_nfc_maps: HashMap<String, HashMap<String, usize>> = HashMap::new();
     let mut stroke_loaded_from_file = false;
     if let Some(dir) = cantonese_dir {
         let st_path = dir.join("stroke.txt");
@@ -2696,13 +2723,12 @@ fn cook_cantonese_and_hk_tables(
                     None
                 };
                 if let Some((code, ch)) = pair {
-                    if contains_legacy_brand(&ch) {
+                    if contains_legacy_brand(&ch) || is_private_use_tofu(&ch) {
                         continue;
                     }
-                    let bucket = stroke_entries.entry(code).or_default();
-                    if !bucket.contains(&ch) {
-                        bucket.push(ch);
-                    }
+                    let bucket = stroke_entries.entry(code.clone()).or_default();
+                    let nfc_pos = stroke_nfc_maps.entry(code).or_default();
+                    push_bucket_dedup_nfc(bucket, nfc_pos, ch);
                 }
             }
             if !stroke_entries.is_empty() {

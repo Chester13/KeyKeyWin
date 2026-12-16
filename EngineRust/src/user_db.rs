@@ -56,6 +56,8 @@ pub struct GenericOrderEntry {
 #[derive(Debug, Clone, Default)]
 pub struct UserLearningCache {
     pub data_version: i64,
+    pub phrase_epoch: i64,
+    pub import_epoch: i64,
     pub unigrams: BTreeMap<String, Vec<(String, f32, f32)>>,
     pub bigrams: HashMap<(String, String, String), f32>,
     pub overrides: HashMap<String, String>,
@@ -69,6 +71,8 @@ pub struct UserLearningCache {
     pub dirty_generic_orders: Vec<(String, String, String, u32, i64)>,
     pub dirty_candidate_freqs: Vec<(String, String, i64, i64)>,
 }
+
+const USER_DB_SCHEMA_VERSION: i64 = 2;
 
 fn sort_generic_order_bucket(list: &mut Vec<GenericOrderEntry>) {
     list.sort_by(|a, b| {
@@ -104,6 +108,43 @@ fn bump_generic_order_in_memory(
     sort_generic_order_bucket(list);
 }
 
+fn read_pragma_user_version(db: &SqliteDb) -> Result<i64, String> {
+    let mut st = db.prepare("PRAGMA user_version")?;
+    if st.step()? == StepResult::Row {
+        Ok(st.col_i64(0))
+    } else {
+        Ok(0)
+    }
+}
+
+fn table_has_column(db: &SqliteDb, table: &str, col: &str) -> Result<bool, String> {
+    let mut st = db.prepare(&format!("PRAGMA table_info(\"{table}\")"))?;
+    while st.step()? == StepResult::Row {
+        if st.col_text(1).eq_ignore_ascii_case(col) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn open_readonly_user_phrase_db(
+    path: &Path,
+    busy_timeout_ms: i32,
+) -> Result<Option<SqliteDb>, String> {
+    if path.as_os_str().is_empty() || path.is_dir() {
+        return Err("invalid user phrase DB path".to_string());
+    }
+    if !path.exists() {
+        return Ok(None);
+    }
+    let path_str = path.to_str().ok_or_else(|| "non-UTF-8 path".to_string())?;
+    let db = SqliteDb::open_readonly(path_str)?;
+    db.busy_timeout(busy_timeout_ms);
+    // Validate SQLite page 1 / sqlite_master without acquiring any write lock (rejects corrupt headers).
+    let _ = db.has_table("user_unigrams")?;
+    Ok(Some(db))
+}
+
 pub fn open_or_init_user_phrase_db(path: &Path, busy_timeout_ms: i32) -> Result<SqliteDb, String> {
     if path.as_os_str().is_empty() || path.is_dir() {
         return Err("invalid user phrase DB path".to_string());
@@ -116,9 +157,15 @@ pub fn open_or_init_user_phrase_db(path: &Path, busy_timeout_ms: i32) -> Result<
     let path_str = path.to_str().ok_or_else(|| "non-UTF-8 path".to_string())?;
     let db = SqliteDb::open_readwrite_create(path_str)?;
     db.busy_timeout(busy_timeout_ms);
-    db.enable_wal_or_fallback();
 
-    // Schema init verifies the file is actually a valid SQLite database (rejects corrupt headers).
+    // PRAGMA user_version parses page 1 (rejecting corrupt non-SQLite headers) and lets
+    // already-initialized databases skip all 11 schema DDLs on hot-path writes.
+    let schema_ver = read_pragma_user_version(&db)?;
+    if schema_ver >= USER_DB_SCHEMA_VERSION {
+        return Ok(db);
+    }
+
+    db.enable_wal_or_fallback();
     db.execute(
         "CREATE TABLE IF NOT EXISTS user_unigrams (qstring TEXT, current TEXT, probability REAL, backoff REAL);",
     )?;
@@ -138,9 +185,11 @@ pub fn open_or_init_user_phrase_db(path: &Path, busy_timeout_ms: i32) -> Result<
         "CREATE TABLE IF NOT EXISTS generic_candidate_order (module_id TEXT NOT NULL, query_key TEXT NOT NULL, candidate TEXT NOT NULL, use_count INTEGER NOT NULL DEFAULT 1, last_seq INTEGER NOT NULL, PRIMARY KEY (module_id, query_key, candidate));",
     )?;
     // Idempotent in-place migration for pre-existing databases created before `use_count` existed.
-    let _ = db.execute(
-        "ALTER TABLE generic_candidate_order ADD COLUMN use_count INTEGER NOT NULL DEFAULT 1;",
-    );
+    if !table_has_column(&db, "generic_candidate_order", "use_count")? {
+        db.execute(
+            "ALTER TABLE generic_candidate_order ADD COLUMN use_count INTEGER NOT NULL DEFAULT 1;",
+        )?;
+    }
     db.execute(
         "CREATE INDEX IF NOT EXISTS generic_candidate_order_lookup ON generic_candidate_order (module_id, query_key, last_seq DESC);",
     )?;
@@ -156,26 +205,52 @@ pub fn open_or_init_user_phrase_db(path: &Path, busy_timeout_ms: i32) -> Result<
     db.execute(
         "CREATE INDEX IF NOT EXISTS user_candidate_freq_lookup ON user_candidate_freq (qstring, use_count DESC, last_seq DESC);",
     )?;
+    db.execute(&format!("PRAGMA user_version = {USER_DB_SCHEMA_VERSION};"))?;
     Ok(db)
 }
 
-pub fn read_data_version(db: &SqliteDb) -> i64 {
-    if let Ok(mut st) = db.prepare("SELECT int_val FROM user_db_meta WHERE key = 'data_version' LIMIT 1") {
-        if let Ok(StepResult::Row) = st.step() {
-            return st.col_i64(0);
+fn read_meta_int(db: &SqliteDb, key: &str) -> i64 {
+    if let Ok(mut st) = db.prepare("SELECT int_val FROM user_db_meta WHERE key = ? LIMIT 1") {
+        if st.bind_text(1, key).is_ok() {
+            if let Ok(StepResult::Row) = st.step() {
+                return st.col_i64(0);
+            }
         }
     }
     0
 }
 
-fn bump_data_version_in_tx(db: &SqliteDb) -> Result<i64, String> {
-    let next = read_data_version(db).saturating_add(1);
-    let mut st = db.prepare(
-        "INSERT OR REPLACE INTO user_db_meta (key, int_val) VALUES ('data_version', ?)",
-    )?;
-    st.bind_i64(1, next)?;
+fn bump_meta_int_in_tx(db: &SqliteDb, key: &str) -> Result<i64, String> {
+    let next = read_meta_int(db, key).saturating_add(1);
+    let mut st = db.prepare("INSERT OR REPLACE INTO user_db_meta (key, int_val) VALUES (?, ?)")?;
+    st.bind_text(1, key)?;
+    st.bind_i64(2, next)?;
     st.step()?;
     Ok(next)
+}
+
+pub fn read_data_version(db: &SqliteDb) -> i64 {
+    read_meta_int(db, "data_version")
+}
+
+fn read_phrase_epoch(db: &SqliteDb) -> i64 {
+    read_meta_int(db, "phrase_epoch")
+}
+
+fn read_import_epoch(db: &SqliteDb) -> i64 {
+    read_meta_int(db, "import_epoch")
+}
+
+fn bump_data_version_in_tx(db: &SqliteDb) -> Result<i64, String> {
+    bump_meta_int_in_tx(db, "data_version")
+}
+
+fn bump_phrase_epoch_in_tx(db: &SqliteDb) -> Result<i64, String> {
+    bump_meta_int_in_tx(db, "phrase_epoch")
+}
+
+fn bump_import_epoch_in_tx(db: &SqliteDb) -> Result<i64, String> {
+    bump_meta_int_in_tx(db, "import_epoch")
 }
 
 pub fn load_user_cache(path: &Path, busy_timeout_ms: i32) -> Result<UserLearningCache, String> {
@@ -194,6 +269,8 @@ pub fn load_user_cache(path: &Path, busy_timeout_ms: i32) -> Result<UserLearning
     let has_meta = db.has_table("user_db_meta")?;
     let mut cache = UserLearningCache {
         data_version: if has_meta { read_data_version(&db) } else { 0 },
+        phrase_epoch: if has_meta { read_phrase_epoch(&db) } else { 0 },
+        import_epoch: if has_meta { read_import_epoch(&db) } else { 0 },
         ..Default::default()
     };
 
@@ -305,6 +382,78 @@ pub fn load_user_cache(path: &Path, busy_timeout_ms: i32) -> Result<UserLearning
     Ok(cache)
 }
 
+/// Reloads `SmartMandarinUserData.db` into `cache` without dropping unflushed dirty queues:
+/// - Routine sibling-window clicks (`data_version` changed, `phrase_epoch` & `import_epoch` unchanged)
+///   preserve all 4 dirty queues (`dirty_bigrams`, `dirty_overrides`, `dirty_generic_orders`,
+///   `dirty_candidate_freqs`).
+/// - External PhraseBridge phrase/exclusion edits (`phrase_epoch` changed, `import_epoch` unchanged)
+///   discard stale pre-edit Mandarin `dirty_bigrams`/`dirty_overrides` while keeping additive click deltas.
+/// - Full `<database>` backup restores (`import_epoch` changed) discard all stale pre-import dirty deltas.
+/// - If `load_user_cache` fails transiently (e.g. `SQLITE_BUSY`), `cache` (including `data_version`)
+///   remains untouched so the next poll retries without skipping remote epochs.
+fn reload_cache_preserving_dirty(
+    path: &Path,
+    busy_timeout_ms: i32,
+    cache: &mut UserLearningCache,
+) -> bool {
+    let Ok(mut fresh) = load_user_cache(path, busy_timeout_ms) else {
+        return false;
+    };
+    let import_changed = fresh.import_epoch != cache.import_epoch;
+    let phrase_changed = import_changed || fresh.phrase_epoch != cache.phrase_epoch;
+
+    let dirty_bigrams = std::mem::take(&mut cache.dirty_bigrams);
+    let dirty_overrides = std::mem::take(&mut cache.dirty_overrides);
+    let dirty_generic_orders = std::mem::take(&mut cache.dirty_generic_orders);
+    let dirty_candidate_freqs = std::mem::take(&mut cache.dirty_candidate_freqs);
+
+    if !phrase_changed {
+        for (prev, cq, curr, prob) in dirty_bigrams {
+            fresh
+                .bigrams
+                .insert((prev.clone(), cq.clone(), curr.clone()), prob);
+            fresh.dirty_bigrams.push((prev, cq, curr, prob));
+        }
+        for (q, curr) in dirty_overrides {
+            if !fresh.candidate_freqs.contains_key(&q) {
+                fresh.overrides.insert(q.clone(), curr.clone());
+                fresh.dirty_overrides.push((q, curr));
+            }
+        }
+    }
+    if !import_changed {
+        for (mid, qk, cand, gdelta, gseq) in dirty_generic_orders {
+            fresh.generic_next_seq = fresh.generic_next_seq.max(gseq.saturating_add(1));
+            bump_generic_order_in_memory(&mut fresh, &mid, &qk, &cand, gdelta, gseq);
+            fresh
+                .dirty_generic_orders
+                .push((mid, qk, cand, gdelta, gseq));
+        }
+        let mut touched_freq_qs: HashSet<String> = HashSet::new();
+        for (q, cand, fdelta, fseq) in dirty_candidate_freqs {
+            fresh.freq_next_seq = fresh.freq_next_seq.max(fseq.saturating_add(1));
+            {
+                let entry = fresh
+                    .candidate_freqs
+                    .entry(q.clone())
+                    .or_default()
+                    .entry(cand.clone())
+                    .or_insert((0, 0));
+                entry.0 = entry.0.saturating_add(fdelta.max(1));
+                entry.1 = entry.1.max(fseq);
+            }
+            touched_freq_qs.insert(q.clone());
+            fresh.dirty_candidate_freqs.push((q, cand, fdelta, fseq));
+        }
+        for tq in touched_freq_qs {
+            recompute_top_override_for_qstring(&mut fresh, &tq);
+        }
+    }
+
+    *cache = fresh;
+    true
+}
+
 /// Records a Generic `.cin` candidate selection so "Put recently chosen candidates in front"
 /// moves `candidate` to index 0 for `(module_id, query_key)` immediately in-memory and across
 /// processes via WAL `SmartMandarinUserData.db` + `data_version` epoch sync.
@@ -323,10 +472,12 @@ pub fn record_generic_candidate_choice(
     cache.generic_next_seq = seq.saturating_add(1);
     bump_generic_order_in_memory(cache, module_id, query_key, candidate, 1, seq);
 
-    let persist = (|| -> Result<(i64, i64, i64), String> {
+    let persist = (|| -> Result<(i64, i64, i64, i64, i64), String> {
         let db = open_or_init_user_phrase_db(path, 200)?;
         db.execute("BEGIN IMMEDIATE")?;
         let prev_disk_ver = read_data_version(&db);
+        let prev_phrase_ep = read_phrase_epoch(&db);
+        let prev_import_ep = read_import_epoch(&db);
         let res = (|| -> Result<(i64, i64), String> {
             let mut max_st =
                 db.prepare("SELECT COALESCE(MAX(last_seq), 0) FROM generic_candidate_order")?;
@@ -369,7 +520,7 @@ pub fn record_generic_candidate_choice(
         match res {
             Ok((new_ver, effective_seq)) => {
                 db.execute("COMMIT")?;
-                Ok((prev_disk_ver, new_ver, effective_seq))
+                Ok((prev_disk_ver, prev_phrase_ep, prev_import_ep, new_ver, effective_seq))
             }
             Err(e) => {
                 let _ = db.execute("ROLLBACK");
@@ -379,16 +530,18 @@ pub fn record_generic_candidate_choice(
     })();
 
     match persist {
-        Ok((prev_disk_ver, new_ver, effective_seq)) => {
+        Ok((prev_disk_ver, prev_phrase_ep, prev_import_ep, new_ver, effective_seq)) => {
             cache.dirty_generic_orders.clear();
-            if prev_disk_ver != cache.data_version {
-                if let Ok(fresh) = load_user_cache(path, 200) {
-                    *cache = fresh;
-                    return;
-                }
+            cache.generic_next_seq = cache.generic_next_seq.max(effective_seq.saturating_add(1));
+            if prev_disk_ver != cache.data_version
+                || prev_phrase_ep != cache.phrase_epoch
+                || prev_import_ep != cache.import_epoch
+            {
+                // If reload fails transiently, intentionally keep old `data_version` so the next poll retries.
+                let _ = reload_cache_preserving_dirty(path, 200, cache);
+                return;
             }
             cache.data_version = new_ver;
-            cache.generic_next_seq = effective_seq.saturating_add(1);
         }
         Err(_) => {
             cache.dirty_generic_orders.push((
@@ -448,10 +601,12 @@ pub fn record_cantonese_candidate_choice(
     }
     recompute_top_override_for_qstring(cache, qstring);
 
-    let persist = (|| -> Result<(i64, i64, i64), String> {
+    let persist = (|| -> Result<(i64, i64, i64, i64, i64), String> {
         let db = open_or_init_user_phrase_db(path, 200)?;
         db.execute("BEGIN IMMEDIATE")?;
         let prev_disk_ver = read_data_version(&db);
+        let prev_phrase_ep = read_phrase_epoch(&db);
+        let prev_import_ep = read_import_epoch(&db);
         let res = (|| -> Result<(i64, i64), String> {
             let mut max_st =
                 db.prepare("SELECT COALESCE(MAX(last_seq), 0) FROM user_candidate_freq")?;
@@ -501,7 +656,7 @@ pub fn record_cantonese_candidate_choice(
         match res {
             Ok((new_ver, effective_seq)) => {
                 db.execute("COMMIT")?;
-                Ok((prev_disk_ver, new_ver, effective_seq))
+                Ok((prev_disk_ver, prev_phrase_ep, prev_import_ep, new_ver, effective_seq))
             }
             Err(e) => {
                 let _ = db.execute("ROLLBACK");
@@ -511,37 +666,17 @@ pub fn record_cantonese_candidate_choice(
     })();
 
     match persist {
-        Ok((prev_disk_ver, new_ver, effective_seq)) => {
+        Ok((prev_disk_ver, prev_phrase_ep, prev_import_ep, new_ver, effective_seq)) => {
             cache.dirty_candidate_freqs.clear();
-            if prev_disk_ver != cache.data_version {
-                if let Ok(mut fresh) = load_user_cache(path, 200) {
-                    // Retain unflushed bigrams/overrides/generic orders that this transaction did not write.
-                    for (prev, cq, curr, prob) in std::mem::take(&mut cache.dirty_bigrams) {
-                        fresh
-                            .bigrams
-                            .insert((prev.clone(), cq.clone(), curr.clone()), prob);
-                        fresh.dirty_bigrams.push((prev, cq, curr, prob));
-                    }
-                    for (q, curr) in std::mem::take(&mut cache.dirty_overrides) {
-                        if !fresh.candidate_freqs.contains_key(&q) {
-                            fresh.overrides.insert(q.clone(), curr.clone());
-                            fresh.dirty_overrides.push((q, curr));
-                        }
-                    }
-                    for (mid, qk, cand, gdelta, gseq) in
-                        std::mem::take(&mut cache.dirty_generic_orders)
-                    {
-                        bump_generic_order_in_memory(&mut fresh, &mid, &qk, &cand, gdelta, gseq);
-                        fresh
-                            .dirty_generic_orders
-                            .push((mid, qk, cand, gdelta, gseq));
-                    }
-                    *cache = fresh;
-                    return;
-                }
+            cache.freq_next_seq = cache.freq_next_seq.max(effective_seq.saturating_add(1));
+            if prev_disk_ver != cache.data_version
+                || prev_phrase_ep != cache.phrase_epoch
+                || prev_import_ep != cache.import_epoch
+            {
+                let _ = reload_cache_preserving_dirty(path, 200, cache);
+                return;
             }
             cache.data_version = new_ver;
-            cache.freq_next_seq = effective_seq.saturating_add(1);
         }
         Err(_) => {
             cache.dirty_candidate_freqs.push((
@@ -587,10 +722,73 @@ fn sync_top_overrides_for_qstrings_in_tx(
     Ok(())
 }
 
-/// Epoch-aware flush (resolves `DEF-002`):
-/// If another process (e.g. `KeyKeyPreferences.exe` importing a backup) bumped `data_version`,
-/// discard stale pre-import dirty deltas while safely replaying additive `dirty_candidate_freqs`
-/// deltas, then reload the merged state.
+fn flush_additive_deltas_in_tx(db: &SqliteDb, cache: &UserLearningCache) -> Result<(), String> {
+    if !cache.dirty_generic_orders.is_empty() {
+        let mut max_st =
+            db.prepare("SELECT COALESCE(MAX(last_seq), 0) FROM generic_candidate_order")?;
+        let mut disk_max = if max_st.step()? == StepResult::Row {
+            max_st.col_i64(0)
+        } else {
+            0
+        };
+        drop(max_st);
+        let mut ins_go = db.prepare(
+            "INSERT INTO generic_candidate_order (module_id, query_key, candidate, use_count, last_seq) VALUES (?, ?, ?, ?, ?) \
+             ON CONFLICT(module_id, query_key, candidate) DO UPDATE SET \
+             use_count = use_count + excluded.use_count, \
+             last_seq = MAX(last_seq, excluded.last_seq)",
+        )?;
+        for (mid, qk, cand, delta, seq) in &cache.dirty_generic_orders {
+            let effective_seq = (*seq).max(disk_max.saturating_add(1));
+            disk_max = effective_seq;
+            ins_go.reset();
+            ins_go.bind_text(1, mid)?;
+            ins_go.bind_text(2, qk)?;
+            ins_go.bind_text(3, cand)?;
+            ins_go.bind_i64(4, (*delta).max(1) as i64)?;
+            ins_go.bind_i64(5, effective_seq)?;
+            ins_go.step()?;
+        }
+    }
+    if !cache.dirty_candidate_freqs.is_empty() {
+        let mut max_st = db.prepare("SELECT COALESCE(MAX(last_seq), 0) FROM user_candidate_freq")?;
+        let mut disk_max = if max_st.step()? == StepResult::Row {
+            max_st.col_i64(0)
+        } else {
+            0
+        };
+        drop(max_st);
+        let mut upsert = db.prepare(
+            "INSERT INTO user_candidate_freq (qstring, candidate, use_count, last_seq) VALUES (?, ?, ?, ?) \
+             ON CONFLICT(qstring, candidate) DO UPDATE SET \
+             use_count = use_count + excluded.use_count, \
+             last_seq = MAX(last_seq, excluded.last_seq)",
+        )?;
+        let mut touched_qs: HashSet<String> = HashSet::new();
+        for (q, cand, delta, seq) in &cache.dirty_candidate_freqs {
+            let effective_seq = (*seq).max(disk_max.saturating_add(1));
+            disk_max = effective_seq;
+            upsert.reset();
+            upsert.bind_text(1, q)?;
+            upsert.bind_text(2, cand)?;
+            upsert.bind_i64(3, (*delta).max(1))?;
+            upsert.bind_i64(4, effective_seq)?;
+            upsert.step()?;
+            touched_qs.insert(q.clone());
+        }
+        drop(upsert);
+        sync_top_overrides_for_qstrings_in_tx(db, &touched_qs)?;
+    }
+    Ok(())
+}
+
+/// 3-tier epoch-aware flush (resolves `DEF-002` + `A-02`):
+/// - Full `<database>` restore (`import_epoch` changed): discard all stale pre-import dirty queues and reload.
+/// - External PhraseBridge edit (`phrase_epoch` changed): discard stale pre-edit Mandarin `dirty_bigrams`/
+///   `dirty_overrides`, replay additive click deltas (`dirty_generic_orders`, `dirty_candidate_freqs`),
+///   clear committed queues immediately after `COMMIT`, and reload.
+/// - Routine sibling-window clicks (`data_version` changed only) or matching epoch: flush ALL 4 dirty queues,
+///   clear them immediately after `COMMIT`, and reload merged state if `disk_ver != cache.data_version`.
 pub fn flush_or_reload_user_cache(path: &Path, cache: &mut UserLearningCache) -> Result<(), String> {
     if cache.dirty_bigrams.is_empty()
         && cache.dirty_overrides.is_empty()
@@ -603,67 +801,24 @@ pub fn flush_or_reload_user_cache(path: &Path, cache: &mut UserLearningCache) ->
     db.execute("BEGIN IMMEDIATE")?;
 
     let disk_ver = read_data_version(&db);
-    if disk_ver != cache.data_version {
-        if !cache.dirty_candidate_freqs.is_empty() || !cache.dirty_generic_orders.is_empty() {
+    let disk_phrase_ep = read_phrase_epoch(&db);
+    let disk_import_ep = read_import_epoch(&db);
+
+    if disk_import_ep != cache.import_epoch {
+        let _ = db.execute("ROLLBACK");
+        drop(db);
+        cache.dirty_bigrams.clear();
+        cache.dirty_overrides.clear();
+        cache.dirty_generic_orders.clear();
+        cache.dirty_candidate_freqs.clear();
+        let _ = reload_cache_preserving_dirty(path, 200, cache);
+        return Ok(());
+    }
+
+    if disk_phrase_ep != cache.phrase_epoch {
+        if !cache.dirty_generic_orders.is_empty() || !cache.dirty_candidate_freqs.is_empty() {
             let replay = (|| -> Result<(), String> {
-                if !cache.dirty_generic_orders.is_empty() {
-                    let mut max_st = db.prepare(
-                        "SELECT COALESCE(MAX(last_seq), 0) FROM generic_candidate_order",
-                    )?;
-                    let mut disk_max = if max_st.step()? == StepResult::Row {
-                        max_st.col_i64(0)
-                    } else {
-                        0
-                    };
-                    drop(max_st);
-                    let mut ins_go = db.prepare(
-                        "INSERT INTO generic_candidate_order (module_id, query_key, candidate, use_count, last_seq) VALUES (?, ?, ?, ?, ?) \
-                         ON CONFLICT(module_id, query_key, candidate) DO UPDATE SET \
-                         use_count = use_count + excluded.use_count, \
-                         last_seq = MAX(last_seq, excluded.last_seq)",
-                    )?;
-                    for (mid, qk, cand, delta, seq) in &cache.dirty_generic_orders {
-                        let effective_seq = (*seq).max(disk_max.saturating_add(1));
-                        disk_max = effective_seq;
-                        ins_go.reset();
-                        ins_go.bind_text(1, mid)?;
-                        ins_go.bind_text(2, qk)?;
-                        ins_go.bind_text(3, cand)?;
-                        ins_go.bind_i64(4, (*delta).max(1) as i64)?;
-                        ins_go.bind_i64(5, effective_seq)?;
-                        ins_go.step()?;
-                    }
-                }
-                if !cache.dirty_candidate_freqs.is_empty() {
-                    let mut max_st =
-                        db.prepare("SELECT COALESCE(MAX(last_seq), 0) FROM user_candidate_freq")?;
-                    let mut disk_max = if max_st.step()? == StepResult::Row {
-                        max_st.col_i64(0)
-                    } else {
-                        0
-                    };
-                    drop(max_st);
-                    let mut upsert = db.prepare(
-                        "INSERT INTO user_candidate_freq (qstring, candidate, use_count, last_seq) VALUES (?, ?, ?, ?) \
-                         ON CONFLICT(qstring, candidate) DO UPDATE SET \
-                         use_count = use_count + excluded.use_count, \
-                         last_seq = MAX(last_seq, excluded.last_seq)",
-                    )?;
-                    let mut touched_qs: HashSet<String> = HashSet::new();
-                    for (q, cand, delta, seq) in &cache.dirty_candidate_freqs {
-                        let effective_seq = (*seq).max(disk_max.saturating_add(1));
-                        disk_max = effective_seq;
-                        upsert.reset();
-                        upsert.bind_text(1, q)?;
-                        upsert.bind_text(2, cand)?;
-                        upsert.bind_i64(3, (*delta).max(1))?;
-                        upsert.bind_i64(4, effective_seq)?;
-                        upsert.step()?;
-                        touched_qs.insert(q.clone());
-                    }
-                    drop(upsert);
-                    sync_top_overrides_for_qstrings_in_tx(&db, &touched_qs)?;
-                }
+                flush_additive_deltas_in_tx(&db, cache)?;
                 bump_data_version_in_tx(&db)?;
                 Ok(())
             })();
@@ -671,7 +826,12 @@ pub fn flush_or_reload_user_cache(path: &Path, cache: &mut UserLearningCache) ->
                 Ok(()) => {
                     db.execute("COMMIT")?;
                     drop(db);
-                    *cache = load_user_cache(path, 200)?;
+                    // Clear immediately after COMMIT so a transient reload error can never double-count increments.
+                    cache.dirty_bigrams.clear();
+                    cache.dirty_overrides.clear();
+                    cache.dirty_generic_orders.clear();
+                    cache.dirty_candidate_freqs.clear();
+                    let _ = reload_cache_preserving_dirty(path, 200, cache);
                     return Ok(());
                 }
                 Err(e) => {
@@ -682,7 +842,9 @@ pub fn flush_or_reload_user_cache(path: &Path, cache: &mut UserLearningCache) ->
         }
         let _ = db.execute("ROLLBACK");
         drop(db);
-        *cache = load_user_cache(path, 200)?;
+        cache.dirty_bigrams.clear();
+        cache.dirty_overrides.clear();
+        let _ = reload_cache_preserving_dirty(path, 200, cache);
         return Ok(());
     }
 
@@ -726,74 +888,24 @@ pub fn flush_or_reload_user_cache(path: &Path, cache: &mut UserLearningCache) ->
                 ins_ov.step()?;
             }
         }
-        if !cache.dirty_generic_orders.is_empty() {
-            let mut max_st =
-                db.prepare("SELECT COALESCE(MAX(last_seq), 0) FROM generic_candidate_order")?;
-            let mut disk_max = if max_st.step()? == StepResult::Row {
-                max_st.col_i64(0)
-            } else {
-                0
-            };
-            drop(max_st);
-            let mut ins_go = db.prepare(
-                "INSERT INTO generic_candidate_order (module_id, query_key, candidate, use_count, last_seq) VALUES (?, ?, ?, ?, ?) \
-                 ON CONFLICT(module_id, query_key, candidate) DO UPDATE SET \
-                 use_count = use_count + excluded.use_count, \
-                 last_seq = MAX(last_seq, excluded.last_seq)",
-            )?;
-            for (mid, qk, cand, delta, seq) in &cache.dirty_generic_orders {
-                let effective_seq = (*seq).max(disk_max.saturating_add(1));
-                disk_max = effective_seq;
-                ins_go.reset();
-                ins_go.bind_text(1, mid)?;
-                ins_go.bind_text(2, qk)?;
-                ins_go.bind_text(3, cand)?;
-                ins_go.bind_i64(4, (*delta).max(1) as i64)?;
-                ins_go.bind_i64(5, effective_seq)?;
-                ins_go.step()?;
-            }
-        }
-        if !cache.dirty_candidate_freqs.is_empty() {
-            let mut max_st =
-                db.prepare("SELECT COALESCE(MAX(last_seq), 0) FROM user_candidate_freq")?;
-            let mut disk_max = if max_st.step()? == StepResult::Row {
-                max_st.col_i64(0)
-            } else {
-                0
-            };
-            drop(max_st);
-            let mut upsert = db.prepare(
-                "INSERT INTO user_candidate_freq (qstring, candidate, use_count, last_seq) VALUES (?, ?, ?, ?) \
-                 ON CONFLICT(qstring, candidate) DO UPDATE SET \
-                 use_count = use_count + excluded.use_count, \
-                 last_seq = MAX(last_seq, excluded.last_seq)",
-            )?;
-            let mut touched_qs: HashSet<String> = HashSet::new();
-            for (q, cand, delta, seq) in &cache.dirty_candidate_freqs {
-                let effective_seq = (*seq).max(disk_max.saturating_add(1));
-                disk_max = effective_seq;
-                upsert.reset();
-                upsert.bind_text(1, q)?;
-                upsert.bind_text(2, cand)?;
-                upsert.bind_i64(3, (*delta).max(1))?;
-                upsert.bind_i64(4, effective_seq)?;
-                upsert.step()?;
-                touched_qs.insert(q.clone());
-            }
-            drop(upsert);
-            sync_top_overrides_for_qstrings_in_tx(&db, &touched_qs)?;
-        }
+        flush_additive_deltas_in_tx(&db, cache)?;
         bump_data_version_in_tx(&db)
     })();
 
     match apply {
         Ok(new_ver) => {
             db.execute("COMMIT")?;
-            cache.data_version = new_ver;
+            drop(db);
+            // Clear immediately after COMMIT so committed deltas are never replayed twice.
             cache.dirty_bigrams.clear();
             cache.dirty_overrides.clear();
             cache.dirty_generic_orders.clear();
             cache.dirty_candidate_freqs.clear();
+            if disk_ver != cache.data_version {
+                let _ = reload_cache_preserving_dirty(path, 200, cache);
+            } else {
+                cache.data_version = new_ver;
+            }
             Ok(())
         }
         Err(e) => {
@@ -815,15 +927,16 @@ pub fn check_and_reload_user_cache_if_stale(path: &Path, cache: &mut UserLearnin
     };
     db.busy_timeout(200);
     let disk_ver = read_data_version(&db);
-    if disk_ver == cache.data_version {
+    let disk_phrase_ep = read_phrase_epoch(&db);
+    let disk_import_ep = read_import_epoch(&db);
+    if disk_ver == cache.data_version
+        && disk_phrase_ep == cache.phrase_epoch
+        && disk_import_ep == cache.import_epoch
+    {
         return false;
     }
     drop(db);
-    if let Ok(fresh) = load_user_cache(path, 200) {
-        *cache = fresh;
-        return true;
-    }
-    false
+    reload_cache_preserving_dirty(path, 200, cache)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -851,11 +964,13 @@ pub fn add_user_unigram_inline(
         return InlinePhraseSaveResult::DbError;
     }
     let prev_disk_ver = read_data_version(&db);
+    let prev_phrase_ep = read_phrase_epoch(&db);
+    let prev_import_ep = read_import_epoch(&db);
     enum TxErr {
         Exists,
         Sql,
     }
-    let res = (|| -> Result<i64, TxErr> {
+    let res = (|| -> Result<(i64, i64), TxErr> {
         let mut chk = db
             .prepare("SELECT 1 FROM user_unigrams WHERE qstring = ? AND current = ? LIMIT 1")
             .map_err(|_| TxErr::Sql)?;
@@ -878,27 +993,53 @@ pub fn add_user_unigram_inline(
         unex.bind_text(1, qstring).map_err(|_| TxErr::Sql)?;
         unex.bind_text(2, phrase).map_err(|_| TxErr::Sql)?;
         unex.step().map_err(|_| TxErr::Sql)?;
-        bump_data_version_in_tx(&db).map_err(|_| TxErr::Sql)
+        let mut clr_ov = db
+            .prepare("DELETE FROM user_candidate_override_cache WHERE qstring = ? AND current != ?")
+            .map_err(|_| TxErr::Sql)?;
+        clr_ov.bind_text(1, qstring).map_err(|_| TxErr::Sql)?;
+        clr_ov.bind_text(2, phrase).map_err(|_| TxErr::Sql)?;
+        clr_ov.step().map_err(|_| TxErr::Sql)?;
+        let new_ver = bump_data_version_in_tx(&db).map_err(|_| TxErr::Sql)?;
+        let new_phrase_ep = bump_phrase_epoch_in_tx(&db).map_err(|_| TxErr::Sql)?;
+        Ok((new_ver, new_phrase_ep))
     })();
     match res {
-        Ok(new_ver) => {
+        Ok((new_ver, new_phrase_ep)) => {
             if db.execute("COMMIT").is_ok() {
                 drop(db);
-                if prev_disk_ver != cache.data_version {
-                    if let Ok(fresh) = load_user_cache(path, 200) {
-                        *cache = fresh;
-                        return InlinePhraseSaveResult::Added;
-                    }
-                }
-                cache.data_version = new_ver;
                 cache
                     .exclusions
                     .remove(&(qstring.to_string(), phrase.to_string()));
+                if cache
+                    .overrides
+                    .get(qstring)
+                    .map(|s| s != phrase)
+                    .unwrap_or(false)
+                {
+                    cache.overrides.remove(qstring);
+                }
+                cache
+                    .dirty_overrides
+                    .retain(|(q, cur)| !(q == qstring && cur != phrase));
                 cache
                     .unigrams
                     .entry(qstring.to_string())
                     .or_default()
                     .push((phrase.to_string(), -0.001, 0.0));
+                let remote_changed = prev_disk_ver != cache.data_version
+                    || prev_phrase_ep != cache.phrase_epoch
+                    || prev_import_ep != cache.import_epoch;
+                if prev_phrase_ep == cache.phrase_epoch {
+                    // Recognize our own local `phrase_epoch` bump before reloading so sibling routine
+                    // clicks do not make `reload_cache_preserving_dirty` misclassify our commit as an
+                    // external phrase edit and drop unrelated unflushed Mandarin dirty queues.
+                    cache.phrase_epoch = new_phrase_ep;
+                }
+                if remote_changed {
+                    let _ = reload_cache_preserving_dirty(path, 200, cache);
+                    return InlinePhraseSaveResult::Added;
+                }
+                cache.data_version = new_ver;
                 return InlinePhraseSaveResult::Added;
             }
             let _ = db.execute("ROLLBACK");
@@ -906,11 +1047,12 @@ pub fn add_user_unigram_inline(
         }
         Err(TxErr::Exists) => {
             let _ = db.execute("ROLLBACK");
-            if prev_disk_ver != cache.data_version {
+            if prev_disk_ver != cache.data_version
+                || prev_phrase_ep != cache.phrase_epoch
+                || prev_import_ep != cache.import_epoch
+            {
                 drop(db);
-                if let Ok(fresh) = load_user_cache(path, 200) {
-                    *cache = fresh;
-                }
+                let _ = reload_cache_preserving_dirty(path, 200, cache);
             }
             InlinePhraseSaveResult::AlreadyExists
         }
@@ -992,7 +1134,9 @@ pub fn forget_or_exclude_smart_candidate(
         return false;
     }
     let prev_disk_ver = read_data_version(&db);
-    let res = (|| -> Result<i64, String> {
+    let prev_phrase_ep = read_phrase_epoch(&db);
+    let prev_import_ep = read_import_epoch(&db);
+    let res = (|| -> Result<(i64, i64), String> {
         {
             let mut st =
                 db.prepare("DELETE FROM user_unigrams WHERE qstring = ? AND current = ?")?;
@@ -1055,17 +1199,25 @@ pub fn forget_or_exclude_smart_candidate(
             ins.bind_text(2, phrase)?;
             ins.step()?;
         }
-        bump_data_version_in_tx(&db)
+        let new_ver = bump_data_version_in_tx(&db)?;
+        let new_phrase_ep = bump_phrase_epoch_in_tx(&db)?;
+        Ok((new_ver, new_phrase_ep))
     })();
 
     match res {
-        Ok(new_ver) if db.execute("COMMIT").is_ok() => {
+        Ok((new_ver, new_phrase_ep)) if db.execute("COMMIT").is_ok() => {
             drop(db);
-            if prev_disk_ver != cache.data_version {
-                if let Ok(fresh) = load_user_cache(path, 200) {
-                    *cache = fresh;
-                    return true;
-                }
+            let remote_changed = prev_disk_ver != cache.data_version
+                || prev_phrase_ep != cache.phrase_epoch
+                || prev_import_ep != cache.import_epoch;
+            if prev_phrase_ep == cache.phrase_epoch {
+                // Recognize our own local `phrase_epoch` bump before reloading so sibling routine
+                // clicks do not drop unrelated unflushed Mandarin dirty queues.
+                cache.phrase_epoch = new_phrase_ep;
+            }
+            if remote_changed {
+                let _ = reload_cache_preserving_dirty(path, 200, cache);
+                return true;
             }
             cache.data_version = new_ver;
             true
@@ -1107,6 +1259,8 @@ pub fn remove_generic_candidate_order(
         return false;
     }
     let prev_disk_ver = read_data_version(&db);
+    let prev_phrase_ep = read_phrase_epoch(&db);
+    let prev_import_ep = read_import_epoch(&db);
     let res = (|| -> Result<i64, String> {
         let mut del = db.prepare(
             "DELETE FROM generic_candidate_order WHERE module_id = ? AND query_key = ? AND candidate = ?",
@@ -1121,11 +1275,12 @@ pub fn remove_generic_candidate_order(
     match res {
         Ok(new_ver) if db.execute("COMMIT").is_ok() => {
             drop(db);
-            if prev_disk_ver != cache.data_version {
-                if let Ok(fresh) = load_user_cache(path, 200) {
-                    *cache = fresh;
-                    return true;
-                }
+            if prev_disk_ver != cache.data_version
+                || prev_phrase_ep != cache.phrase_epoch
+                || prev_import_ep != cache.import_epoch
+            {
+                let _ = reload_cache_preserving_dirty(path, 200, cache);
+                return true;
             }
             cache.data_version = new_ver;
             true
@@ -1142,9 +1297,16 @@ pub fn remove_generic_candidate_order(
 // ---------------------------------------------------------------------------
 
 pub fn phrase_get_count(user_db_path: &Path) -> i32 {
-    let Ok(db) = open_or_init_user_phrase_db(user_db_path, 1000) else {
-        return -1;
+    let db = match open_readonly_user_phrase_db(user_db_path, 1000) {
+        Ok(Some(db)) => db,
+        Ok(None) => return 0,
+        Err(_) => return -1,
     };
+    match db.has_table("user_unigrams") {
+        Ok(true) => {}
+        Ok(false) => return 0,
+        Err(_) => return -1,
+    }
     let Ok(mut st) = db.prepare("SELECT COUNT(*) FROM user_unigrams") else {
         return -1;
     };
@@ -1158,7 +1320,10 @@ pub fn phrase_get_row(user_db_path: &Path, row_index: i32) -> Option<(String, St
     if row_index < 0 {
         return None;
     }
-    let db = open_or_init_user_phrase_db(user_db_path, 1000).ok()?;
+    let db = open_readonly_user_phrase_db(user_db_path, 1000).ok()??;
+    if !db.has_table("user_unigrams").ok()? {
+        return None;
+    }
     let mut st = db
         .prepare("SELECT qstring, current FROM user_unigrams ORDER BY rowid ASC LIMIT 1 OFFSET ?")
         .ok()?;
@@ -1355,7 +1520,16 @@ pub fn phrase_add_or_update(user_db_path: &Path, phrase: &str, bpmf_reading: &st
             unex.bind_text(2, phrase)?;
             unex.step()?;
         }
+        {
+            let mut clr_ov = db.prepare(
+                "DELETE FROM user_candidate_override_cache WHERE qstring = ? AND current != ?",
+            )?;
+            clr_ov.bind_text(1, &qstring)?;
+            clr_ov.bind_text(2, phrase)?;
+            clr_ov.step()?;
+        }
         bump_data_version_in_tx(&db)?;
+        bump_phrase_epoch_in_tx(&db)?;
         Ok(())
     })();
     if ok.is_ok() && db.execute("COMMIT").is_ok() {
@@ -1392,6 +1566,7 @@ pub fn phrase_delete_row(user_db_path: &Path, row_index: i32) -> bool {
         let changed = db.changes() > 0;
         if changed {
             bump_data_version_in_tx(&db)?;
+            bump_phrase_epoch_in_tx(&db)?;
         }
         Ok(changed)
     })();
@@ -1425,6 +1600,7 @@ pub fn phrase_delete_exact(user_db_path: &Path, phrase: &str, bpmf_reading: &str
         let changed = db.changes() > 0;
         if changed {
             bump_data_version_in_tx(&db)?;
+            bump_phrase_epoch_in_tx(&db)?;
         }
         Ok(changed)
     })();
@@ -1438,9 +1614,16 @@ pub fn phrase_delete_exact(user_db_path: &Path, phrase: &str, bpmf_reading: &str
 }
 
 pub fn phrase_get_exclusion_count(user_db_path: &Path) -> i32 {
-    let Ok(db) = open_or_init_user_phrase_db(user_db_path, 1000) else {
-        return -1;
+    let db = match open_readonly_user_phrase_db(user_db_path, 1000) {
+        Ok(Some(db)) => db,
+        Ok(None) => return 0,
+        Err(_) => return -1,
     };
+    match db.has_table("user_phrase_exclusions") {
+        Ok(true) => {}
+        Ok(false) => return 0,
+        Err(_) => return -1,
+    }
     let Ok(mut st) = db.prepare("SELECT COUNT(*) FROM user_phrase_exclusions") else {
         return -1;
     };
@@ -1454,7 +1637,10 @@ pub fn phrase_get_exclusion_row(user_db_path: &Path, row_index: i32) -> Option<(
     if row_index < 0 {
         return None;
     }
-    let db = open_or_init_user_phrase_db(user_db_path, 1000).ok()?;
+    let db = open_readonly_user_phrase_db(user_db_path, 1000).ok()??;
+    if !db.has_table("user_phrase_exclusions").ok()? {
+        return None;
+    }
     let mut st = db
         .prepare(
             "SELECT qstring, current FROM user_phrase_exclusions ORDER BY current ASC, qstring ASC LIMIT 1 OFFSET ?",
@@ -1492,6 +1678,7 @@ pub fn phrase_add_exclusion(user_db_path: &Path, phrase: &str, bpmf_reading: &st
         ins.bind_text(2, phrase)?;
         ins.step()?;
         bump_data_version_in_tx(&db)?;
+        bump_phrase_epoch_in_tx(&db)?;
         Ok(())
     })();
     if res.is_ok() && db.execute("COMMIT").is_ok() {
@@ -1524,6 +1711,7 @@ pub fn phrase_remove_exclusion(user_db_path: &Path, phrase: &str, bpmf_reading: 
         let changed = db.changes() > 0;
         if changed {
             bump_data_version_in_tx(&db)?;
+            bump_phrase_epoch_in_tx(&db)?;
         }
         Ok(changed)
     })();
@@ -1540,30 +1728,9 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
     if file_path.as_os_str().is_empty() || file_path.is_dir() {
         return false;
     }
-    let Ok(db) = open_or_init_user_phrase_db(user_db_path, 1000) else {
+    let Ok(opt_db) = open_readonly_user_phrase_db(user_db_path, 1000) else {
         return false;
     };
-    let mut out = String::from("MJSR version 1.0.0\n");
-    {
-        let Ok(mut st) =
-            db.prepare("SELECT qstring, current, probability, backoff FROM user_unigrams ORDER BY rowid ASC")
-        else {
-            return false;
-        };
-        while let Ok(StepResult::Row) = st.step() {
-            let qs = st.col_text(0);
-            let cur = st.col_text(1);
-            let prob = st.col_f64(2);
-            let back = st.col_f64(3);
-            let reading = qstring_to_user_reading(&qs);
-            if !cur.is_empty() && !reading.is_empty() {
-                out.push_str(&format!("{cur}\t{reading}\t{prob}\t{back}\n"));
-            }
-        }
-    }
-
-    // Snapshot user_bigram_cache and user_candidate_override_cache into a clean temp SQLite DB
-    // hex-encoded inside <database>...</database> (compatible with MJSR version 1.0.0 backups).
     let seq = IMPORT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_db_path = std::env::temp_dir().join(format!(
         "keykey_export_{}_{}.db",
@@ -1571,7 +1738,40 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
         seq
     ));
     let _ = fs::remove_file(&tmp_db_path);
-    let hex_ok = (|| -> Result<String, String> {
+
+    // Hold a single read-only WAL snapshot transaction across `user_unigrams` and all 5 cache tables
+    // so concurrent TSF writers cannot produce cross-table export skew.
+    let in_ro_tx = opt_db
+        .as_ref()
+        .map(|db| db.execute("BEGIN").is_ok())
+        .unwrap_or(false);
+
+    let export_body = (|| -> Result<String, String> {
+        let mut out = String::from("MJSR version 1.0.0\n");
+        if let Some(ref db) = opt_db {
+            if db.has_table("user_unigrams")? {
+                let mut st = db.prepare(
+                    "SELECT qstring, current, probability, backoff FROM user_unigrams ORDER BY rowid ASC",
+                )?;
+                while st.step()? == StepResult::Row {
+                    let qs = st.col_text(0);
+                    let cur = st.col_text(1);
+                    let prob = st.col_f64(2);
+                    let back = st.col_f64(3);
+                    let reading = qstring_to_user_reading(&qs);
+                    if !cur.is_empty()
+                        && !reading.is_empty()
+                        && prob.is_finite()
+                        && back.is_finite()
+                    {
+                        out.push_str(&format!("{cur}\t{reading}\t{prob}\t{back}\n"));
+                    }
+                }
+            }
+        }
+
+        // Snapshot all 5 learning/state tables into a clean temp SQLite DB hex-encoded inside
+        // <database>...</database> (backward-compatible with MJSR version 1.0.0 backups).
         {
             let exp_db = SqliteDb::open_readwrite_create(
                 tmp_db_path.to_str().ok_or("bad temp path")?,
@@ -1582,33 +1782,100 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
             exp_db.execute(
                 "CREATE TABLE user_candidate_override_cache (qstring TEXT, current TEXT);",
             )?;
+            exp_db.execute(
+                "CREATE TABLE user_phrase_exclusions (qstring TEXT NOT NULL, current TEXT NOT NULL, PRIMARY KEY (qstring, current));",
+            )?;
+            exp_db.execute(
+                "CREATE TABLE user_candidate_freq (qstring TEXT NOT NULL, candidate TEXT NOT NULL, use_count INTEGER NOT NULL, last_seq INTEGER NOT NULL, PRIMARY KEY (qstring, candidate));",
+            )?;
+            exp_db.execute(
+                "CREATE TABLE generic_candidate_order (module_id TEXT NOT NULL, query_key TEXT NOT NULL, candidate TEXT NOT NULL, use_count INTEGER NOT NULL DEFAULT 1, last_seq INTEGER NOT NULL, PRIMARY KEY (module_id, query_key, candidate));",
+            )?;
             exp_db.execute("BEGIN")?;
-            {
-                let mut src = db.prepare(
-                    "SELECT qstring, previous, current, probability FROM user_bigram_cache",
-                )?;
-                let mut dst = exp_db.prepare(
-                    "INSERT INTO user_bigram_cache VALUES (?, ?, ?, ?)",
-                )?;
-                while src.step()? == StepResult::Row {
-                    dst.reset();
-                    dst.bind_text(1, &src.col_text(0))?;
-                    dst.bind_text(2, &src.col_text(1))?;
-                    dst.bind_text(3, &src.col_text(2))?;
-                    dst.bind_f64(4, src.col_f64(3))?;
-                    dst.step()?;
+            if let Some(ref db) = opt_db {
+                if db.has_table("user_bigram_cache")? {
+                    let mut src = db.prepare(
+                        "SELECT qstring, previous, current, probability FROM user_bigram_cache",
+                    )?;
+                    let mut dst = exp_db.prepare(
+                        "INSERT INTO user_bigram_cache VALUES (?, ?, ?, ?)",
+                    )?;
+                    while src.step()? == StepResult::Row {
+                        let prob = src.col_f64(3);
+                        if !prob.is_finite() {
+                            continue;
+                        }
+                        dst.reset();
+                        dst.bind_text(1, &src.col_text(0))?;
+                        dst.bind_text(2, &src.col_text(1))?;
+                        dst.bind_text(3, &src.col_text(2))?;
+                        dst.bind_f64(4, prob)?;
+                        dst.step()?;
+                    }
                 }
-            }
-            {
-                let mut src =
-                    db.prepare("SELECT qstring, current FROM user_candidate_override_cache")?;
-                let mut dst =
-                    exp_db.prepare("INSERT INTO user_candidate_override_cache VALUES (?, ?)")?;
-                while src.step()? == StepResult::Row {
-                    dst.reset();
-                    dst.bind_text(1, &src.col_text(0))?;
-                    dst.bind_text(2, &src.col_text(1))?;
-                    dst.step()?;
+                if db.has_table("user_candidate_override_cache")? {
+                    let mut src =
+                        db.prepare("SELECT qstring, current FROM user_candidate_override_cache")?;
+                    let mut dst =
+                        exp_db.prepare("INSERT INTO user_candidate_override_cache VALUES (?, ?)")?;
+                    while src.step()? == StepResult::Row {
+                        dst.reset();
+                        dst.bind_text(1, &src.col_text(0))?;
+                        dst.bind_text(2, &src.col_text(1))?;
+                        dst.step()?;
+                    }
+                }
+                if db.has_table("user_phrase_exclusions")? {
+                    let mut src =
+                        db.prepare("SELECT qstring, current FROM user_phrase_exclusions")?;
+                    let mut dst = exp_db.prepare(
+                        "INSERT OR REPLACE INTO user_phrase_exclusions VALUES (?, ?)",
+                    )?;
+                    while src.step()? == StepResult::Row {
+                        dst.reset();
+                        dst.bind_text(1, &src.col_text(0))?;
+                        dst.bind_text(2, &src.col_text(1))?;
+                        dst.step()?;
+                    }
+                }
+                if db.has_table("user_candidate_freq")? {
+                    let mut src = db.prepare(
+                        "SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq",
+                    )?;
+                    let mut dst = exp_db.prepare(
+                        "INSERT OR REPLACE INTO user_candidate_freq VALUES (?, ?, ?, ?)",
+                    )?;
+                    while src.step()? == StepResult::Row {
+                        dst.reset();
+                        dst.bind_text(1, &src.col_text(0))?;
+                        dst.bind_text(2, &src.col_text(1))?;
+                        dst.bind_i64(3, src.col_i64(2).max(1))?;
+                        dst.bind_i64(4, src.col_i64(3).max(0))?;
+                        dst.step()?;
+                    }
+                }
+                if db.has_table("generic_candidate_order")? {
+                    let mut src = db
+                        .prepare(
+                            "SELECT module_id, query_key, candidate, use_count, last_seq FROM generic_candidate_order",
+                        )
+                        .or_else(|_| {
+                            db.prepare(
+                                "SELECT module_id, query_key, candidate, 1, last_seq FROM generic_candidate_order",
+                            )
+                        })?;
+                    let mut dst = exp_db.prepare(
+                        "INSERT OR REPLACE INTO generic_candidate_order VALUES (?, ?, ?, ?, ?)",
+                    )?;
+                    while src.step()? == StepResult::Row {
+                        dst.reset();
+                        dst.bind_text(1, &src.col_text(0))?;
+                        dst.bind_text(2, &src.col_text(1))?;
+                        dst.bind_text(3, &src.col_text(2))?;
+                        dst.bind_i64(4, src.col_i64(3).max(1))?;
+                        dst.bind_i64(5, src.col_i64(4))?;
+                        dst.step()?;
+                    }
                 }
             }
             exp_db.execute("COMMIT")?;
@@ -1620,16 +1887,22 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
             hex.push(HEX[(b >> 4) as usize] as char);
             hex.push(HEX[(b & 0x0f) as usize] as char);
         }
-        Ok(hex)
-    })();
-    let _ = fs::remove_file(&tmp_db_path);
-
-    if let Ok(hex) = hex_ok {
         out.push_str("<database>\n");
         out.push_str(&hex);
         out.push_str("\n</database>\n");
-    }
+        Ok(out)
+    })();
 
+    if in_ro_tx {
+        if let Some(ref db) = opt_db {
+            let _ = db.execute("ROLLBACK");
+        }
+    }
+    let _ = fs::remove_file(&tmp_db_path);
+
+    let Ok(out) = export_body else {
+        return false;
+    };
     fs::write(file_path, out.as_bytes()).is_ok()
 }
 
@@ -1762,9 +2035,16 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
         return false;
     };
 
+    struct ImportedDatabaseSnapshot {
+        bigrams: Vec<(String, String, String, f64)>,
+        overrides: Vec<(String, String)>,
+        exclusions: Option<Vec<(String, String)>>,
+        candidate_freqs: Option<Vec<(String, String, i64, i64)>>,
+        generic_orders: Option<Vec<(String, String, String, i64, i64)>>,
+    }
+
     let mut rows: Vec<(String, String, f64, f64)> = Vec::new();
-    let mut imported_bigrams: Option<Vec<(String, String, String, f64)>> = None;
-    let mut imported_overrides: Option<Vec<(String, String)>> = None;
+    let mut imported_snapshot: Option<ImportedDatabaseSnapshot> = None;
 
     if header.contains("MJSR version 1.0.0") {
         let mut saw_db_begin = false;
@@ -1772,34 +2052,70 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
         let mut db_hex = String::new();
 
         for raw_line in lines {
-            let line = raw_line.trim();
+            let trimmed = raw_line.trim();
             if !saw_db_begin {
-                if line.is_empty() || line.starts_with('#') {
+                if trimmed.is_empty() || trimmed.starts_with('#') {
                     continue;
                 }
-                if line.contains("<database>") {
+                if trimmed.contains("<database>") {
                     saw_db_begin = true;
                     continue;
                 }
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                if cols.len() < 4 {
+                let line = raw_line.trim_matches(|c| c == '\r' || c == '\n');
+                let (phrase, reading, prob_s, back_s) = if line.contains('\t') {
+                    let cols: Vec<&str> = line.split('\t').collect();
+                    if cols.len() < 4 {
+                        continue;
+                    }
+                    (
+                        cols[0].trim(),
+                        cols[1].trim(),
+                        cols[2].trim(),
+                        cols[3].trim(),
+                    )
+                } else {
+                    // Parse trailing `<reading> <prob> <back>` from the right so space-delimited
+                    // MJSR rows whose phrase contains ASCII spaces stay intact.
+                    let Some((rest2, back_s)) =
+                        trimmed.rsplit_once(|c: char| c.is_ascii_whitespace())
+                    else {
+                        continue;
+                    };
+                    let Some((rest1, prob_s)) =
+                        rest2.trim_end().rsplit_once(|c: char| c.is_ascii_whitespace())
+                    else {
+                        continue;
+                    };
+                    let Some((phrase_raw, reading)) =
+                        rest1.trim_end().rsplit_once(|c: char| c.is_ascii_whitespace())
+                    else {
+                        continue;
+                    };
+                    (phrase_raw.trim(), reading.trim(), prob_s.trim(), back_s.trim())
+                };
+                if phrase.is_empty() || reading.is_empty() {
                     continue;
                 }
-                let phrase = cols[0];
-                let reading = cols[1];
-                let prob = cols[2].parse::<f64>().unwrap_or(-0.001);
-                let back = cols[3].parse::<f64>().unwrap_or(0.0);
+                let Ok(prob) = prob_s.parse::<f64>() else {
+                    return false;
+                };
+                let Ok(back) = back_s.parse::<f64>() else {
+                    return false;
+                };
+                if !prob.is_finite() || !back.is_finite() {
+                    return false;
+                }
                 if let Some(qs) =
-                    parse_validated_user_reading_qstring(reading, phrase.chars().count(), true)
+                    parse_validated_user_reading_qstring(reading, phrase.chars().count(), false)
                 {
                     rows.push((qs, phrase.to_string(), prob, back));
                 }
             } else {
-                if line.contains("</database>") {
+                if trimmed.contains("</database>") {
                     saw_db_end = true;
                     break;
                 }
-                db_hex.push_str(line);
+                db_hex.push_str(trimmed);
             }
         }
 
@@ -1823,43 +2139,100 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
             if fs::write(&tmp_path, &raw_bytes).is_err() {
                 return false;
             }
-            let parsed_cache =
-                (|| -> Result<(Vec<(String, String, String, f64)>, Vec<(String, String)>), String> {
-                    let imp = SqliteDb::open_readonly(tmp_path.to_str().ok_or("bad path")?)?;
-                    if !imp.has_table("user_bigram_cache")?
-                        || !imp.has_table("user_candidate_override_cache")?
-                    {
-                        return Err("missing cache tables".to_string());
+            let parsed_cache = (|| -> Result<ImportedDatabaseSnapshot, String> {
+                let imp = SqliteDb::open_readonly(tmp_path.to_str().ok_or("bad path")?)?;
+                if !imp.has_table("user_bigram_cache")?
+                    || !imp.has_table("user_candidate_override_cache")?
+                {
+                    return Err("missing cache tables".to_string());
+                }
+                let mut bis = Vec::new();
+                {
+                    let mut st = imp.prepare(
+                        "SELECT qstring, previous, current, probability FROM user_bigram_cache",
+                    )?;
+                    while st.step()? == StepResult::Row {
+                        let prob = st.col_f64(3);
+                        if !prob.is_finite() {
+                            return Err("non-finite bigram probability".to_string());
+                        }
+                        bis.push((st.col_text(0), st.col_text(1), st.col_text(2), prob));
                     }
-                    let mut bis = Vec::new();
-                    {
-                        let mut st = imp.prepare(
-                            "SELECT qstring, previous, current, probability FROM user_bigram_cache",
-                        )?;
-                        while st.step()? == StepResult::Row {
-                            bis.push((
-                                st.col_text(0),
-                                st.col_text(1),
-                                st.col_text(2),
-                                st.col_f64(3),
-                            ));
+                }
+                let mut ovs = Vec::new();
+                {
+                    let mut st =
+                        imp.prepare("SELECT qstring, current FROM user_candidate_override_cache")?;
+                    while st.step()? == StepResult::Row {
+                        ovs.push((st.col_text(0), st.col_text(1)));
+                    }
+                }
+                let exclusions = if imp.has_table("user_phrase_exclusions")? {
+                    let mut exs = Vec::new();
+                    let mut st =
+                        imp.prepare("SELECT qstring, current FROM user_phrase_exclusions")?;
+                    while st.step()? == StepResult::Row {
+                        let q = st.col_text(0);
+                        let c = st.col_text(1);
+                        if !q.is_empty() && !c.is_empty() {
+                            exs.push((q, c));
                         }
                     }
-                    let mut ovs = Vec::new();
-                    {
-                        let mut st = imp
-                            .prepare("SELECT qstring, current FROM user_candidate_override_cache")?;
-                        while st.step()? == StepResult::Row {
-                            ovs.push((st.col_text(0), st.col_text(1)));
+                    Some(exs)
+                } else {
+                    None
+                };
+                let candidate_freqs = if imp.has_table("user_candidate_freq")? {
+                    let mut freqs = Vec::new();
+                    let mut st = imp.prepare(
+                        "SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq",
+                    )?;
+                    while st.step()? == StepResult::Row {
+                        let q = st.col_text(0);
+                        let c = st.col_text(1);
+                        if !q.is_empty() && !c.is_empty() {
+                            freqs.push((q, c, st.col_i64(2).max(1), st.col_i64(3).max(0)));
                         }
                     }
-                    Ok((bis, ovs))
-                })();
+                    Some(freqs)
+                } else {
+                    None
+                };
+                let generic_orders = if imp.has_table("generic_candidate_order")? {
+                    let mut orders = Vec::new();
+                    let mut st = imp
+                        .prepare(
+                            "SELECT module_id, query_key, candidate, use_count, last_seq FROM generic_candidate_order",
+                        )
+                        .or_else(|_| {
+                            imp.prepare(
+                                "SELECT module_id, query_key, candidate, 1, last_seq FROM generic_candidate_order",
+                            )
+                        })?;
+                    while st.step()? == StepResult::Row {
+                        let mid = st.col_text(0);
+                        let qk = st.col_text(1);
+                        let c = st.col_text(2);
+                        if !mid.is_empty() && !qk.is_empty() && !c.is_empty() {
+                            orders.push((mid, qk, c, st.col_i64(3).max(1), st.col_i64(4)));
+                        }
+                    }
+                    Some(orders)
+                } else {
+                    None
+                };
+                Ok(ImportedDatabaseSnapshot {
+                    bigrams: bis,
+                    overrides: ovs,
+                    exclusions,
+                    candidate_freqs,
+                    generic_orders,
+                })
+            })();
             let _ = fs::remove_file(&tmp_path);
             match parsed_cache {
-                Ok((bis, ovs)) => {
-                    imported_bigrams = Some(bis);
-                    imported_overrides = Some(ovs);
+                Ok(snap) => {
+                    imported_snapshot = Some(snap);
                 }
                 Err(_) => return false,
             }
@@ -1885,7 +2258,79 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
     if db.execute("BEGIN IMMEDIATE").is_err() {
         return false;
     }
+    let has_db_snapshot = imported_snapshot.is_some();
     let applied = (|| -> Result<(), String> {
+        if let Some(snap) = imported_snapshot {
+            db.execute("DELETE FROM user_bigram_cache")?;
+            db.execute("DELETE FROM user_candidate_override_cache")?;
+            {
+                let mut ins = db.prepare(
+                    "INSERT INTO user_bigram_cache (qstring, previous, current, probability) VALUES (?, ?, ?, ?)",
+                )?;
+                for (q, prev, curr, prob) in snap.bigrams {
+                    ins.reset();
+                    ins.bind_text(1, &q)?;
+                    ins.bind_text(2, &prev)?;
+                    ins.bind_text(3, &curr)?;
+                    ins.bind_f64(4, prob)?;
+                    ins.step()?;
+                }
+            }
+            {
+                let mut ins = db.prepare(
+                    "INSERT INTO user_candidate_override_cache (qstring, current) VALUES (?, ?)",
+                )?;
+                for (q, curr) in snap.overrides {
+                    ins.reset();
+                    ins.bind_text(1, &q)?;
+                    ins.bind_text(2, &curr)?;
+                    ins.step()?;
+                }
+            }
+            // Replace `user_candidate_freq` when exported, or clear stale local frequencies on
+            // legacy 2-table `<database>` restores so old counts never shadow imported overrides.
+            db.execute("DELETE FROM user_candidate_freq")?;
+            if let Some(freqs) = snap.candidate_freqs {
+                let mut ins = db.prepare(
+                    "INSERT OR REPLACE INTO user_candidate_freq (qstring, candidate, use_count, last_seq) VALUES (?, ?, ?, ?)",
+                )?;
+                for (q, cand, cnt, seq) in freqs {
+                    ins.reset();
+                    ins.bind_text(1, &q)?;
+                    ins.bind_text(2, &cand)?;
+                    ins.bind_i64(3, cnt.max(1))?;
+                    ins.bind_i64(4, seq.max(0))?;
+                    ins.step()?;
+                }
+            }
+            if let Some(exs) = snap.exclusions {
+                db.execute("DELETE FROM user_phrase_exclusions")?;
+                let mut ins = db.prepare(
+                    "INSERT OR REPLACE INTO user_phrase_exclusions (qstring, current) VALUES (?, ?)",
+                )?;
+                for (q, curr) in exs {
+                    ins.reset();
+                    ins.bind_text(1, &q)?;
+                    ins.bind_text(2, &curr)?;
+                    ins.step()?;
+                }
+            }
+            if let Some(orders) = snap.generic_orders {
+                db.execute("DELETE FROM generic_candidate_order")?;
+                let mut ins = db.prepare(
+                    "INSERT OR REPLACE INTO generic_candidate_order (module_id, query_key, candidate, use_count, last_seq) VALUES (?, ?, ?, ?, ?)",
+                )?;
+                for (mid, qk, cand, cnt, seq) in orders {
+                    ins.reset();
+                    ins.bind_text(1, &mid)?;
+                    ins.bind_text(2, &qk)?;
+                    ins.bind_text(3, &cand)?;
+                    ins.bind_i64(4, cnt.max(1))?;
+                    ins.bind_i64(5, seq)?;
+                    ins.step()?;
+                }
+            }
+        }
         {
             let mut chk = db.prepare(
                 "SELECT 1 FROM user_unigrams WHERE qstring = ? AND current = ? LIMIT 1",
@@ -1916,35 +2361,11 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
                 ins.step()?;
             }
         }
-        if let (Some(bis), Some(ovs)) = (imported_bigrams, imported_overrides) {
-            db.execute("DELETE FROM user_bigram_cache")?;
-            db.execute("DELETE FROM user_candidate_override_cache")?;
-            {
-                let mut ins = db.prepare(
-                    "INSERT INTO user_bigram_cache (qstring, previous, current, probability) VALUES (?, ?, ?, ?)",
-                )?;
-                for (q, prev, curr, prob) in bis {
-                    ins.reset();
-                    ins.bind_text(1, &q)?;
-                    ins.bind_text(2, &prev)?;
-                    ins.bind_text(3, &curr)?;
-                    ins.bind_f64(4, prob)?;
-                    ins.step()?;
-                }
-            }
-            {
-                let mut ins = db.prepare(
-                    "INSERT INTO user_candidate_override_cache (qstring, current) VALUES (?, ?)",
-                )?;
-                for (q, curr) in ovs {
-                    ins.reset();
-                    ins.bind_text(1, &q)?;
-                    ins.bind_text(2, &curr)?;
-                    ins.step()?;
-                }
-            }
-        }
         bump_data_version_in_tx(&db)?;
+        bump_phrase_epoch_in_tx(&db)?;
+        if has_db_snapshot {
+            bump_import_epoch_in_tx(&db)?;
+        }
         Ok(())
     })();
 
@@ -1957,37 +2378,91 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
 }
 
 /// Persistent `UserData.db` helper (stores `canned_messages` cache).
+/// Uses a lock-free read-only fast path once seeded, and `BEGIN IMMEDIATE` + `UNIQUE(key)`
+/// deduplication on first seed so concurrent processes never insert duplicate keys.
 pub fn fetch_or_seed_user_persistence(user_dir: &Path, key: &str, default_value: &str) -> String {
     let db_path: PathBuf = user_dir.join("UserData.db");
     let Some(path_str) = db_path.to_str() else {
         return default_value.to_string();
     };
-    let Ok(db) = SqliteDb::open_readwrite_create(path_str) else {
-        return default_value.to_string();
-    };
-    db.busy_timeout(200);
-    db.enable_wal_or_fallback();
-    let _ = db.execute("CREATE TABLE IF NOT EXISTS data (key TEXT, value TEXT);");
-    let _ = db.execute("CREATE INDEX IF NOT EXISTS data_index ON data (key);");
-
-    if let Ok(mut st) = db.prepare("SELECT value FROM data WHERE key = ? LIMIT 1") {
-        if st.bind_text(1, key).is_ok() {
-            if let Ok(StepResult::Row) = st.step() {
-                let existing = st.col_text(0);
-                if !existing.is_empty() {
-                    return existing;
+    let mut ro_existing: Option<String> = None;
+    if db_path.is_file() {
+        if let Ok(ro) = SqliteDb::open_readonly(path_str) {
+            ro.busy_timeout(200);
+            let ro_ver = read_pragma_user_version(&ro).unwrap_or(0);
+            if ro.has_table("data").unwrap_or(false) {
+                if let Ok(mut st) =
+                    ro.prepare("SELECT value FROM data WHERE key = ? AND length(value) > 0 LIMIT 1")
+                {
+                    if st.bind_text(1, key).is_ok() {
+                        if let Ok(StepResult::Row) = st.step() {
+                            let existing = st.col_text(0);
+                            if !existing.is_empty() {
+                                if ro_ver >= 1 {
+                                    return existing;
+                                }
+                                ro_existing = Some(existing);
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    if !default_value.is_empty() {
-        if let Ok(mut ins) = db.prepare("INSERT INTO data (key, value) VALUES (?, ?)") {
-            let _ = ins.bind_text(1, key);
-            let _ = ins.bind_text(2, default_value);
-            let _ = ins.step();
+    let fallback_val = || ro_existing.clone().unwrap_or_else(|| default_value.to_string());
+    let Ok(db) = SqliteDb::open_readwrite_create(path_str) else {
+        return fallback_val();
+    };
+    db.busy_timeout(200);
+    db.enable_wal_or_fallback();
+    if db.execute("BEGIN IMMEDIATE").is_err() {
+        return fallback_val();
+    }
+    let res = (|| -> Result<String, String> {
+        let ver = read_pragma_user_version(&db)?;
+        if ver < 1 {
+            db.execute("CREATE TABLE IF NOT EXISTS data (key TEXT PRIMARY KEY, value TEXT);")?;
+            db.execute(
+                "DELETE FROM data WHERE key IS NULL OR value IS NULL OR value = '';",
+            )?;
+            db.execute(
+                "DELETE FROM data WHERE rowid NOT IN (SELECT MIN(rowid) FROM data GROUP BY key);",
+            )?;
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS data_key_unique ON data (key);")?;
+            db.execute("PRAGMA user_version = 1;")?;
+        }
+        {
+            let mut st = db.prepare("SELECT value FROM data WHERE key = ? LIMIT 1")?;
+            st.bind_text(1, key)?;
+            if st.step()? == StepResult::Row {
+                let existing = st.col_text(0);
+                if !existing.is_empty() {
+                    return Ok(existing);
+                }
+            }
+        }
+        if !default_value.is_empty() {
+            let mut ins = db.prepare("INSERT OR REPLACE INTO data (key, value) VALUES (?, ?)")?;
+            ins.bind_text(1, key)?;
+            ins.bind_text(2, default_value)?;
+            ins.step()?;
+        }
+        Ok(default_value.to_string())
+    })();
+    match res {
+        Ok(val) => {
+            if db.execute("COMMIT").is_ok() {
+                val
+            } else {
+                let _ = db.execute("ROLLBACK");
+                fallback_val()
+            }
+        }
+        Err(_) => {
+            let _ = db.execute("ROLLBACK");
+            fallback_val()
         }
     }
-    default_value.to_string()
 }
 
 #[cfg(test)]
@@ -2255,6 +2730,325 @@ mod tests {
         assert_eq!(canned.len(), 1, "@CANNED must return a single joined element");
         assert!(canned[0].contains("常用標點\x1F1\x1F，"));
         assert!(canned[0].contains("\x1E分隔線\x1F1\x1F|\x1F｜"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave2a_three_epoch_dirty_preservation_and_no_double_count() {
+        let dir = std::env::temp_dir().join(format!(
+            "kk_userdb_wave2a_epochs_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("SmartMandarinUserData.db");
+
+        // A-08: Pure read-only queries on nonexistent DB must return 0 without creating any file on disk.
+        assert_eq!(phrase_get_count(&db_path), 0);
+        assert_eq!(phrase_get_exclusion_count(&db_path), 0);
+        assert!(phrase_get_row(&db_path, 0).is_none());
+        assert!(phrase_get_exclusion_row(&db_path, 0).is_none());
+        assert!(!db_path.exists(), "Read-only PhraseBridge queries must not create DB file");
+
+        // Initialize DB and verify PRAGMA user_version == 2.
+        assert!(phrase_add_or_update(&db_path, "香港", "粵:hoeng,gong"));
+        {
+            let db = SqliteDb::open_readonly(db_path.to_str().unwrap()).unwrap();
+            assert_eq!(read_pragma_user_version(&db).unwrap(), USER_DB_SCHEMA_VERSION);
+        }
+
+        // Load two sibling runtime caches (`cache_a` and `cache_b`) from the same DB.
+        let mut cache_a = load_user_cache(&db_path, 200).unwrap();
+        let mut cache_b = load_user_cache(&db_path, 200).unwrap();
+
+        // Runtime A accumulates unflushed Mandarin bigram + override + failed-write additive clicks.
+        cache_a
+            .bigrams
+            .insert(("我".to_string(), "q1".to_string(), "係".to_string()), -0.15);
+        cache_a
+            .dirty_bigrams
+            .push(("我".to_string(), "q1".to_string(), "係".to_string(), -0.15));
+        cache_a.overrides.insert("q1".to_string(), "係".to_string());
+        cache_a
+            .dirty_overrides
+            .push(("q1".to_string(), "係".to_string()));
+        cache_a
+            .dirty_generic_orders
+            .push(("Generic-cj5-hk-cin".to_string(), "a".to_string(), "日".to_string(), 1, 1));
+
+        // Runtime B performs a routine Cantonese click (bumps `data_version`, NOT `phrase_epoch`!).
+        record_cantonese_candidate_choice(&db_path, "@C:sik", "識", &mut cache_b);
+
+        // 1. 250ms poll in Runtime A reloads B's Cantonese click WITHOUT wiping A's unflushed dirty queues!
+        assert!(check_and_reload_user_cache_if_stale(&db_path, &mut cache_a));
+        assert_eq!(
+            cache_a.overrides.get("@C:sik").map(|s| s.as_str()),
+            Some("識"),
+            "Runtime A must pick up Runtime B's Cantonese click"
+        );
+        assert_eq!(cache_a.dirty_bigrams.len(), 1, "250ms poll must preserve dirty_bigrams");
+        assert_eq!(cache_a.dirty_overrides.len(), 1, "250ms poll must preserve dirty_overrides");
+        assert_eq!(cache_a.dirty_generic_orders.len(), 1, "250ms poll must preserve dirty_generic_orders");
+        assert_eq!(cache_a.overrides.get("q1").map(|s| s.as_str()), Some("係"));
+
+        // 2. Runtime B performs another routine Generic click, then Runtime A deactivates (`flush_or_reload_user_cache`).
+        //    Because only `data_version` changed (not `phrase_epoch`), A's Mandarin dirty_bigrams & dirty_overrides MUST flush!
+        record_generic_candidate_choice(&db_path, "Generic-cj5-hk-cin", "b", "月", &mut cache_b);
+        flush_or_reload_user_cache(&db_path, &mut cache_a).unwrap();
+        assert!(cache_a.dirty_bigrams.is_empty());
+        assert!(cache_a.dirty_overrides.is_empty());
+        assert!(cache_a.dirty_generic_orders.is_empty());
+
+        let verified = load_user_cache(&db_path, 200).unwrap();
+        assert_eq!(
+            verified.bigrams.get(&("我".to_string(), "q1".to_string(), "係".to_string())),
+            Some(&-0.15),
+            "Routine sibling-window click must not cause flush_or_reload_user_cache to drop Mandarin bigrams"
+        );
+        assert_eq!(
+            verified.overrides.get("q1").map(|s| s.as_str()),
+            Some("係"),
+            "Routine sibling-window click must not drop Mandarin overrides"
+        );
+        assert_eq!(
+            verified.generic_orders.get(&("Generic-cj5-hk-cin".to_string(), "a".to_string())).unwrap()[0].use_count,
+            1,
+            "Additive generic click must be committed exactly once"
+        );
+        assert_eq!(
+            verified.generic_orders.get(&("Generic-cj5-hk-cin".to_string(), "b".to_string())).unwrap()[0].candidate,
+            "月"
+        );
+
+        // 3. Calling flush again is a clean no-op (zero double-counting).
+        flush_or_reload_user_cache(&db_path, &mut cache_a).unwrap();
+        let verified2 = load_user_cache(&db_path, 200).unwrap();
+        assert_eq!(
+            verified2.generic_orders.get(&("Generic-cj5-hk-cin".to_string(), "a".to_string())).unwrap()[0].use_count,
+            1
+        );
+
+        // 4. Failed reload on invalid path must NEVER advance `cache.data_version`.
+        let mut stale_cache = cache_a.clone();
+        stale_cache.data_version = 0;
+        assert!(!reload_cache_preserving_dirty(&dir, 200, &mut stale_cache));
+        assert_eq!(stale_cache.data_version, 0, "Failed reload must leave data_version untouched");
+
+        // 5. Sibling routine click followed by local `add_user_unigram_inline` and
+        //    `forget_or_exclude_smart_candidate` must NOT misclassify our own `phrase_epoch` bump
+        //    as an external edit and wipe unrelated unflushed Mandarin `dirty_bigrams`/`dirty_overrides`!
+        let mut cache_c = load_user_cache(&db_path, 200).unwrap();
+        let mut cache_d = load_user_cache(&db_path, 200).unwrap();
+        cache_c
+            .bigrams
+            .insert(("他".to_string(), "q2".to_string(), "好".to_string()), -0.15);
+        cache_c
+            .dirty_bigrams
+            .push(("他".to_string(), "q2".to_string(), "好".to_string(), -0.15));
+        cache_c.overrides.insert("q2".to_string(), "好".to_string());
+        cache_c
+            .dirty_overrides
+            .push(("q2".to_string(), "好".to_string()));
+        record_generic_candidate_choice(&db_path, "Generic-cj5-hk-cin", "c", "金", &mut cache_d);
+        assert_eq!(
+            add_user_unigram_inline(&db_path, "@C:m-goi", "唔該", &mut cache_c),
+            InlinePhraseSaveResult::Added
+        );
+        assert_eq!(
+            cache_c.dirty_bigrams.len(),
+            1,
+            "Local add_user_unigram_inline after sibling click must preserve unrelated dirty_bigrams"
+        );
+        assert_eq!(
+            cache_c.dirty_overrides.len(),
+            1,
+            "Local add_user_unigram_inline after sibling click must preserve unrelated dirty_overrides"
+        );
+        record_cantonese_candidate_choice(&db_path, "@C:faan", "飯", &mut cache_d);
+        assert!(forget_or_exclude_smart_candidate(
+            &db_path,
+            "@C:m-goi",
+            "唔該",
+            false,
+            &mut cache_c
+        ));
+        assert_eq!(
+            cache_c.dirty_bigrams.len(),
+            1,
+            "Local forget_or_exclude_smart_candidate after sibling click must preserve unrelated dirty_bigrams"
+        );
+        assert_eq!(
+            cache_c.dirty_overrides.len(),
+            1,
+            "Local forget_or_exclude_smart_candidate after sibling click must preserve unrelated dirty_overrides"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave2a_mjsr_lossless_export_import_spaced_phrases_and_userdata_unique() {
+        let dir = std::env::temp_dir().join(format!(
+            "kk_userdb_wave2a_mjsr_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db1 = dir.join("User1.db");
+        let db2 = dir.join("User2.db");
+        let export_path = dir.join("full_backup.txt");
+
+        // Seed spaced phrase (direct SQLite insert as supported by MJSR/viterbi), exclusions,
+        // Cantonese candidate frequencies, and Generic MRU orders.
+        assert!(phrase_add_or_update(&db1, "香港人", "粵:hoeng,gong,jan"));
+        {
+            let db = open_or_init_user_phrase_db(&db1, 200).unwrap();
+            db.execute("BEGIN IMMEDIATE").unwrap();
+            let mut ins = db
+                .prepare("INSERT INTO user_unigrams (qstring, current, probability, backoff) VALUES (?, ?, -0.001, 0.0)")
+                .unwrap();
+            ins.bind_text(1, "@C:hoeng-gong").unwrap();
+            ins.bind_text(2, "Hello 香港").unwrap();
+            ins.step().unwrap();
+            db.execute("COMMIT").unwrap();
+        }
+        let mut c1 = load_user_cache(&db1, 200).unwrap();
+        record_cantonese_candidate_choice(&db1, "@C:sik", "識", &mut c1);
+        record_cantonese_candidate_choice(&db1, "@C:sik", "識", &mut c1);
+        record_generic_candidate_choice(&db1, "Generic-cj5-hk-cin", "a", "日", &mut c1);
+        assert!(phrase_add_exclusion(&db1, "測試詞", "ㄘㄜˋ,ㄕˋ,ㄘˊ"));
+
+        // Export & import into fresh DB2: all 5 tables + spaced phrase must round-trip losslessly!
+        assert!(phrase_export_file(&db1, &export_path));
+        assert!(phrase_import_file(&db2, &export_path));
+        assert_eq!(phrase_get_count(&db2), 2);
+        let mut exported_phrases = Vec::new();
+        for i in 0..phrase_get_count(&db2) {
+            exported_phrases.push(phrase_get_row(&db2, i).unwrap());
+        }
+        assert!(
+            exported_phrases.contains(&("Hello 香港".to_string(), "粵:hoeng,gong".to_string())),
+            "Space-containing phrase must round-trip through MJSR TSV export/import: {exported_phrases:?}"
+        );
+        let c2 = load_user_cache(&db2, 200).unwrap();
+        assert!(c2.exclusions.contains(&(
+            parse_validated_user_reading_qstring("ㄘㄜˋ,ㄕˋ,ㄘˊ", 3, true).unwrap(),
+            "測試詞".to_string()
+        )));
+        assert_eq!(
+            c2.candidate_freqs.get("@C:sik").and_then(|m| m.get("識")).map(|&(cnt, _)| cnt),
+            Some(2),
+            "user_candidate_freq must round-trip through MJSR <database>"
+        );
+        assert_eq!(
+            c2.generic_orders.get(&("Generic-cj5-hk-cin".to_string(), "a".to_string())).unwrap()[0].candidate,
+            "日",
+            "generic_candidate_order must round-trip through MJSR <database>"
+        );
+        assert!(c2.import_epoch >= 1, "<database> import must bump import_epoch");
+
+        // Space-delimited (non-tab) MJSR lines whose phrase contains ASCII spaces must also import cleanly.
+        let spaced_non_tsv = dir.join("spaced_non_tsv.txt");
+        fs::write(
+            &spaced_non_tsv,
+            "MJSR version 1.0.0\nMac Studio 粵:mak,si,tiu,di,ou -0.001 0\n",
+        )
+        .unwrap();
+        assert!(phrase_import_file(&db2, &spaced_non_tsv));
+        let mut phrases_after_space_line = Vec::new();
+        for i in 0..phrase_get_count(&db2) {
+            phrases_after_space_line.push(phrase_get_row(&db2, i).unwrap());
+        }
+        assert!(
+            phrases_after_space_line
+                .contains(&("Mac Studio".to_string(), "粵:mak,si,tiu,di,ou".to_string())),
+            "Space-delimited MJSR row with spaced phrase must import intact: {phrases_after_space_line:?}"
+        );
+
+        // Reject NaN / Inf floats in MJSR imports without mutating target DB.
+        let nan_path = dir.join("nan_backup.txt");
+        fs::write(&nan_path, "MJSR version 1.0.0\n你好\tㄋㄧˇ,ㄏㄠˇ\tNaN\t0\n").unwrap();
+        assert!(!phrase_import_file(&db2, &nan_path), "NaN probability must be rejected");
+        let inf_path = dir.join("inf_backup.txt");
+        fs::write(&inf_path, "MJSR version 1.0.0\n你好\tㄋㄧˇ,ㄏㄠˇ\t-0.001\tinf\n").unwrap();
+        assert!(!phrase_import_file(&db2, &inf_path), "Inf backoff must be rejected");
+
+        // Legacy 2-table <database> import must clear stale local `user_candidate_freq` so imported overrides win.
+        let legacy_db = dir.join("legacy_snap.db");
+        {
+            let ldb = SqliteDb::open_readwrite_create(legacy_db.to_str().unwrap()).unwrap();
+            ldb.execute("CREATE TABLE user_bigram_cache (qstring TEXT, previous TEXT, current TEXT, probability REAL);").unwrap();
+            ldb.execute("CREATE TABLE user_candidate_override_cache (qstring TEXT, current TEXT);").unwrap();
+            ldb.execute("INSERT INTO user_candidate_override_cache VALUES ('@C:sik', '食');").unwrap();
+        }
+        let raw_legacy = fs::read(&legacy_db).unwrap();
+        let mut legacy_hex = String::with_capacity(raw_legacy.len() * 2);
+        for b in raw_legacy {
+            legacy_hex.push_str(&format!("{b:02x}"));
+        }
+        let legacy_mjsr = dir.join("legacy_2table.txt");
+        fs::write(
+            &legacy_mjsr,
+            format!("MJSR version 1.0.0\n<database>\n{legacy_hex}\n</database>\n"),
+        )
+        .unwrap();
+        assert!(phrase_import_file(&db2, &legacy_mjsr));
+        let c2_after_legacy = load_user_cache(&db2, 200).unwrap();
+        assert!(
+            c2_after_legacy.candidate_freqs.is_empty(),
+            "Legacy 2-table <database> restore must clear stale user_candidate_freq"
+        );
+        assert_eq!(
+            c2_after_legacy.overrides.get("@C:sik").map(|s| s.as_str()),
+            Some("食")
+        );
+
+        // A-12: `fetch_or_seed_user_persistence` deduplicates legacy duplicate keys on first call
+        // (even when querying the existing key) and enforces UNIQUE(key) + user_version >= 1.
+        let ud_dir = dir.join("userdata_test");
+        fs::create_dir_all(&ud_dir).unwrap();
+        {
+            let udb = SqliteDb::open_readwrite_create(ud_dir.join("UserData.db").to_str().unwrap()).unwrap();
+            udb.execute("CREATE TABLE data (key TEXT, value TEXT);").unwrap();
+            udb.execute("INSERT INTO data VALUES ('canned_messages', 'first_val');").unwrap();
+            udb.execute("INSERT INTO data VALUES ('canned_messages', 'dup_val');").unwrap();
+        }
+        let fetched = fetch_or_seed_user_persistence(&ud_dir, "canned_messages", "fallback");
+        assert_eq!(fetched, "first_val");
+        {
+            let udb = SqliteDb::open_readonly(ud_dir.join("UserData.db").to_str().unwrap()).unwrap();
+            assert_eq!(read_pragma_user_version(&udb).unwrap(), 1);
+            let mut cnt_st = udb
+                .prepare("SELECT COUNT(*) FROM data WHERE key = 'canned_messages'")
+                .unwrap();
+            assert_eq!(cnt_st.step().unwrap(), StepResult::Row);
+            assert_eq!(cnt_st.col_i64(0), 1, "Legacy duplicate UserData.db keys must be deduplicated on first access");
+        }
+        // Subsequent call takes the zero-lock read-only fast path cleanly.
+        assert_eq!(fetch_or_seed_user_persistence(&ud_dir, "canned_messages", "fallback"), "first_val");
+
+        // Read-only legacy `UserData.db` (`user_version == 0`) must still return persisted data
+        // instead of silently falling back to `default_value`.
+        let ro_ud_dir = dir.join("userdata_legacy_ro");
+        fs::create_dir_all(&ro_ud_dir).unwrap();
+        let ro_ud_path = ro_ud_dir.join("UserData.db");
+        {
+            let udb = SqliteDb::open_readwrite_create(ro_ud_path.to_str().unwrap()).unwrap();
+            udb.execute("CREATE TABLE data (key TEXT, value TEXT);").unwrap();
+            udb.execute("INSERT INTO data VALUES ('canned_messages', 'saved_legacy_val');").unwrap();
+        }
+        let mut perms = fs::metadata(&ro_ud_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_ud_path, perms).unwrap();
+        assert_eq!(
+            fetch_or_seed_user_persistence(&ro_ud_dir, "canned_messages", "fallback"),
+            "saved_legacy_val",
+            "Read-only legacy user_version=0 UserData.db must return saved value rather than default_value"
+        );
+        let mut perms_rw = fs::metadata(&ro_ud_path).unwrap().permissions();
+        perms_rw.set_readonly(false);
+        fs::set_permissions(&ro_ud_path, perms_rw).unwrap();
 
         let _ = fs::remove_dir_all(&dir);
     }
