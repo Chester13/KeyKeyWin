@@ -21,7 +21,7 @@
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 與 WOW64 x86" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
     <a href="#核心系統架構"><img src="docs/assets/badge-rust.svg" alt="純 Rust 核心：零外部套件" height="24" /></a>
-    <a href="#私隱保障與開源詞庫授權"><img src="docs/assets/badge-privacy.svg" alt="100% 離線、零追蹤" height="24" /></a>
+    <a href="#私隱保障與開源詞庫授權"><img src="docs/assets/badge-privacy.svg" alt="離線輸入法引擎、零追蹤" height="24" /></a>
     <a href="LICENSE.txt"><img src="docs/assets/badge-license.svg" alt="MIT 開源授權" height="24" /></a>
     <a href="README.md"><img src="docs/assets/badge-lang-en.svg" alt="README: English" height="24" /></a>
   </p>
@@ -88,7 +88,7 @@
 
 ### 如何更新版本
 
-- **一鍵應用程式內檢查更新：** 點按浮動語言列或工作列圖示的 `⚙` → **檢查更新...**（或開啟 **偏好設定 → 關於 → 檢查更新**）。`KeyKeyPreferences.exe` 會透過 HTTPS 查詢 GitHub Releases，自動核對下載安裝檔的 `SHA256SUMS.txt` 校驗值，再啟動一鍵 **立即升級** 精靈。
+- **一鍵應用程式內檢查更新：** 點按浮動語言列的 `⚙`（或右鍵點按工作列 KeyKey 圖示）→ **檢查更新...**，或開啟 **偏好設定 → 關於 → 檢查更新**。`KeyKeyPreferences.exe` 會透過 HTTPS 查詢 GitHub Releases，自動核對下載安裝檔的 `SHA256SUMS.txt` 校驗值，再啟動一鍵 **立即升級** 精靈。
 - **直接覆蓋升級安裝：** 您亦可直接下載並執行最新版 `KeyKeyWin-Setup-X.Y.Z.exe`，無需先行移除舊版。兩種方式均會免重啟熱更新執行中的輸入法引擎，並 100% 完整保留 `%APPDATA%\KeyKey` 內的個人詞庫、粵語常用詞頻、自訂 `.cin` 碼表及偏好設定。
 
 <details>
@@ -104,7 +104,7 @@
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
-- **乾淨解除安裝：** 隨時前往 **Windows 11 設定 → 應用程式 → 已安裝的應用程式 → KeyKey for Windows 11**（會開啟 `KeyKeyUninstall.exe`，預設將 `%APPDATA%\KeyKey` 個人詞庫與自訂 `.cin` 表格安全保留於 Medium 完整性層級，亦可勾選一併徹底刪除），或以指令靜默解除安裝：
+- **乾淨解除安裝：** 隨時前往 **Windows 11 設定 → 應用程式 → 已安裝的應用程式 → KeyKey for Windows 11**（會開啟 `KeyKeyUninstall.exe`，預設將 `%APPDATA%\KeyKey` 個人詞庫與自訂 `.cin` 表格安全保留於 Medium 完整性層級，亦可勾選一併徹底刪除個人資料及 `%LOCALAPPDATA%\KeyKeyWin\Updates` 更新暫存），或以指令靜默解除安裝：
   ```powershell
   & "$env:ProgramFiles\KeyKeyWin\KeyKeyUninstall.exe" --quiet
   ```
@@ -202,6 +202,7 @@
 | **粵語與香港支援** | 僅支援簡單 `.cin` 查表或偏重台灣注音 | **連續智慧粵語 Viterbi 引擎**（耶魯／粵拼／劉錫祥／教院）+ 精修香港 **速成／倉頡 `5代` 與 `3代`** + HKSCS 第二平面 |
 | **Windows 11 原生體驗** | 舊式 IMM32 `.ime` 與 `.NET 2.0` 視窗 | 原生處理程序內 `x64` + `x86` **TSF（`IMMERSIVESUPPORT`）**、每螢幕 DPI **Direct2D/DirectWrite** 與全螢幕 UILess 支援 |
 | **授權與詞庫來源** | 難以稽核的舊式二進位資料庫或混合 Copyleft／非商用語料 | **MIT 開源授權**；**19 個經 SHA-256 校驗的純文字寬鬆授權資料集**（`MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0`；零 `BSD-3-Clause`、零 `GPL`/`LGPL`/`NC`） |
+| **版本更新與升級** | 2009 年起停止維護；需手動移除再重裝 | **使用者主動觸發的 SHA-256 校驗內建更新器** + 免重啟一鍵熱更新，100% 保留 `%APPDATA%\KeyKey` 個人資料 |
 
 <details>
 <summary><strong>為何 2009 年原版 KeyKey 無法在 Windows 11 正常運作？</strong></summary>
@@ -235,6 +236,7 @@
 - **雙架構處理程序內 COM（`KeyKeyTSF64.dll` 與 `KeyKeyTSF32.dll`）：** 註冊主語言 `0x0C04`（`zh-HK`）及相容 `0x0404`（`zh-TW`）設定檔，完整實作 `IMMERSIVESUPPORT`、`SYSTRAYSUPPORT`、`UIELEMENTENABLED`、`INPUTMODECOMPARTMENT`、`COMLESS` 與 `DISPLAYATTRIBUTEPROVIDER`。
 - **Direct2D + DirectWrite 每螢幕 DPI 介面：** 採用 `zh-HK` 地區字形塑形並支援 HKSCS 第二平面字元回退，涵蓋 `FloatingBarWindow`、`InputBufferWindow`（當宿主程式拒絕內嵌組字 `StartComposition` 時自動接管）、`CandidateWindow`、`PunctuationKeyboardWindow`、`SymbolWindow`、`NotifyWindow` 以及專為全螢幕 UILess 應用程式設計的 `ITfCandidateListUIElement`。
 - **Chromium 零 `SetText` 翻頁與熱更新切換：** 空白鍵純翻頁絕不在 Chromium `TSFTextStore` 內重複寫入 `ITfRange::SetText`；升級安裝時自動透過 `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` 熱替換執行中引擎。
+- **離線 TSF 防火牆與 SHA-256 校驗手動更新器：** `KeyKeyTSF64.dll`、`KeyKeyTSF32.dll` 與 `KeyKeyPhraseHelper.dll` 維持零網路函式庫匯入；版本檢查僅於使用者在 `KeyKeyPreferences.exe` 主動點按時透過 HTTPS 執行，具備嚴格 GitHub 重新導向白名單、`SHA256SUMS.txt` 與 GitHub API 雙重雜湊驗證、ACL 保護的 `%LOCALAPPDATA%\KeyKeyWin\Updates` 暫存目錄，以及 `--upgrade` 一鍵交接 `KeyKeySetup.exe`。
 
 ---
 
@@ -306,8 +308,8 @@ KeyKeyWin/
 ├── WindowsModern/
 │   ├── Core/          # C++17 靜態封裝與 PhraseBridge 輔助 DLL
 │   ├── TSF/           # 處理程序內 x64/x86 TSF COM 伺服器與 Direct2D/DirectWrite 介面
-│   ├── Preferences/   # .NET 4.8 Per-Monitor DPI V2 偏好設定與個人詞庫編輯器
-│   ├── Installer/     # 單檔圖形安裝精靈與零殘留解除安裝程式
+│   ├── Preferences/   # .NET 4.8 Per-Monitor DPI V2 偏好設定、詞庫編輯器與 SHA-256 更新器
+│   ├── Installer/     # 單檔一鍵升級／安裝精靈與零殘留解除安裝程式
 │   └── Resources/     # 高 DPI KeyKey.ico 圖示與資訊清單
 ├── Tools/             # Build-KeyKeyWin.bat、BuildDatabase.py、GenerateKeyKeyIcon.cs
 ├── Packaging/         # Windows 安裝包組裝與 PowerShell 安裝／移除腳本
@@ -327,7 +329,7 @@ KeyKeyWin/
   <a href="#初心與理念"><img src="docs/assets/badge-community-zh.svg" alt="文化傳承: 守護粵語 我手寫我口" height="24" /></a>
 </p>
 
-如果 KeyKeyWin 讓你重拾當年經典 KeyKey 爽快順手的打字節奏，或者幫助你在 Windows 11 更自在地書寫香港粵語，歡迎在 GitHub 頁面的右上角點按 **Star** 支持這個開源專案。每一顆 Star 都能讓更多粵語與繁體中文用家發現 KeyKeyWin；你亦可以點按 **Watch → Custom → Releases** 追蹤後續版本更新，並分享給身邊懷念 KeyKey 的朋友。
+如果 KeyKeyWin 讓你重拾當年經典 KeyKey 爽快順手的打字節奏，或者幫助你在 Windows 11 更自在地書寫香港粵語，歡迎在 GitHub 頁面的右上角點按 **Star** 支持這個開源專案。每一顆 Star 都能讓更多粵語與繁體中文用家發現 KeyKeyWin；你亦可以點按 **Watch → Custom → Releases** 追蹤後續版本更新，或隨時於輸入法選單點按「**檢查更新...**」一鍵升級，並分享給身邊懷念 KeyKey 的朋友。
 
 ---
 

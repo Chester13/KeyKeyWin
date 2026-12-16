@@ -21,7 +21,7 @@
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 and WOW64 x86" height="24" /></a>
     <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
     <a href="#under-the-hood-systems-architecture"><img src="docs/assets/badge-rust.svg" alt="Core Engine: Pure Rust, 0 Crates" height="24" /></a>
-    <a href="#privacy-and-clean-room-mit-licensing"><img src="docs/assets/badge-privacy.svg" alt="Privacy: 100% Offline, 0 Telemetry" height="24" /></a>
+    <a href="#privacy-and-clean-room-mit-licensing"><img src="docs/assets/badge-privacy.svg" alt="Privacy: Offline IME, 0 Telemetry" height="24" /></a>
     <a href="LICENSE.txt"><img src="docs/assets/badge-license.svg" alt="License: MIT" height="24" /></a>
     <a href="README.zh-HK.md"><img src="docs/assets/badge-lang-zh.svg" alt="README: 繁體中文" height="24" /></a>
   </p>
@@ -88,7 +88,7 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 ### How to Update
 
-- **1-Click In-App Update:** Click `⚙` → **Check for Updates...** (`檢查更新...`) on the Floating Bar or taskbar icon (or open **Preferences → About → Check for Updates**). `KeyKeyPreferences.exe` checks GitHub Releases over HTTPS, verifies the downloaded installer against `SHA256SUMS.txt`, and opens the 1-click **Upgrade Now** wizard.
+- **1-Click In-App Update:** Click `⚙` on the Floating Bar (or right-click the taskbar icon) → **Check for Updates...** (`檢查更新...`), or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.exe` checks GitHub Releases over HTTPS, verifies the downloaded installer against `SHA256SUMS.txt`, and opens the 1-click **Upgrade Now** wizard.
 - **Direct Over-Install:** You can also download and run any newer `KeyKeyWin-Setup-X.Y.Z.exe` directly over an existing installation without uninstalling first. Both methods hot-swap the active IME engine with no reboot and preserve 100% of `%APPDATA%\KeyKey` (personal phrases, learned Cantonese frequencies, custom `.cin` tables, and preferences).
 
 <details>
@@ -104,7 +104,7 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
-- **Clean Uninstall:** Remove anytime from **Windows 11 Settings → Apps → Installed apps → KeyKey for Windows 11** (`KeyKeyUninstall.exe` preserves your `%APPDATA%\KeyKey` user phrases and custom `.cin` tables at safe Medium integrity level by default, or deletes all user data on request), or silently via:
+- **Clean Uninstall:** Remove anytime from **Windows 11 Settings → Apps → Installed apps → KeyKey for Windows 11** (`KeyKeyUninstall.exe` preserves your `%APPDATA%\KeyKey` user phrases and custom `.cin` tables at safe Medium integrity level by default, or deletes all user data including `%LOCALAPPDATA%\KeyKeyWin\Updates` on request), or silently via:
   ```powershell
   & "$env:ProgramFiles\KeyKeyWin\KeyKeyUninstall.exe" --quiet
   ```
@@ -202,6 +202,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 | **Cantonese & HK Suite** | Basic `.cin` lookups or Taiwan-only Mandarin focus | **Continuous Cantonese Viterbi** (*Yale*, *Jyutping*, *Sidney Lau*, *EduHK*) + curated HK **Quick/Cangjie `5代` & `3代`** + HKSCS Plane-2 |
 | **Windows 11 Native UI** | Legacy IMM32 `.ime` & `.NET 2.0` dialogs | Native in-process `x64` + `x86` **TSF (`IMMERSIVESUPPORT`)**, Per-Monitor DPI **Direct2D/DirectWrite**, & fullscreen UILess support |
 | **IP & Reproducibility** | Opaque legacy binary seeds or mixed copyleft/NC corpora | **MIT License**; **19 SHA-256-pinned plain-text datasets** (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`; zero `BSD-3-Clause`, zero `GPL`/`LGPL`/`NC`) |
+| **Updates & Lifecycle** | Abandoned 2009 installer; manual uninstall and reinstall | **User-initiated SHA-256-verified in-app updater** + 1-click no-reboot hot-swap upgrades preserving 100% of `%APPDATA%\KeyKey` |
 
 <details>
 <summary><strong>Why original 2009 KeyKey stopped working on Windows 11</strong></summary>
@@ -235,6 +236,7 @@ User phrase learning and dynamic candidate frequency link directly against Windo
 - **Dual-architecture in-process COM (`KeyKeyTSF64.dll` & `KeyKeyTSF32.dll`):** Registers primary `0x0C04` (`zh-HK`) and compatibility `0x0404` (`zh-TW`) profiles with `IMMERSIVESUPPORT`, `SYSTRAYSUPPORT`, `UIELEMENTENABLED`, `INPUTMODECOMPARTMENT`, `COMLESS`, and `DISPLAYATTRIBUTEPROVIDER`.
 - **Direct2D + DirectWrite Per-Monitor DPI UI:** Uses `zh-HK` locale glyph shaping with HKSCS Plane-2 fallback across `FloatingBarWindow`, `InputBufferWindow` (automatically activating whenever a host rejects inline `StartComposition`), `CandidateWindow`, `PunctuationKeyboardWindow`, `SymbolWindow`, `NotifyWindow`, and `ITfCandidateListUIElement` for fullscreen UILess apps.
 - **Zero-`SetText` Chromium Paging & Live Hot-Swap:** Candidate-only `Space` page flips never mutate `ITfRange::SetText` inside Chromium `TSFTextStore`, and upgrades cycle `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` so open apps pick up updated engines cleanly.
+- **Offline TSF Firewall & SHA-256-Verified Manual Updater:** Keeps `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, and `KeyKeyPhraseHelper.dll` strictly offline (`0` network DLL imports); user-initiated update checks run exclusively inside `KeyKeyPreferences.exe` over HTTPS with a strict GitHub redirect-hop allowlist, dual `SHA256SUMS.txt` and GitHub API digest verification in ACL-protected `%LOCALAPPDATA%\KeyKeyWin\Updates` staging, and 1-click `--upgrade` handoff to `KeyKeySetup.exe`.
 
 ---
 
@@ -306,8 +308,8 @@ KeyKeyWin/
 ├── WindowsModern/
 │   ├── Core/          # C++17 static facade & PhraseBridge helper DLL
 │   ├── TSF/           # In-process x64/x86 TSF COM servers & Direct2D/DirectWrite UI
-│   ├── Preferences/   # .NET 4.8 Per-Monitor DPI V2 Preferences & User Phrase Editor
-│   ├── Installer/     # Single-file GUI Setup wizard & zero-residue Uninstaller
+│   ├── Preferences/   # .NET 4.8 Per-Monitor DPI V2 Preferences, Phrase Editor & SHA-256 Updater
+│   ├── Installer/     # Single-file 1-click Upgrade / Setup wizard & zero-residue Uninstaller
 │   └── Resources/     # HiDPI KeyKey.ico icon & manifests
 ├── Tools/             # Build-KeyKeyWin.bat, BuildDatabase.py, GenerateKeyKeyIcon.cs
 ├── Packaging/         # Windows installer staging & PowerShell install/uninstall scripts
@@ -327,7 +329,7 @@ KeyKeyWin/
   <a href="#our-story"><img src="docs/assets/badge-community-en.svg" alt="Heritage: Keep 我手寫我口 Alive" height="24" /></a>
 </p>
 
-If KeyKeyWin brings back the crisp typing flow you loved in classic KeyKey, or helps you write natural Cantonese on Windows 11, please click **Star** at the top-right of this GitHub repository. A star is the best way to help more Cantonese and Traditional Chinese typists discover this open-source project, and you can also click **Watch → Custom → Releases** to stay notified of new versions.
+If KeyKeyWin brings back the crisp typing flow you loved in classic KeyKey, or helps you write natural Cantonese on Windows 11, please click **Star** at the top-right of this GitHub repository. A star is the best way to help more Cantonese and Traditional Chinese typists discover this open-source project, and you can also click **Watch → Custom → Releases** to stay notified of new versions, or check anytime via **Check for Updates...** inside KeyKey.
 
 ---
 

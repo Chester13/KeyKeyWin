@@ -52,7 +52,7 @@
 
   <!-- BOTTOM LANE: Windows 11 In-Process Runtime Architecture -->
   <rect x="28" y="168" width="1064" height="306" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2"/>
-  <text x="46" y="190" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="#475569" letter-spacing="0.6">WINDOWS 11 IN-PROCESS RUNTIME ARCHITECTURE (100% OFFLINE · ZERO BACKGROUND DAEMON)</text>
+  <text x="46" y="190" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" fill="#475569" letter-spacing="0.6">WINDOWS 11 IN-PROCESS IME RUNTIME ARCHITECTURE (100% OFFLINE ENGINE · ZERO BACKGROUND DAEMON)</text>
 
   <!-- Vertical Pipeline -> Shared RAM Arrow -->
   <line x1="916" y1="132" x2="916" y2="202" stroke="#7C3AED" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arrow-purple)"/>
@@ -120,5 +120,5 @@
   <text x="912" y="383" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" fill="#047857">user_db_meta.data_version Live Coherency</text>
   <text x="912" y="401" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.5" fill="#065F46">%APPDATA%\KeyKey (SID-Backed Low/Medium IL)</text>
   <rect x="758" y="414" width="308" height="26" rx="6" fill="#D1FAE5"/>
-  <text x="912" y="431" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.8" font-weight="700" fill="#064E3B">↔ KeyKeyPreferences.exe (.NET 4.8 + PhraseHelper)</text>
+  <text x="912" y="431" text-anchor="middle" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="10.3" font-weight="700" fill="#064E3B">↔ KeyKeyPreferences.exe (.NET 4.8 · Phrases · Updater)</text>
 </svg>
