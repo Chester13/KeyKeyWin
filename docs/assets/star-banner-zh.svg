@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="92" viewBox="0 0 920 92" role="img" aria-label="請在 GitHub 右上角點按 Star 支持 KeyKeyWin">
+  <title>點按 Star 支持 KeyKeyWin</title>
+  <defs>
+    <linearGradient id="banner-bg-zh" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2D1B4E"/>
+      <stop offset="100%" stop-color="#3B1F68"/>
+    </linearGradient>
+    <linearGradient id="btn-gold-zh" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="916" height="88" rx="14" fill="url(#banner-bg-zh)" stroke="#7C3AED" stroke-width="1.5"/>
+  <rect x="22" y="22" width="48" height="48" rx="12" fill="#4C2882" stroke="#F59E0B" stroke-width="1.4"/>
+  <polygon points="0,-6 1.41,-1.94 5.71,-1.85 2.28,0.74 3.53,4.85 0,2.40 -3.53,4.85 -2.28,0.74 -5.71,-1.85 -1.41,-1.94" transform="translate(46 46.5) scale(2.15)" fill="#FBBF24"/>
+  <g font-family="Segoe UI,Microsoft JhengHei UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif">
+    <text x="88" y="40" font-size="15.5" font-weight="700" fill="#FFFFFF">喜歡 KeyKeyWin，或者懷念當年經典 KeyKey 的順手感覺？</text>
+    <text x="88" y="63" font-size="12.5" font-weight="400" fill="#E2E8F0">請在 GitHub 右上角點按 Star 支持，讓更多香港粵語與繁體中文用家找回這份熟悉的打字體驗。</text>
+  </g>
+  <rect x="724" y="24" width="174" height="44" rx="10" fill="url(#btn-gold-zh)" stroke="#FCD34D" stroke-width="1"/>
+  <polygon points="0,-6 1.41,-1.94 5.71,-1.85 2.28,0.74 3.53,4.85 0,2.40 -3.53,4.85 -2.28,0.74 -5.71,-1.85 -1.41,-1.94" transform="translate(749 46.3) scale(1.25)" fill="#FFFFFF"/>
+  <text x="822" y="51" text-anchor="middle" font-family="Segoe UI,Microsoft JhengHei UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">點按 Star 支持</text>
+</svg>

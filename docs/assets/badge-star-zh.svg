@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188" height="24" viewBox="0 0 188 24" role="img" aria-label="GitHub: 按 Star 支持專案">
+  <title>GitHub: 按 Star 支持專案</title>
+  <defs>
+    <linearGradient id="bg-star-zh" x2="0" y2="100%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".14"/>
+    </linearGradient>
+    <clipPath id="clip-star-zh">
+      <rect width="188" height="24" rx="6" fill="#fff"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip-star-zh)">
+    <rect width="76" height="24" fill="#2D1B4E"/>
+    <rect x="76" width="112" height="24" fill="#D97706"/>
+    <rect width="188" height="24" fill="url(#bg-star-zh)"/>
+  </g>
+  <polygon points="0,-6 1.41,-1.94 5.71,-1.85 2.28,0.74 3.53,4.85 0,2.40 -3.53,4.85 -2.28,0.74 -5.71,-1.85 -1.41,-1.94" transform="translate(14 12.2) scale(0.95)" fill="#FBBF24"/>
+  <g fill="#ffffff" text-anchor="middle" font-family="Segoe UI,Microsoft JhengHei UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="600">
+    <text x="47" y="16" letter-spacing="0.4">GITHUB</text>
+    <text x="132" y="16">按 Star 支持專案</text>
+  </g>
+</svg>

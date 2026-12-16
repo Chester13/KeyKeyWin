@@ -17,6 +17,7 @@
 
   <p>
     <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.2" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 and WOW64 x86" height="24" /></a>
     <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
     <a href="#under-the-hood-systems-architecture"><img src="docs/assets/badge-rust.svg" alt="Core Engine: Pure Rust, 0 Crates" height="24" /></a>
@@ -32,6 +33,7 @@
     <a href="#input-methods-and-everyday-shortcuts">Input Methods</a> &nbsp;·&nbsp;
     <a href="#why-keykeywin-stands-apart">Why KeyKeyWin</a> &nbsp;·&nbsp;
     <a href="#under-the-hood-systems-architecture">Architecture</a> &nbsp;·&nbsp;
+    <a href="#support-keykeywin">Support</a> &nbsp;·&nbsp;
     <a href="#author">Author</a> &nbsp;·&nbsp;
     <a href="#privacy-and-clean-room-mit-licensing">Licensing</a> &nbsp;·&nbsp;
     <a href="#building-and-testing-from-source">Build</a>
@@ -50,6 +52,10 @@
 It is also built to **preserve the living art of 「我手寫我口」 (*writing directly as we speak*)** for Cantonese speakers. Expressing everyday spoken Cantonese naturally (`唔該晒`, `喺邊度`, `屋企`, `傾偈`) is a cherished part of Hong Kong and Cantonese culture. While remaining a complete Traditional Chinese IME suite (Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin`), KeyKeyWin puts natural continuous Cantonese first so Cantonese speakers can write in their own voice effortlessly.
 
 **Built clean-room from the ground up, not a fork, for the next 20+ years.** KeyKeyWin contains zero legacy 2008–2009 source code and is **not** a fork or compatibility wrapper. Every layer, from its zero-dependency pure-Rust linguistic core and `"KKLM2026"` zero-copy memory-mapped lexicon to its native in-process Windows TSF COM servers, Per-Monitor HiDPI Direct2D/DirectWrite UI, and OS-serviced `winsqlite3.dll` WAL database, was engineered from scratch using modern systems technology and methodology, with zero external runtime dependencies, in the hope that this software will live on across Windows 11 and future generations of Windows for the next 20 years and beyond.
+
+<p align="center">
+  <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/star-banner-en.svg" alt="Star KeyKeyWin on GitHub to help more Cantonese and Traditional Chinese users discover it" width="100%" /></a>
+</p>
 
 ---
 
@@ -304,6 +310,18 @@ KeyKeyWin/
 ```
 
 </details>
+
+---
+
+## Support KeyKeyWin
+
+<p align="center">
+  <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>&nbsp;
+  <a href="https://github.com/keithligh/KeyKeyWin/releases"><img src="docs/assets/badge-watch-en.svg" alt="Updates: Watch Releases" height="24" /></a>&nbsp;
+  <a href="#our-story"><img src="docs/assets/badge-community-en.svg" alt="Heritage: Keep 我手寫我口 Alive" height="24" /></a>
+</p>
+
+If KeyKeyWin brings back the crisp typing flow you loved in classic KeyKey, or helps you write natural Cantonese on Windows 11, please click **Star** at the top-right of this GitHub repository. A star is the best way to help more Cantonese and Traditional Chinese typists discover this open-source project, and you can also click **Watch → Custom → Releases** to stay notified of new versions.
 
 ---
 

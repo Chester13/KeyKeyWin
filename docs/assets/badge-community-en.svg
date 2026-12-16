@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="232" height="24" viewBox="0 0 232 24" role="img" aria-label="Heritage: Keep 我手寫我口 Alive">
+  <title>Heritage: Keep 我手寫我口 Alive</title>
+  <defs>
+    <linearGradient id="bg-comm-en" x2="0" y2="100%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".12"/>
+    </linearGradient>
+    <clipPath id="clip-comm-en">
+      <rect width="232" height="24" rx="6" fill="#fff"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip-comm-en)">
+    <rect width="82" height="24" fill="#1E293B"/>
+    <rect x="82" width="150" height="24" fill="#0D9488"/>
+    <rect width="232" height="24" fill="url(#bg-comm-en)"/>
+  </g>
+  <g fill="#ffffff" text-anchor="middle" font-family="Segoe UI,Microsoft JhengHei UI,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="11" font-weight="600">
+    <text x="41" y="16" letter-spacing="0.4">HERITAGE</text>
+    <text x="157" y="16">Keep 我手寫我口 Alive</text>
+  </g>
+</svg>

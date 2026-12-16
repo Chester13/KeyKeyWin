@@ -17,6 +17,7 @@
 
   <p>
     <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.2" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 與 WOW64 x86" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
     <a href="#核心系統架構"><img src="docs/assets/badge-rust.svg" alt="純 Rust 核心：零外部套件" height="24" /></a>
@@ -32,6 +33,7 @@
     <a href="#內建輸入法與常用快捷鍵">輸入法與快捷鍵</a> &nbsp;·&nbsp;
     <a href="#為何選擇-keykeywin">為何選擇 KeyKeyWin</a> &nbsp;·&nbsp;
     <a href="#核心系統架構">系統架構</a> &nbsp;·&nbsp;
+    <a href="#支持與推廣">支持專案</a> &nbsp;·&nbsp;
     <a href="#作者">作者</a> &nbsp;·&nbsp;
     <a href="#私隱保障與開源詞庫授權">開源授權</a> &nbsp;·&nbsp;
     <a href="#從原始碼編譯與測試">從原始碼編譯</a>
@@ -50,6 +52,10 @@
 同時，我們亦希望透過順手自然的粵語輸入法，**守護並傳承粵語「我手寫我口」的書寫藝術**。能夠隨心所欲地打出日常粵語（如 `唔該晒`、`喺邊度`、`屋企`、`傾偈`），是粵語使用者珍貴的語言文化與生活印記。KeyKeyWin 在齊備全套繁體中文輸入法（速成、倉頡、五筆畫、注音與自訂 `.cin`）的基礎上，堅持以粵語輸入為先，讓粵語用家可以毫無阻礙地寫出自己的聲音。
 
 **由零開始的淨室（Clean-Room）重構，並非分支（Fork），為未來二十年而建。** KeyKeyWin 不含任何 2008–2009 年舊版程式碼，亦**不是**舊專案的 Fork 或相容性封裝層。由零外部依賴的純 Rust 語言引擎與 `"KKLM2026"` 零拷貝共享記憶體詞庫，到原生處理程序內 Windows TSF COM 伺服器、每螢幕高 DPI Direct2D/DirectWrite 介面，以及系統原生 `winsqlite3.dll` WAL 詞庫同步，每一個環節均以當代系統工程技術與方法論由零打造，不依賴任何額外執行階段套件，期望它能穩健地陪伴用家走過 Windows 11 以至未來二十年甚至更長遠的各代 Windows 系統。
+
+<p align="center">
+  <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/star-banner-zh.svg" alt="請在 GitHub 右上角點按 Star 支持 KeyKeyWin" width="100%" /></a>
+</p>
 
 ---
 
@@ -304,6 +310,18 @@ KeyKeyWin/
 ```
 
 </details>
+
+---
+
+## 支持與推廣
+
+<p align="center">
+  <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>&nbsp;
+  <a href="https://github.com/keithligh/KeyKeyWin/releases"><img src="docs/assets/badge-watch-zh.svg" alt="版本通知: Watch 新版本" height="24" /></a>&nbsp;
+  <a href="#初心與理念"><img src="docs/assets/badge-community-zh.svg" alt="文化傳承: 守護粵語 我手寫我口" height="24" /></a>
+</p>
+
+如果 KeyKeyWin 讓你重拾當年經典 KeyKey 爽快順手的打字節奏，或者幫助你在 Windows 11 更自在地書寫香港粵語，歡迎在 GitHub 頁面的右上角點按 **Star** 支持這個開源專案。每一顆 Star 都能讓更多粵語與繁體中文用家發現 KeyKeyWin；你亦可以點按 **Watch → Custom → Releases** 追蹤後續版本更新，並分享給身邊懷念 KeyKey 的朋友。
 
 ---
 
