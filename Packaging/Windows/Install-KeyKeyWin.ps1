@@ -38,263 +38,18 @@ public static extern bool InstallLayoutOrTipUserReg(
 "@
 }
 
-if (-not ("KeyKeyWinNative.TsfHotSwapInterop" -as [type])) {
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-using System.Security.AccessControl;
-using System.Security.Principal;
-using System.Threading;
-
-namespace KeyKeyWinNative
-{
-    public static class TsfHotSwapInterop
-    {
-        private static readonly Guid ClsidTfInputProcessorProfiles = new Guid("33C53A50-F456-4884-B049-85FD643ECFED");
-        private static readonly Guid ClsidKeyKeyTextService = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C101");
-        private static readonly Guid GuidKeyKeyProfile = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C102");
-        private static readonly Guid GuidTfcatTipKeyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31");
-
-        private const uint TfProfileTypeInputProcessor = 0x0001;
-        private const uint TfRipFlagFreeUnusedLibraries = 0x00000001;
-        private const uint TfIppmfForSession = 0x20000000;
-        private const uint TfIppmfEnableProfile = 0x00000001;
-        private const uint IlotUninstall = 0x00000001;
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct TF_INPUTPROCESSORPROFILE
-        {
-            public uint dwProfileType;
-            public ushort langid;
-            public Guid clsid;
-            public Guid guidProfile;
-            public Guid catid;
-            public IntPtr hklSubstitute;
-            public uint dwCaps;
-            public IntPtr hkl;
-            public uint dwFlags;
-        }
-
-        [ComImport]
-        [Guid("71C6E74C-0F28-11D8-A82A-00065B84435C")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface ITfInputProcessorProfileMgr
-        {
-            [PreserveSig] int ActivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
-            [PreserveSig] int DeactivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
-            [PreserveSig] int GetProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, out TF_INPUTPROCESSORPROFILE pProfile);
-            [PreserveSig] int EnumProfiles(ushort langid, out IntPtr ppEnum);
-            [PreserveSig] int ReleaseInputProcessor(ref Guid rclsid, uint dwFlags);
-            [PreserveSig] int RegisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, [MarshalAs(UnmanagedType.LPWStr)] string pchDesc, uint cchDesc, [MarshalAs(UnmanagedType.LPWStr)] string pchIconFile, uint cchFile, uint uIconIndex, IntPtr hklsubstitute, uint dwPreferredLayout, int bEnabledByDefault, uint dwFlags);
-            [PreserveSig] int UnregisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, uint dwFlags);
-            [PreserveSig] int GetActiveProfile(ref Guid catid, out TF_INPUTPROCESSORPROFILE pProfile);
-        }
-
-        [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        private static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
-
-        private static void RunSta(Action action)
-        {
-            Thread t = new Thread(() => { try { action(); } catch { } });
-            t.IsBackground = true;
-            t.SetApartmentState(ApartmentState.STA);
-            t.Start();
-            t.Join(5000);
-        }
-
-        // Returns 0 if KeyKey was not active, or the active LANGID (0x0C04 / 0x0404) if it was active.
-        public static int ReleaseActiveKeyKeyTip(string tipIdHk, string tipIdTw)
-        {
-            int activeLang = 0;
-            EventWaitHandle evictEvent = null;
-            try
-            {
-                try
-                {
-                    var evSec = new EventWaitHandleSecurity();
-                    var curUser = WindowsIdentity.GetCurrent().User;
-                    if (curUser != null)
-                    {
-                        evSec.AddAccessRule(new EventWaitHandleAccessRule(
-                            curUser, EventWaitHandleRights.FullControl, AccessControlType.Allow));
-                    }
-                    evSec.AddAccessRule(new EventWaitHandleAccessRule(
-                        new SecurityIdentifier("S-1-15-2-1"), EventWaitHandleRights.Synchronize, AccessControlType.Allow));
-                    bool createdNew;
-                    evictEvent = new EventWaitHandle(
-                        true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent", out createdNew, evSec);
-                    evictEvent.Set();
-                }
-                catch
-                {
-                    try
-                    {
-                        evictEvent = new EventWaitHandle(
-                            true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent");
-                        evictEvent.Set();
-                    }
-                    catch { }
-                }
-
-                object hotSwapGate = new object();
-                int fallbackClaimed = 0;
-                int tipHkUninstalled = 0;
-                int tipTwUninstalled = 0;
-                RunSta(() =>
-                {
-                    object rawMgr = null;
-                    ITfInputProcessorProfileMgr profMgr = null;
-                    try
-                    {
-                        try
-                        {
-                            Type comType = Type.GetTypeFromCLSID(ClsidTfInputProcessorProfiles, false);
-                            if (comType != null)
-                            {
-                                rawMgr = Activator.CreateInstance(comType);
-                                profMgr = rawMgr as ITfInputProcessorProfileMgr;
-                            }
-                        }
-                        catch { }
-
-                        if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
-                        {
-                            return;
-                        }
-
-                        bool workerGateTaken = false;
-                        try
-                        {
-                            Monitor.TryEnter(hotSwapGate, 1000, ref workerGateTaken);
-                            if (!workerGateTaken || Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
-                            {
-                                return;
-                            }
-
-                            Guid clsid = ClsidKeyKeyTextService;
-                            Guid guidProfile = GuidKeyKeyProfile;
-                            if (profMgr != null)
-                            {
-                                Guid catKeyboard = GuidTfcatTipKeyboard;
-                                TF_INPUTPROCESSORPROFILE prof;
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                if (profMgr.GetActiveProfile(ref catKeyboard, out prof) == 0 &&
-                                    prof.clsid == ClsidKeyKeyTextService &&
-                                    Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                                {
-                                    int detectedLang = (prof.langid == 0x0404 || prof.langid == 0x0C04) ? (int)prof.langid : 0x0C04;
-                                    Interlocked.Exchange(ref activeLang, detectedLang);
-                                }
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0C04, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0404, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                            }
-
-                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                            if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
-                            {
-                                try { InstallLayoutOrTip(tipIdHk, IlotUninstall); } catch { }
-                            }
-
-                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                            if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
-                            {
-                                try { InstallLayoutOrTip(tipIdTw, IlotUninstall); } catch { }
-                            }
-
-                            if (profMgr != null && Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                            {
-                                try { profMgr.ReleaseInputProcessor(ref clsid, TfRipFlagFreeUnusedLibraries); } catch { }
-                            }
-                        }
-                        finally
-                        {
-                            if (workerGateTaken)
-                            {
-                                Monitor.Exit(hotSwapGate);
-                            }
-                        }
-                    }
-                    catch { }
-                    finally
-                    {
-                        if (rawMgr != null) { try { Marshal.ReleaseComObject(rawMgr); } catch { } }
-                    }
-                });
-                Interlocked.Exchange(ref fallbackClaimed, 1);
-                bool fallbackGateTaken = false;
-                try
-                {
-                    Monitor.TryEnter(hotSwapGate, 1000, ref fallbackGateTaken);
-                    if (fallbackGateTaken)
-                    {
-                        if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
-                        {
-                            try { InstallLayoutOrTip(tipIdHk, IlotUninstall); } catch { }
-                        }
-                        if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
-                        {
-                            try { InstallLayoutOrTip(tipIdTw, IlotUninstall); } catch { }
-                        }
-                    }
-                }
-                finally
-                {
-                    if (fallbackGateTaken)
-                    {
-                        Monitor.Exit(hotSwapGate);
-                    }
-                }
-                Thread.Sleep(120);
-            }
-            finally
-            {
-                if (evictEvent != null)
-                {
-                    try { evictEvent.Reset(); } catch { }
-                    try { evictEvent.Dispose(); } catch { }
-                }
-            }
-            return Interlocked.CompareExchange(ref activeLang, 0, 0);
-        }
-
-        public static void ReactivateKeyKeyTip(ushort langId)
-        {
-            RunSta(() =>
-            {
-                object rawMgr = null;
-                try
-                {
-                    Type comType = Type.GetTypeFromCLSID(ClsidTfInputProcessorProfiles, false);
-                    if (comType != null)
-                    {
-                        rawMgr = Activator.CreateInstance(comType);
-                        var profMgr = rawMgr as ITfInputProcessorProfileMgr;
-                        if (profMgr != null)
-                        {
-                            Guid clsid = ClsidKeyKeyTextService;
-                            Guid guidProfile = GuidKeyKeyProfile;
-                            profMgr.ActivateProfile(
-                                TfProfileTypeInputProcessor,
-                                langId,
-                                ref clsid,
-                                ref guidProfile,
-                                IntPtr.Zero,
-                                TfIppmfForSession | TfIppmfEnableProfile);
-                        }
-                    }
-                }
-                catch { }
-                finally
-                {
-                    if (rawMgr != null) { try { Marshal.ReleaseComObject(rawMgr); } catch { } }
-                }
-            });
-        }
+$tsfInteropCs = Join-Path $PSScriptRoot "TsfHotSwapInterop.cs"
+if (-not (Test-Path -LiteralPath $tsfInteropCs)) {
+    $repoInteropCand = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\WindowsModern\Installer\TsfHotSwapInterop.cs"))
+    if (Test-Path -LiteralPath $repoInteropCand) {
+        $tsfInteropCs = $repoInteropCand
     }
 }
-"@
+if (-not (Test-Path -LiteralPath $tsfInteropCs)) {
+    throw "Missing required TsfHotSwapInterop.cs alongside Install-KeyKeyWin.ps1 ('$PSScriptRoot')."
+}
+if (-not ("KeyKeyWinNative.TsfHotSwapInterop" -as [type])) {
+    Add-Type -Path $tsfInteropCs
 }
 
 function Resolve-RoamingAppDataForSid {
@@ -474,14 +229,19 @@ function Resolve-TargetUserContext {
 
 function Enable-KeyKeyUserTip {
     param(
-        [string]$ResolvedSid
+        [string]$ResolvedSid,
+        [string]$UserKeyKeyDir = "",
+        $PreSnapshot = $null
     )
     $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if ([string]::Equals($currentSid, $ResolvedSid, [StringComparison]::OrdinalIgnoreCase)) {
-        $prevActiveLang = 0
+        $snap = $null
         try {
-            $prevActiveLang = [KeyKeyWinNative.TsfHotSwapInterop]::ReleaseActiveKeyKeyTip($tipIdHk, $tipIdTw)
+            $snap = [KeyKeyWinNative.TsfHotSwapInterop]::ReleaseActiveKeyKeyTipWithSnapshot($tipIdHk, $tipIdTw, $UserKeyKeyDir, $PreSnapshot)
         } catch { }
+        $prevActiveLang = if ($snap) { [int]$snap.ActiveLangId } else { 0 }
+        $hadPriorHk = ($snap -and $snap.HadHkTip)
+        $hadPriorTw = ($snap -and $snap.HadTwTip)
 
         $stateKey = "HKCU:\Software\KeyKeyWin"
         $existingMarker = $null
@@ -492,55 +252,84 @@ function Enable-KeyKeyUserTip {
             }
         }
 
-        $targetTipId = $tipIdHk
+        $tipsToInstall = New-Object System.Collections.Generic.List[string]
         if (Get-Command Get-WinUserLanguageList -ErrorAction SilentlyContinue) {
             $langList = Get-WinUserLanguageList
             $zhHk = $langList | Where-Object { $_.LanguageTag -match '^zh-(Hant-)?(HK|MO)$' } | Select-Object -First 1
             $zhTw = $langList | Where-Object { $_.LanguageTag -match '^zh-(Hant-)?TW$' } | Select-Object -First 1
-            if ($null -ne $zhHk) {
-                $targetTipId = $tipIdHk
+
+            $wantHk = $false
+            $wantTw = $false
+            if ($hadPriorHk -or $hadPriorTw) {
+                $wantHk = ($hadPriorHk -and ($null -ne $zhHk))
+                $wantTw = ($hadPriorTw -and ($null -ne $zhTw))
+            }
+            if (-not $wantHk -and -not $wantTw) {
+                if ($null -ne $zhHk) {
+                    $wantHk = $true
+                } elseif ($null -ne $zhTw) {
+                    $wantTw = $true
+                } else {
+                    if ($null -eq $existingMarker) {
+                        New-Item -Path $stateKey -Force | Out-Null
+                        Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value 1
+                    }
+                    $newZh = (New-WinUserLanguageList -Language 'zh-HK')[0]
+                    $newZh.InputMethodTips.Clear()
+                    $newZh.InputMethodTips.Add($tipIdHk)
+                    $langList.Add($newZh)
+                    $tipsToInstall.Add($tipIdHk)
+                    $wantHk = $false
+                }
+            }
+
+            if ($wantHk -and $null -ne $zhHk) {
                 if ($null -eq $existingMarker) {
                     New-Item -Path $stateKey -Force | Out-Null
                     Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value 0
                 }
-                $already = $zhHk.InputMethodTips | Where-Object {
+                $alreadyHk = $zhHk.InputMethodTips | Where-Object {
                     [string]::Equals($_, $tipIdHk, [StringComparison]::OrdinalIgnoreCase)
                 }
-                if (-not $already) {
+                if (-not $alreadyHk) {
                     $zhHk.InputMethodTips.Add($tipIdHk)
                 }
-            } elseif ($null -ne $zhTw) {
-                $targetTipId = $tipIdTw
+                if (-not $tipsToInstall.Contains($tipIdHk)) { $tipsToInstall.Add($tipIdHk) }
+            }
+            if ($wantTw -and $null -ne $zhTw) {
                 if ($null -eq $existingMarker) {
                     New-Item -Path $stateKey -Force | Out-Null
                     Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value 0
                 }
-                $already = $zhTw.InputMethodTips | Where-Object {
+                $alreadyTw = $zhTw.InputMethodTips | Where-Object {
                     [string]::Equals($_, $tipIdTw, [StringComparison]::OrdinalIgnoreCase)
                 }
-                if (-not $already) {
+                if (-not $alreadyTw) {
                     $zhTw.InputMethodTips.Add($tipIdTw)
                 }
-            } else {
-                $targetTipId = $tipIdHk
-                if ($null -eq $existingMarker) {
-                    New-Item -Path $stateKey -Force | Out-Null
-                    Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value 1
-                }
-                $newZh = (New-WinUserLanguageList -Language 'zh-HK')[0]
-                $newZh.InputMethodTips.Clear()
-                $newZh.InputMethodTips.Add($tipIdHk)
-                $langList.Add($newZh)
+                if (-not $tipsToInstall.Contains($tipIdTw)) { $tipsToInstall.Add($tipIdTw) }
             }
+
             Set-WinUserLanguageList -LanguageList $langList -Force -WarningAction SilentlyContinue
         }
-        $nativeOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($targetTipId, 0)
-        if (-not $nativeOk) {
-            Write-Warning "[Install-KeyKeyWin] input.dll!InstallLayoutOrTip returned FALSE for '$targetTipId'; WinUserLanguageList entry was still updated."
+        if ($tipsToInstall.Count -eq 0) {
+            $tipsToInstall.Add($tipIdHk)
+        }
+        foreach ($tipId in $tipsToInstall) {
+            $nativeOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($tipId, 0)
+            if (-not $nativeOk) {
+                Write-Warning "[Install-KeyKeyWin] input.dll!InstallLayoutOrTip returned FALSE for '$tipId'; WinUserLanguageList entry was still updated."
+            }
         }
         if ($prevActiveLang -gt 0) {
+            $reactivateLang = [uint16]$prevActiveLang
+            if ($prevActiveLang -eq 0x0404 -and (-not $tipsToInstall.Contains($tipIdTw))) {
+                $reactivateLang = [uint16]0x0C04
+            } elseif ($prevActiveLang -eq 0x0C04 -and (-not $tipsToInstall.Contains($tipIdHk)) -and $tipsToInstall.Contains($tipIdTw)) {
+                $reactivateLang = [uint16]0x0404
+            }
             try {
-                [KeyKeyWinNative.TsfHotSwapInterop]::ReactivateKeyKeyTip([uint16]$prevActiveLang)
+                [KeyKeyWinNative.TsfHotSwapInterop]::ReactivateKeyKeyTip($reactivateLang)
             } catch { }
         }
     } elseif (-not [string]::IsNullOrWhiteSpace($ResolvedSid)) {
@@ -559,16 +348,47 @@ function Enable-KeyKeyUserTip {
         $profileRoot = "$userHive\Control Panel\International\User Profile"
         $hadZhHk = (Test-Path "$profileRoot\zh-HK") -or (Test-Path "$profileRoot\zh-Hant-HK") -or (Test-Path "$profileRoot\zh-MO") -or (Test-Path "$profileRoot\zh-Hant-MO")
         $hadZhTw = (Test-Path "$profileRoot\zh-TW") -or (Test-Path "$profileRoot\zh-Hant-TW")
-        $targetTipId = if ($hadZhHk -or (-not $hadZhTw)) { $tipIdHk } else { $tipIdTw }
+        $foreignHadHkTip = $false
+        $foreignHadTwTip = $false
+        $foreignProfileKey = [Microsoft.Win32.Registry]::Users.OpenSubKey("$ResolvedSid\Control Panel\International\User Profile", $false)
+        if ($foreignProfileKey) {
+            try {
+                foreach ($subName in @($foreignProfileKey.GetSubKeyNames())) {
+                    $isHkSub = ($subName -match '^zh-(Hant-)?(HK|MO)$')
+                    $isTwSub = ($subName -match '^zh-(Hant-)?TW$')
+                    if (-not $isHkSub -and -not $isTwSub) { continue }
+                    $ls = $foreignProfileKey.OpenSubKey($subName, $false)
+                    if ($ls) {
+                        try {
+                            foreach ($vn in @($ls.GetValueNames())) {
+                                if ($vn.IndexOf($tipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                                    if ($isHkSub) { $foreignHadHkTip = $true }
+                                    if ($isTwSub) { $foreignHadTwTip = $true }
+                                    break
+                                }
+                            }
+                        } finally { $ls.Dispose() }
+                    }
+                }
+            } finally { $foreignProfileKey.Dispose() }
+        }
+        $foreignTips = New-Object System.Collections.Generic.List[string]
+        if ($foreignHadHkTip -and $hadZhHk) { $foreignTips.Add($tipIdHk) }
+        if ($foreignHadTwTip -and $hadZhTw) { $foreignTips.Add($tipIdTw) }
+        if ($foreignTips.Count -eq 0) {
+            $foreignTips.Add($(if ($hadZhHk -or (-not $hadZhTw)) { $tipIdHk } else { $tipIdTw }))
+        }
         if ($null -eq $existingMarker) {
             New-Item -Path $stateKey -Force | Out-Null
             Set-ItemProperty -Path $stateKey -Name "AddedZhHkLanguageEntry" -Type DWord -Value ($(if ($hadZhHk -or $hadZhTw) { 0 } else { 1 }))
         }
         # input.dll!InstallLayoutOrTipUserReg expects bare hive-relative subkeys: <SID> under HKEY_USERS and SYSTEM/SOFTWARE under HKLM.
         # ILOT_NOAPPLYTOCURRENTSESSION (0x20) writes to the target user hive without mutating the elevated admin session.
-        $nativeUserOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTipUserReg($ResolvedSid, "SYSTEM", "SOFTWARE", $targetTipId, 0x00000020)
-        if (-not $nativeUserOk) {
-            throw "[Install-KeyKeyWin] Failed to enable KeyKey TIP ('$targetTipId') for user SID '$ResolvedSid' via InstallLayoutOrTipUserReg. Sign in as that user and add KeyKey in Settings > Time & language > Language & region, or re-run Install-KeyKeyWin.ps1 from that user's session."
+        foreach ($targetTipId in $foreignTips) {
+            $nativeUserOk = [KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTipUserReg($ResolvedSid, "SYSTEM", "SOFTWARE", $targetTipId, 0x00000020)
+            if (-not $nativeUserOk) {
+                throw "[Install-KeyKeyWin] Failed to enable KeyKey TIP ('$targetTipId') for user SID '$ResolvedSid' via InstallLayoutOrTipUserReg. Sign in as that user and add KeyKey in Settings > Time & language > Language & region, or re-run Install-KeyKeyWin.ps1 from that user's session."
+            }
         }
     }
 }
@@ -593,24 +413,50 @@ if (-not $isAdmin) {
     $effectiveSid = if ($hasExplicitSid) { $TargetUserSid } else { $callerSid }
     $parentOwnsTarget = [string]::Equals($effectiveSid, $callerSid, [StringComparison]::OrdinalIgnoreCase)
 
-    Write-Host "[Install-KeyKeyWin] Requesting Administrator elevation via UAC..."
+    $callerKeyKeyDir = ""
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -InstallDir `"$InstallDir`" -TargetUserSid `"$effectiveSid`""
     if ($hasExplicitAppData) {
         $argList += " -TargetUserAppData `"$TargetUserAppData`""
+        if ($parentOwnsTarget) {
+            $callerKeyKeyDir = Join-Path $TargetUserAppData "KeyKey"
+        }
     } elseif ($parentOwnsTarget) {
         $callerCanonicalAppData = Resolve-RoamingAppDataForSid -Sid $callerSid
         $effectiveCallerAppData = if (-not [string]::IsNullOrWhiteSpace($callerCanonicalAppData)) { $callerCanonicalAppData } else { $env:APPDATA }
         $argList += " -TargetUserAppData `"$effectiveCallerAppData`""
+        $callerKeyKeyDir = Join-Path $effectiveCallerAppData "KeyKey"
     }
     if ($SkipLanguageListUpdate -or $parentOwnsTarget) {
         $argList += " -SkipLanguageListUpdate"
     }
-    $elevated = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $argList -Wait -PassThru
+
+    # Wave 2B C-M5: Pre-evict loaded DLLs before elevation on upgrades (without ILOT_UNINSTALL) so
+    # the elevated worker unlocks & prunes the retired runtime-* folder immediately; restore if cancelled.
+    $preSnap = $null
+    $isUpgrade = Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin"
+    if ($isUpgrade -and $parentOwnsTarget -and (-not $SkipLanguageListUpdate)) {
+        try {
+            $preSnap = [KeyKeyWinNative.TsfHotSwapInterop]::PreEvictLoadedKeyKeyRuntime($callerKeyKeyDir)
+        } catch { }
+    }
+
+    Write-Host "[Install-KeyKeyWin] Requesting Administrator elevation via UAC..."
+    try {
+        $elevated = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $argList -Wait -PassThru
+    } catch {
+        if ($preSnap) {
+            try { [KeyKeyWinNative.TsfHotSwapInterop]::RestorePreEvictedSession($preSnap) } catch { }
+        }
+        throw
+    }
     if ($elevated.ExitCode -ne 0) {
+        if ($preSnap) {
+            try { [KeyKeyWinNative.TsfHotSwapInterop]::RestorePreEvictedSession($preSnap) } catch { }
+        }
         exit $elevated.ExitCode
     }
     if (-not $SkipLanguageListUpdate -and $parentOwnsTarget) {
-        Enable-KeyKeyUserTip -ResolvedSid $effectiveSid
+        Enable-KeyKeyUserTip -ResolvedSid $effectiveSid -UserKeyKeyDir $callerKeyKeyDir -PreSnapshot $preSnap
     }
     exit 0
 }
@@ -699,16 +545,30 @@ Copy-Item (Join-Path $sourceDir "THIRD_PARTY_NOTICES.md") -Destination $runtimeD
 # Pre-stage top-level uninstaller and legal notices before switching COM registration
 # so copy failures leave the previous runtime active and registered.
 Copy-Item (Join-Path $sourceDir "Uninstall-KeyKeyWin.ps1") -Destination $InstallDir -Force
+Copy-Item $tsfInteropCs -Destination (Join-Path $InstallDir "TsfHotSwapInterop.cs") -Force
 if (Test-Path (Join-Path $sourceDir "KeyKeyUninstall.exe")) {
     Copy-Item (Join-Path $sourceDir "KeyKeyUninstall.exe") -Destination $InstallDir -Force
 }
 Copy-Item (Join-Path $sourceDir "LICENSE.txt") -Destination $InstallDir -Force
 Copy-Item (Join-Path $sourceDir "THIRD_PARTY_NOTICES.md") -Destination $InstallDir -Force
 
-# Grant Read+Execute on install tree to ALL APPLICATION PACKAGES (S-1-15-2-1) so Store/WinUI3/Edge apps can load the TSF DLL and KeyKeyLexicon.klm.
-& icacls.exe $InstallDir /grant "*S-1-15-2-1:(OI)(CI)RX" /T /C /Q | Out-Null
+# Grant Read+Execute to ALL APPLICATION PACKAGES (S-1-15-2-1) strictly (never continue-on-error) so ACL failures fail fast (LEARNINGS.md #10).
+& icacls.exe $InstallDir /grant "*S-1-15-2-1:(OI)(CI)RX" /Q | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "icacls failed granting read/execute on '$InstallDir' (exit code $LASTEXITCODE)"
+}
+foreach ($topFile in @("Uninstall-KeyKeyWin.ps1", "TsfHotSwapInterop.cs", "KeyKeyUninstall.exe", "LICENSE.txt", "THIRD_PARTY_NOTICES.md")) {
+    $topPath = Join-Path $InstallDir $topFile
+    if (Test-Path -LiteralPath $topPath) {
+        & icacls.exe $topPath /grant "*S-1-15-2-1:RX" /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "icacls failed granting read/execute on '$topPath' (exit code $LASTEXITCODE)"
+        }
+    }
+}
+& icacls.exe $runtimeDir /grant "*S-1-15-2-1:(OI)(CI)RX" /T /Q | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "icacls failed granting read/execute on '$runtimeDir' (exit code $LASTEXITCODE)"
 }
 
 # Configure %APPDATA%\KeyKey ACLs before switching COM registration so any ACL failure leaves prior registration intact.
@@ -730,6 +590,12 @@ function Initialize-KeyKeyUserDataPermissions {
         & icacls.exe $UserDataDir /grant "*${TargetSid}:(OI)(CI)F" /T /Q | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "icacls failed granting desktop user Full Control on '$UserDataDir' (exit code $LASTEXITCODE)"
+        }
+        # Under Over-the-Shoulder UAC, transfer file ownership to the desktop user so Medium-IL
+        # File.Replace() in KeyKeySetup / KeyKeyPreferences never hits owner-metadata ACL friction.
+        & icacls.exe $UserDataDir /setowner "*${TargetSid}" /T /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "[Install-KeyKeyWin] Could not assign owner '*${TargetSid}' on '$UserDataDir' (exit code $LASTEXITCODE)."
         }
     }
 
@@ -882,8 +748,10 @@ function Test-RegisteredInprocServer {
     $root = $null
     $sub = $null
     try {
-        $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot, $View)
-        $sub = $root.OpenSubKey("CLSID\$tipClsid\InprocServer32", $false)
+        # Verify explicit HKLM\SOFTWARE\Classes\CLSID (never merged HKCR) so stale HKCU\Software\Classes
+        # shadow keys cannot mask machine-wide registration errors.
+        $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $View)
+        $sub = $root.OpenSubKey("SOFTWARE\Classes\CLSID\$tipClsid\InprocServer32", $false)
         if (-not $sub) {
             return $false
         }
@@ -902,7 +770,7 @@ try {
         throw "regsvr32 (x64) failed with exit code $($p64.ExitCode)"
     }
     if (-not (Test-RegisteredInprocServer -View ([Microsoft.Win32.RegistryView]::Registry64) -ExpectedPath $dll64)) {
-        throw "HKCR\CLSID\$tipClsid\InprocServer32 (x64) verification failed for '$dll64'"
+        throw "HKLM\SOFTWARE\Classes\CLSID\$tipClsid\InprocServer32 (x64) verification failed for '$dll64'"
     }
 
     if (Test-Path $regsvr32) {
@@ -912,7 +780,7 @@ try {
             throw "regsvr32 (x86) failed with exit code $($p32.ExitCode)"
         }
         if (-not (Test-RegisteredInprocServer -View ([Microsoft.Win32.RegistryView]::Registry32) -ExpectedPath $dll32)) {
-            throw "HKCR\CLSID\$tipClsid\InprocServer32 (x86) verification failed for '$dll32'"
+            throw "HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\$tipClsid\InprocServer32 (x86) verification failed for '$dll32'"
         }
     }
 } catch {
@@ -1147,7 +1015,7 @@ if ($cinSnapshot) {
 }
 
 if (-not $SkipLanguageListUpdate) {
-    Enable-KeyKeyUserTip -ResolvedSid $targetCtx.Sid
+    Enable-KeyKeyUserTip -ResolvedSid $targetCtx.Sid -UserKeyKeyDir $userDataDir
 }
 
 # Best-effort cleanup of completely unused retired runtime-* folders from prior upgrades so disk usage stays bounded.
@@ -1206,6 +1074,13 @@ Get-ChildItem -LiteralPath $InstallDir -Directory -Filter "runtime-*" -ErrorActi
     ForEach-Object {
         if (Test-RuntimeDirectoryUnused -DirPath $_.FullName) {
             Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        } else {
+            # Mark still-mapped retired runtime directories so AppContainer hosts evict on next Deactivate/SharedInstance.
+            try {
+                $evictFile = Join-Path $_.FullName ".keykey_evicted"
+                [System.IO.File]::WriteAllText($evictFile, "1", (New-Object System.Text.UTF8Encoding($false)))
+                & icacls.exe $evictFile /grant "*S-1-15-2-1:RX" /Q | Out-Null
+            } catch { }
         }
     }
 

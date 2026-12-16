@@ -38,227 +38,18 @@ public static extern bool InstallLayoutOrTipUserReg(
 "@
 }
 
-if (-not ("KeyKeyWinNative.TsfHotSwapInterop" -as [type])) {
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-using System.Security.AccessControl;
-using System.Security.Principal;
-using System.Threading;
-
-namespace KeyKeyWinNative
-{
-    public static class TsfHotSwapInterop
-    {
-        private static readonly Guid ClsidTfInputProcessorProfiles = new Guid("33C53A50-F456-4884-B049-85FD643ECFED");
-        private static readonly Guid ClsidKeyKeyTextService = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C101");
-        private static readonly Guid GuidKeyKeyProfile = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C102");
-        private static readonly Guid GuidTfcatTipKeyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31");
-
-        private const uint TfProfileTypeInputProcessor = 0x0001;
-        private const uint TfRipFlagFreeUnusedLibraries = 0x00000001;
-        private const uint TfIppmfForSession = 0x20000000;
-        private const uint IlotUninstall = 0x00000001;
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct TF_INPUTPROCESSORPROFILE
-        {
-            public uint dwProfileType;
-            public ushort langid;
-            public Guid clsid;
-            public Guid guidProfile;
-            public Guid catid;
-            public IntPtr hklSubstitute;
-            public uint dwCaps;
-            public IntPtr hkl;
-            public uint dwFlags;
-        }
-
-        [ComImport]
-        [Guid("71C6E74C-0F28-11D8-A82A-00065B84435C")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface ITfInputProcessorProfileMgr
-        {
-            [PreserveSig] int ActivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
-            [PreserveSig] int DeactivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
-            [PreserveSig] int GetProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, out TF_INPUTPROCESSORPROFILE pProfile);
-            [PreserveSig] int EnumProfiles(ushort langid, out IntPtr ppEnum);
-            [PreserveSig] int ReleaseInputProcessor(ref Guid rclsid, uint dwFlags);
-            [PreserveSig] int RegisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, [MarshalAs(UnmanagedType.LPWStr)] string pchDesc, uint cchDesc, [MarshalAs(UnmanagedType.LPWStr)] string pchIconFile, uint cchFile, uint uIconIndex, IntPtr hklsubstitute, uint dwPreferredLayout, int bEnabledByDefault, uint dwFlags);
-            [PreserveSig] int UnregisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, uint dwFlags);
-            [PreserveSig] int GetActiveProfile(ref Guid catid, out TF_INPUTPROCESSORPROFILE pProfile);
-        }
-
-        [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        private static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
-
-        private static void RunSta(Action action)
-        {
-            Thread t = new Thread(() => { try { action(); } catch { } });
-            t.IsBackground = true;
-            t.SetApartmentState(ApartmentState.STA);
-            t.Start();
-            t.Join(5000);
-        }
-
-        public static int ReleaseActiveKeyKeyTip(string tipIdHk, string tipIdTw)
-        {
-            int activeLang = 0;
-            EventWaitHandle evictEvent = null;
-            try
-            {
-                try
-                {
-                    var evSec = new EventWaitHandleSecurity();
-                    var curUser = WindowsIdentity.GetCurrent().User;
-                    if (curUser != null)
-                    {
-                        evSec.AddAccessRule(new EventWaitHandleAccessRule(
-                            curUser, EventWaitHandleRights.FullControl, AccessControlType.Allow));
-                    }
-                    evSec.AddAccessRule(new EventWaitHandleAccessRule(
-                        new SecurityIdentifier("S-1-15-2-1"), EventWaitHandleRights.Synchronize, AccessControlType.Allow));
-                    bool createdNew;
-                    evictEvent = new EventWaitHandle(
-                        true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent", out createdNew, evSec);
-                    evictEvent.Set();
-                }
-                catch
-                {
-                    try
-                    {
-                        evictEvent = new EventWaitHandle(
-                            true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent");
-                        evictEvent.Set();
-                    }
-                    catch { }
-                }
-
-                object hotSwapGate = new object();
-                int fallbackClaimed = 0;
-                int tipHkUninstalled = 0;
-                int tipTwUninstalled = 0;
-                RunSta(() =>
-                {
-                    object rawMgr = null;
-                    ITfInputProcessorProfileMgr profMgr = null;
-                    try
-                    {
-                        try
-                        {
-                            Type comType = Type.GetTypeFromCLSID(ClsidTfInputProcessorProfiles, false);
-                            if (comType != null)
-                            {
-                                rawMgr = Activator.CreateInstance(comType);
-                                profMgr = rawMgr as ITfInputProcessorProfileMgr;
-                            }
-                        }
-                        catch { }
-
-                        if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
-                        {
-                            return;
-                        }
-
-                        bool workerGateTaken = false;
-                        try
-                        {
-                            Monitor.TryEnter(hotSwapGate, 1000, ref workerGateTaken);
-                            if (!workerGateTaken || Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
-                            {
-                                return;
-                            }
-
-                            Guid clsid = ClsidKeyKeyTextService;
-                            Guid guidProfile = GuidKeyKeyProfile;
-                            if (profMgr != null)
-                            {
-                                Guid catKeyboard = GuidTfcatTipKeyboard;
-                                TF_INPUTPROCESSORPROFILE prof;
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                if (profMgr.GetActiveProfile(ref catKeyboard, out prof) == 0 &&
-                                    prof.clsid == ClsidKeyKeyTextService &&
-                                    Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                                {
-                                    int detectedLang = (prof.langid == 0x0404 || prof.langid == 0x0C04) ? (int)prof.langid : 0x0C04;
-                                    Interlocked.Exchange(ref activeLang, detectedLang);
-                                }
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0C04, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0404, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                            }
-
-                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                            if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
-                            {
-                                try { InstallLayoutOrTip(tipIdHk, IlotUninstall); } catch { }
-                            }
-
-                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                            if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
-                            {
-                                try { InstallLayoutOrTip(tipIdTw, IlotUninstall); } catch { }
-                            }
-
-                            if (profMgr != null && Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                            {
-                                try { profMgr.ReleaseInputProcessor(ref clsid, TfRipFlagFreeUnusedLibraries); } catch { }
-                            }
-                        }
-                        finally
-                        {
-                            if (workerGateTaken)
-                            {
-                                Monitor.Exit(hotSwapGate);
-                            }
-                        }
-                    }
-                    catch { }
-                    finally
-                    {
-                        if (rawMgr != null) { try { Marshal.ReleaseComObject(rawMgr); } catch { } }
-                    }
-                });
-                Interlocked.Exchange(ref fallbackClaimed, 1);
-                bool fallbackGateTaken = false;
-                try
-                {
-                    Monitor.TryEnter(hotSwapGate, 1000, ref fallbackGateTaken);
-                    if (fallbackGateTaken)
-                    {
-                        if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
-                        {
-                            try { InstallLayoutOrTip(tipIdHk, IlotUninstall); } catch { }
-                        }
-                        if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
-                        {
-                            try { InstallLayoutOrTip(tipIdTw, IlotUninstall); } catch { }
-                        }
-                    }
-                }
-                finally
-                {
-                    if (fallbackGateTaken)
-                    {
-                        Monitor.Exit(hotSwapGate);
-                    }
-                }
-                Thread.Sleep(120);
-            }
-            finally
-            {
-                if (evictEvent != null)
-                {
-                    try { evictEvent.Reset(); } catch { }
-                    try { evictEvent.Dispose(); } catch { }
-                }
-            }
-            return Interlocked.CompareExchange(ref activeLang, 0, 0);
-        }
+$tsfInteropCs = Join-Path $PSScriptRoot "TsfHotSwapInterop.cs"
+if (-not (Test-Path -LiteralPath $tsfInteropCs)) {
+    $repoInteropCand = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\WindowsModern\Installer\TsfHotSwapInterop.cs"))
+    if (Test-Path -LiteralPath $repoInteropCand) {
+        $tsfInteropCs = $repoInteropCand
     }
 }
-"@
+if (-not (Test-Path -LiteralPath $tsfInteropCs)) {
+    throw "Missing required TsfHotSwapInterop.cs alongside Uninstall-KeyKeyWin.ps1 ('$PSScriptRoot')."
+}
+if (-not ("KeyKeyWinNative.TsfHotSwapInterop" -as [type])) {
+    Add-Type -Path $tsfInteropCs
 }
 
 function Resolve-RoamingAppDataForSid {
@@ -825,7 +616,8 @@ function Sweep-KeyKeyMachineComAndCtfRegistry {
 
 function Disable-KeyKeyUserTip {
     param(
-        [string]$ResolvedSid
+        [string]$ResolvedSid,
+        [string]$UserKeyKeyDir = ""
     )
     $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if ([string]::Equals($currentSid, $ResolvedSid, [StringComparison]::OrdinalIgnoreCase)) {
@@ -844,7 +636,7 @@ function Disable-KeyKeyUserTip {
 
         $preOwnedCurrent = @(Get-KeyKeyOwnedUserProfileLangSubKeys -UserHiveRoot ([Microsoft.Win32.Registry]::CurrentUser) -TipClsid $tipClsid)
         try {
-            [void][KeyKeyWinNative.TsfHotSwapInterop]::ReleaseActiveKeyKeyTip($tipIdHk, $tipIdTw)
+            [void][KeyKeyWinNative.TsfHotSwapInterop]::ReleaseActiveKeyKeyTip($tipIdHk, $tipIdTw, $UserKeyKeyDir)
         } catch {
             [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($tipIdHk, 1)
             [void][KeyKeyWinNative.InputTipInterop]::InstallLayoutOrTip($tipIdTw, 1)
@@ -969,15 +761,22 @@ if (-not $isAdmin) {
     $effectiveSid = if ($hasExplicitSid) { $TargetUserSid } else { $callerSid }
     $parentOwnsTarget = [string]::Equals($effectiveSid, $callerSid, [StringComparison]::OrdinalIgnoreCase)
 
+    $callerKeyKeyDir = ""
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -TargetUserSid `"$effectiveSid`""
     if ($hasExplicitAppData) {
         $argList += " -TargetUserAppData `"$TargetUserAppData`""
+        if ($parentOwnsTarget) {
+            $callerKeyKeyDir = Join-Path $TargetUserAppData "KeyKey"
+        }
     } elseif ($parentOwnsTarget) {
         $callerCanonicalAppData = Resolve-RoamingAppDataForSid -Sid $callerSid
         $effectiveCallerAppData = if (-not [string]::IsNullOrWhiteSpace($callerCanonicalAppData)) { $callerCanonicalAppData } else { $env:APPDATA }
         $argList += " -TargetUserAppData `"$effectiveCallerAppData`""
+        $callerKeyKeyDir = Join-Path $effectiveCallerAppData "KeyKey"
     }
-    if ($SkipLanguageListUpdate -or $parentOwnsTarget) {
+    # Wave 2B C-M7 / C-M8: Forward -SkipLanguageListUpdate ONLY if explicitly requested by caller so
+    # the elevated worker always disables the user TIP BEFORE regsvr32 /u removes HKLM TSF metadata.
+    if ($SkipLanguageListUpdate) {
         $argList += " -SkipLanguageListUpdate"
     }
     if ($explicitInstallDir) {
@@ -989,12 +788,35 @@ if (-not $isAdmin) {
     if ($RemoveUserData) {
         $argList += " -RemoveUserData"
     }
-    $elevated = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $argList -Wait -PassThru
+
+    # Pre-evict loaded DLLs in the interactive user's live session before UAC elevation (without ILOT_UNINSTALL)
+    # so UAC cancel restores cleanly while approved uninstall unlocks mapped DLLs immediately.
+    $preSnap = $null
+    if ((-not $SkipLanguageListUpdate) -and $parentOwnsTarget) {
+        try {
+            $preSnap = [KeyKeyWinNative.TsfHotSwapInterop]::PreEvictLoadedKeyKeyRuntime($callerKeyKeyDir)
+        } catch { }
+    }
+
+    try {
+        $elevated = Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $argList -Wait -PassThru
+    } catch {
+        if ($preSnap) {
+            try { [KeyKeyWinNative.TsfHotSwapInterop]::RestorePreEvictedSession($preSnap) } catch { }
+        }
+        throw
+    }
     if ($elevated.ExitCode -ne 0) {
+        if ($preSnap) {
+            try { [KeyKeyWinNative.TsfHotSwapInterop]::RestorePreEvictedSession($preSnap) } catch { }
+        }
         exit $elevated.ExitCode
     }
-    if (-not $SkipLanguageListUpdate -and $parentOwnsTarget) {
-        Disable-KeyKeyUserTip -ResolvedSid $effectiveSid
+    # Flush uninstalled TIP from the interactive desktop user's live Win+Space session (essential for OTS UAC).
+    if ((-not $SkipLanguageListUpdate) -and $parentOwnsTarget) {
+        try {
+            [KeyKeyWinNative.TsfHotSwapInterop]::FlushUninstalledTipFromLiveSession($tipIdHk, $tipIdTw, $callerKeyKeyDir)
+        } catch { }
     }
     exit 0
 }
@@ -1065,8 +887,9 @@ if ($InstallDir -and (Test-Path $InstallDir)) {
 
 # Resolve target user and disable the user TIP before regsvr32 /u removes HKLM TSF profile metadata (reverse of install order).
 $targetCtx = Resolve-TargetUserContext -RequestedSid $TargetUserSid -RequestedAppData $TargetUserAppData
+$userDataDir = Join-Path $targetCtx.AppData "KeyKey"
 if (-not $SkipLanguageListUpdate) {
-    Disable-KeyKeyUserTip -ResolvedSid $targetCtx.Sid
+    Disable-KeyKeyUserTip -ResolvedSid $targetCtx.Sid -UserKeyKeyDir $userDataDir
 }
 
 foreach ($d in ($dll64List | Where-Object { $_ } | Select-Object -Unique)) {
@@ -1121,12 +944,11 @@ Stop-InstalledKeyKeyPreferences -RootInstallDir $InstallDir
 
 # Revoke KeyKey-added ALL APPLICATION PACKAGES (S-1-15-2-1) ACEs and reset Mandatory Integrity Level
 # to Medium (including per-file Medium-IL) on %APPDATA%\KeyKey. Preserve user .plist, .db, and .cin files unless -RemoveUserData is explicitly set.
-$userDataDir = Join-Path $targetCtx.AppData "KeyKey"
 $userDataExisted = Test-Path -LiteralPath $userDataDir
 $userDataRemoved = $false
 if ($userDataExisted) {
     if ($RemoveUserData) {
-        & icacls.exe $userDataDir /remove "*S-1-15-2-1" /T /C /Q | Out-Null
+        & icacls.exe $userDataDir /remove "*S-1-15-2-1" /T /Q | Out-Null
         if (-not [string]::Equals((Split-Path -Leaf $userDataDir), "KeyKey", [StringComparison]::OrdinalIgnoreCase)) {
             throw "[Uninstall-KeyKeyWin] Refusing to remove unexpected user data path '$userDataDir'. Retaining uninstall entry so cleanup can be retried."
         }
@@ -1140,6 +962,12 @@ if ($userDataExisted) {
         }
         $userDataRemoved = $true
     } else {
+        foreach ($markerName in @(".keykey_evict_active", ".keykey_reload_gen")) {
+            $markerFile = Join-Path $userDataDir $markerName
+            if (Test-Path -LiteralPath $markerFile) {
+                Remove-Item -LiteralPath $markerFile -Force -ErrorAction SilentlyContinue
+            }
+        }
         Reset-KeyKeyUserDataPermissions -UserDataDir $userDataDir
     }
 }

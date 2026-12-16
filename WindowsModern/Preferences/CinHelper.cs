@@ -560,7 +560,7 @@ namespace KeyKeyPreferences
                     PlistStore.SaveAtomic(modPlistPath, modDoc);
                 }
 
-                PlistStore.SignalConfigReload();
+                PlistStore.SignalConfigReload(userDir);
                 return true;
             }
             catch (Exception ex)
@@ -744,7 +744,7 @@ namespace KeyKeyPreferences
                 // Removing a user override .cin restores the built-in module underneath; keep general IM config intact.
                 if (removedAny)
                 {
-                    PlistStore.SignalConfigReload();
+                    PlistStore.SignalConfigReload(userDir);
                 }
                 return removedAny;
             }
@@ -793,7 +793,7 @@ namespace KeyKeyPreferences
             }
             if (removedAny || generalDirty)
             {
-                PlistStore.SignalConfigReload();
+                PlistStore.SignalConfigReload(userDir);
             }
             return removedAny;
         }

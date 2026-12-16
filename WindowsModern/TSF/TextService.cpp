@@ -319,7 +319,7 @@ STDMETHODIMP KeyKeyTextService::Deactivate() {
         m_session.reset();
     }
     m_runtime.reset();
-    if (KeyKeyEngineRuntime::IsEvictionSignaled()) {
+    if (KeyKeyEngineRuntime::IsEvictionSignaled(g_hInstance)) {
         KeyKeyEngineRuntime::EvictSharedInstance();
         EvictSharedDirect2DFactories();
     }
@@ -1271,7 +1271,7 @@ STDMETHODIMP KeyKeyTextService::OnActivated(REFCLSID clsid, REFGUID guidProfile,
         m_symbolKeyboardNavActive = false;
         m_toolTipWindow.hide();
         endUIElementIfNeeded();
-        if (KeyKeyEngineRuntime::IsEvictionSignaled()) {
+        if (KeyKeyEngineRuntime::IsEvictionSignaled(g_hInstance)) {
             KeyKeyEngineRuntime::EvictSharedInstance();
         }
         return S_OK;
@@ -3364,8 +3364,8 @@ void KeyKeyTextService::persistLoaderPlistKey(const std::string& key, const std:
     KeyKeyPlistWriter writer(KeyKeyEngineRuntime::WideToUtf8(plistPath), true);
     writer.setString(key, value);
     if (writer.write()) {
+        KeyKeyEngineRuntime::SignalConfigReloadForUserDir(m_runtime->userDirectory());
         m_runtime->checkAndReloadConfigIfNeeded(true);
-        KeyKeyEngineRuntime::SignalConfigReloadEvent();
     }
 }
 
@@ -3378,8 +3378,8 @@ void KeyKeyTextService::persistFloatingBarPosition(int x, int y) {
     writer.setString("FloatingBarPosX", std::to_string(x));
     writer.setString("FloatingBarPosY", std::to_string(y));
     if (writer.write()) {
+        KeyKeyEngineRuntime::SignalConfigReloadForUserDir(m_runtime->userDirectory());
         m_runtime->checkAndReloadConfigIfNeeded(true);
-        KeyKeyEngineRuntime::SignalConfigReloadEvent();
     }
 }
 

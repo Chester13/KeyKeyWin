@@ -140,7 +140,7 @@ STDAPI DllCanUnloadNow(void) {
         KeyKeyWin::EvictSharedDirect2DFactories();
         return (KeyKeyWin::DllRefCount() == 0) ? S_OK : S_FALSE;
     }
-    if (KeyKeyWin::KeyKeyEngineRuntime::IsEvictionSignaled()) {
+    if (KeyKeyWin::KeyKeyEngineRuntime::IsEvictionSignaled(KeyKeyWin::g_hInstance)) {
         KeyKeyWin::KeyKeyEngineRuntime::EvictSharedInstance();
     }
     return S_FALSE;

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <string>
 
 using namespace KeyKeyWin;
@@ -85,10 +86,14 @@ int __stdcall KeyKeyPhrase_GetReadingsForChar(const wchar_t* systemDbPath,
                                               const wchar_t* singleChar,
                                               wchar_t* readingsOut,
                                               int readingsCap) {
-    if (!systemDbPath || !*systemDbPath || !singleChar || !*singleChar) {
+    const bool isPureInMemoryConvert =
+        (singleChar && std::wcsncmp(singleChar, L"@CANTO_CONVERT:", 15) == 0);
+    if ((!isPureInMemoryConvert && (!systemDbPath || !*systemDbPath)) || !singleChar || !*singleChar) {
         return 0;
     }
-    std::string dbUtf8 = KeyKeyEngineRuntime::WideToUtf8(systemDbPath);
+    std::string dbUtf8 = (systemDbPath && *systemDbPath)
+        ? KeyKeyEngineRuntime::WideToUtf8(systemDbPath)
+        : std::string();
     std::string chUtf8 = KeyKeyEngineRuntime::WideToUtf8(singleChar);
     KkBytes raw = kk_phrase_get_readings_for_char(
         reinterpret_cast<const uint8_t*>(dbUtf8.data()), dbUtf8.size(),

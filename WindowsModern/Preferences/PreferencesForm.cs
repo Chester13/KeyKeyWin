@@ -3246,7 +3246,7 @@ namespace KeyKeyPreferences
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
                     RefreshPhraseGrid();
-                    PlistStore.SignalConfigReload();
+                    PlistStore.SignalConfigReload(_userDir);
                 }
             }
         }
@@ -3274,11 +3274,25 @@ namespace KeyKeyPreferences
         {
             string phrase = existing != null ? (existing.Phrase ?? string.Empty) : string.Empty;
             string rawReading = existing != null ? (existing.Reading ?? string.Empty) : string.Empty;
-            bool isCanto = rawReading.StartsWith("\u7CB5:", StringComparison.Ordinal);
-            string body = isCanto ? rawReading.Substring(2) : rawReading;
-            string[] existingParts = body.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            List<string> glyphs = SplitGlyphs(phrase);
+            bool isCantoAbbrev = rawReading.StartsWith("\u7CB5\u7C21:", StringComparison.Ordinal);
+            bool isCantoToned = rawReading.StartsWith("\u7CB5\u8ABF:", StringComparison.Ordinal);
+            bool isCanto = !isCantoAbbrev && !isCantoToned && rawReading.StartsWith("\u7CB5:", StringComparison.Ordinal);
             string activeScheme = GetActiveCantoneseScheme();
+            string body = isCantoAbbrev || isCantoToned
+                ? rawReading.Substring(3).Trim()
+                : (isCanto ? rawReading.Substring(2) : rawReading);
+            string[] existingParts = body.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (isCanto && existingParts.Length > 0)
+            {
+                string[] converted = PhraseNative.LookupReadingsForChar(
+                    _systemDbPath ?? string.Empty,
+                    "@CANTO_CONVERT:" + activeScheme + ":" + body);
+                if (converted != null && converted.Length == existingParts.Length)
+                {
+                    existingParts = converted;
+                }
+            }
+            List<string> glyphs = SplitGlyphs(phrase);
 
             var dlgFonts = new WinFormsDpiHelper.DpiFontBag();
             float dlgScale = _dpiScale;
@@ -3335,15 +3349,13 @@ namespace KeyKeyPreferences
             charGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
             var combos = new List<ComboBox>();
-            for (int i = 0; i < glyphs.Count; ++i)
+            if (isCantoAbbrev || isCantoToned)
             {
-                string glyph = glyphs[i];
-                string curSyl = (i < existingParts.Length) ? existingParts[i] : string.Empty;
                 int row = charGrid.RowCount++;
                 charGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 charGrid.Controls.Add(new Label
                 {
-                    Text = glyph,
+                    Text = phrase,
                     Font = dlgFonts.Create("Microsoft JhengHei UI", 12.0f, dlgScale, FontStyle.Bold),
                     AutoSize = true,
                     UseMnemonic = false,
@@ -3357,32 +3369,65 @@ namespace KeyKeyPreferences
                     Width = S(220),
                     Margin = SPad(4, 4, 4, 4)
                 };
-                if (File.Exists(_systemDbPath))
+                if (!string.IsNullOrEmpty(body))
                 {
-                    string[] cands = isCanto
-                        ? LookupCharReadingsCached("@CANTO:" + glyph)
-                        : LookupCharReadingsCached(glyph);
-                    if (isCanto && cands.Length == 0)
-                    {
-                        cands = LookupCharReadingsCached("@CANTO_SCHEME:" + activeScheme + ":" + glyph);
-                    }
-                    for (int j = 0; j < cands.Length; ++j)
-                    {
-                        string item = cands[j];
-                        if (item.StartsWith("\u7CB5:", StringComparison.Ordinal)) item = item.Substring(2);
-                        if (!string.IsNullOrEmpty(item) && !cmb.Items.Contains(item))
-                        {
-                            cmb.Items.Add(item);
-                        }
-                    }
+                    cmb.Items.Add(body);
+                    cmb.Text = body;
                 }
-                if (!string.IsNullOrEmpty(curSyl) && !cmb.Items.Contains(curSyl))
-                {
-                    cmb.Items.Insert(0, curSyl);
-                }
-                cmb.Text = curSyl;
                 combos.Add(cmb);
                 charGrid.Controls.Add(cmb, 1, row);
+            }
+            else
+            {
+                for (int i = 0; i < glyphs.Count; ++i)
+                {
+                    string glyph = glyphs[i];
+                    string curSyl = (i < existingParts.Length) ? existingParts[i] : string.Empty;
+                    int row = charGrid.RowCount++;
+                    charGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                    charGrid.Controls.Add(new Label
+                    {
+                        Text = glyph,
+                        Font = dlgFonts.Create("Microsoft JhengHei UI", 12.0f, dlgScale, FontStyle.Bold),
+                        AutoSize = true,
+                        UseMnemonic = false,
+                        Anchor = AnchorStyles.Left,
+                        Margin = SPad(4, 4, 14, 4)
+                    }, 0, row);
+
+                    var cmb = new ComboBox
+                    {
+                        DropDownStyle = ComboBoxStyle.DropDown,
+                        Width = S(220),
+                        Margin = SPad(4, 4, 4, 4)
+                    };
+                    if (File.Exists(_systemDbPath))
+                    {
+                        string[] cands = isCanto
+                            ? LookupCharReadingsCached("@CANTO_SCHEME:" + activeScheme + ":" + glyph)
+                            : LookupCharReadingsCached(glyph);
+                        if (isCanto && cands.Length == 0)
+                        {
+                            cands = LookupCharReadingsCached("@CANTO:" + glyph);
+                        }
+                        for (int j = 0; j < cands.Length; ++j)
+                        {
+                            string item = cands[j];
+                            if (item.StartsWith("\u7CB5:", StringComparison.Ordinal)) item = item.Substring(2);
+                            if (!string.IsNullOrEmpty(item) && !cmb.Items.Contains(item))
+                            {
+                                cmb.Items.Add(item);
+                            }
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(curSyl) && !cmb.Items.Contains(curSyl))
+                    {
+                        cmb.Items.Insert(0, curSyl);
+                    }
+                    cmb.Text = curSyl;
+                    combos.Add(cmb);
+                    charGrid.Controls.Add(cmb, 1, row);
+                }
             }
             scroll.Controls.Add(charGrid);
             layout.Controls.Add(scroll, 0, 1);
@@ -3415,19 +3460,52 @@ namespace KeyKeyPreferences
                     }
                     updatedParts.Add(part);
                 }
-                string newReading = (isCanto ? "\u7CB5:" : string.Empty) + string.Join(",", updatedParts.ToArray());
-                int ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, newReading);
+                string acceptedReading;
+                int ok;
+                if (isCantoAbbrev)
+                {
+                    acceptedReading = "\u7CB5\u7C21:" + updatedParts[0];
+                    ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
+                }
+                else if (isCantoToned)
+                {
+                    acceptedReading = "\u7CB5\u8ABF:" + updatedParts[0];
+                    ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
+                }
+                else if (isCanto)
+                {
+                    // Parse with the user's active Cantonese scheme FIRST so overlapping Yale syllables
+                    // (e.g. Yale `jan` = 真 vs Jyutping `jan` = 人) never corrupt `@C:zan-...` to `@C:jan-...`.
+                    string joined = string.Join(",", updatedParts.ToArray());
+                    string schemeReading = activeScheme.ToLowerInvariant() + ":" + joined;
+                    ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, schemeReading);
+                    if (ok != 0)
+                    {
+                        acceptedReading = schemeReading;
+                    }
+                    else
+                    {
+                        acceptedReading = "\u7CB5:" + joined;
+                        ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
+                    }
+                }
+                else
+                {
+                    acceptedReading = string.Join(",", updatedParts.ToArray());
+                    ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
+                }
+
                 if (ok != 0)
                 {
-                    if (!string.Equals(newReading, rawReading, StringComparison.Ordinal) && !string.IsNullOrEmpty(rawReading))
+                    if (!string.IsNullOrEmpty(rawReading))
                     {
                         PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, phrase, rawReading);
-                        // Re-assert newReading in case rawReading and newReading normalize to the same
-                        // canonical SQLite key (e.g. case/scheme variants like "粵:ZAN,hai" vs "粵:zan,hai").
-                        PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, newReading);
+                        // Re-assert acceptedReading so scheme-equivalent keys (e.g. "粵:zan,hai" vs "yale:jan,hai")
+                        // remain persisted under their canonical SQLite key without ever deleting the row.
+                        PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
                     }
                     dlg.DialogResult = DialogResult.OK;
-                    dlg.Close();
+                    if (dlg.Modal) dlg.Close();
                 }
                 else
                 {
@@ -3581,7 +3659,7 @@ namespace KeyKeyPreferences
                 if (key != null && PhraseNative.KeyKeyPhrase_RemoveExclusion(_userPhraseDbPath, key.Phrase, key.Reading) != 0)
                 {
                     reloadExclusions();
-                    PlistStore.SignalConfigReload();
+                    PlistStore.SignalConfigReload(_userDir);
                 }
             };
             btnRestoreAll.Click += (s, e) =>
@@ -3596,7 +3674,7 @@ namespace KeyKeyPreferences
                 if (changed)
                 {
                     reloadExclusions();
-                    PlistStore.SignalConfigReload();
+                    PlistStore.SignalConfigReload(_userDir);
                 }
             };
 
@@ -4528,7 +4606,7 @@ namespace KeyKeyPreferences
                 _userCannedDirty = false;
             }
 
-            PlistStore.SignalConfigReload();
+            PlistStore.SignalConfigReload(_userDir);
             ClearDirty();
 
             if (allowLiveLanguageRebuild && !string.Equals(newLang, _lang, StringComparison.Ordinal))
@@ -4988,7 +5066,7 @@ namespace KeyKeyPreferences
                     _autoFillingReading = false;
                 }
                 RefreshPhraseGrid();
-                PlistStore.SignalConfigReload();
+                PlistStore.SignalConfigReload(_userDir);
                 _txtNewPhrase.Focus();
             }
             else
@@ -5013,7 +5091,7 @@ namespace KeyKeyPreferences
             if (PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, phrase, reading) != 0)
             {
                 RefreshPhraseGrid();
-                PlistStore.SignalConfigReload();
+                PlistStore.SignalConfigReload(_userDir);
             }
             else
             {
@@ -5036,7 +5114,7 @@ namespace KeyKeyPreferences
                     if (PhraseNative.KeyKeyPhrase_ImportFile(_userPhraseDbPath, ofd.FileName) != 0)
                     {
                         RefreshPhraseGrid();
-                        PlistStore.SignalConfigReload();
+                        PlistStore.SignalConfigReload(_userDir);
                     }
                     else
                     {
@@ -5373,7 +5451,7 @@ namespace KeyKeyPreferences
                         bmp.Save(Path.Combine(outDir, names[i]), System.Drawing.Imaging.ImageFormat.Png);
                     }
                 }
-                using (Form editDlg = CreateEditPhraseDialog(new PhraseRowKey("\u597D\u884C", "\u7CB5:hou,haang")))
+                using (Form editDlg = CreateEditPhraseDialog(new PhraseRowKey("\u771F\u4FC2", "\u7CB5:zan,hai")))
                 {
                     try
                     {
@@ -5802,6 +5880,125 @@ namespace KeyKeyPreferences
                     }
                 }
                 if (!storedCanonicalZanHai) return false;
+
+                // 6b. Wave 2B C-M10: Verify CreateEditPhraseDialog displays Yale ("jan", "hai") for "真係" ("粵:zan,hai"),
+                //     saves without corrupting Yale `jan` into Jyutping `jan`, and handles "粵簡:" / "粵調:" cleanly.
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, "\u771F\u4FC2", "yale:jan,hai") == 0)
+                    return false;
+                Func<Control, List<ComboBox>> collectCombos = null;
+                collectCombos = (rootCtrl) =>
+                {
+                    var found = new List<ComboBox>();
+                    foreach (Control child in rootCtrl.Controls)
+                    {
+                        var cb = child as ComboBox;
+                        if (cb != null) found.Add(cb);
+                        if (child.HasChildren) found.AddRange(collectCombos(child));
+                    }
+                    return found;
+                };
+                using (Form editYaleDlg = CreateEditPhraseDialog(new PhraseRowKey("\u771F\u4FC2", "\u7CB5:zan,hai")))
+                {
+                    try
+                    {
+                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(editYaleDlg);
+                        List<ComboBox> cbs = collectCombos(editYaleDlg);
+                        if (cbs.Count != 2 ||
+                            !string.Equals(cbs[0].Text, "jan", StringComparison.Ordinal) ||
+                            !string.Equals(cbs[1].Text, "hai", StringComparison.Ordinal) ||
+                            !cbs[0].Items.Contains("jan"))
+                        {
+                            return false;
+                        }
+                        var saveBtn = editYaleDlg.AcceptButton as Button;
+                        if (saveBtn == null) return false;
+                        saveBtn.PerformClick();
+                        if (editYaleDlg.DialogResult != DialogResult.OK) return false;
+                    }
+                    finally
+                    {
+                        editYaleDlg.Hide();
+                    }
+                }
+                RefreshPhraseGrid();
+                bool editPreservedZanHai = false;
+                for (int r = 0; r < _phraseGrid.Rows.Count; ++r)
+                {
+                    if (string.Equals(Convert.ToString(_phraseGrid.Rows[r].Cells[0].Value), "\u771F\u4FC2", StringComparison.Ordinal))
+                    {
+                        var key = _phraseGrid.Rows[r].Tag as PhraseRowKey;
+                        editPreservedZanHai = (key != null && string.Equals(key.Reading, "\u7CB5:zan,hai", StringComparison.Ordinal));
+                        break;
+                    }
+                }
+                PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, "\u771F\u4FC2", "\u7CB5:zan,hai");
+                if (!editPreservedZanHai) return false;
+
+                // Verify "粵簡:" (abbreviation) and "粵調:" (toned) edit round-trip without misclassifying as Bopomofo
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, "\u5514\u8A72\u6652", "\u7CB5\u7C21:mgs") == 0)
+                    return false;
+                using (Form editAbbrevDlg = CreateEditPhraseDialog(new PhraseRowKey("\u5514\u8A72\u6652", "\u7CB5\u7C21:mgs")))
+                {
+                    try
+                    {
+                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(editAbbrevDlg);
+                        List<ComboBox> cbs = collectCombos(editAbbrevDlg);
+                        var saveBtn = editAbbrevDlg.AcceptButton as Button;
+                        if (cbs.Count != 1 || cbs[0].Text != "mgs" || saveBtn == null) return false;
+                        saveBtn.PerformClick();
+                        if (editAbbrevDlg.DialogResult != DialogResult.OK) return false;
+                    }
+                    finally
+                    {
+                        editAbbrevDlg.Hide();
+                    }
+                }
+                RefreshPhraseGrid();
+                bool editPreservedAbbrev = false;
+                for (int r = 0; r < _phraseGrid.Rows.Count; ++r)
+                {
+                    if (string.Equals(Convert.ToString(_phraseGrid.Rows[r].Cells[0].Value), "\u5514\u8A72\u6652", StringComparison.Ordinal))
+                    {
+                        var key = _phraseGrid.Rows[r].Tag as PhraseRowKey;
+                        editPreservedAbbrev = (key != null && string.Equals(key.Reading, "\u7CB5\u7C21:mgs", StringComparison.Ordinal));
+                        break;
+                    }
+                }
+                PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, "\u5514\u8A72\u6652", "\u7CB5\u7C21:mgs");
+                if (!editPreservedAbbrev) return false;
+
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, "\u65E5", "\u7CB5\u8ABF:jat6") == 0)
+                    return false;
+                using (Form editTonedDlg = CreateEditPhraseDialog(new PhraseRowKey("\u65E5", "\u7CB5\u8ABF:jat6")))
+                {
+                    try
+                    {
+                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(editTonedDlg);
+                        List<ComboBox> cbs = collectCombos(editTonedDlg);
+                        var saveBtn = editTonedDlg.AcceptButton as Button;
+                        if (cbs.Count != 1 || cbs[0].Text != "jat6" || saveBtn == null) return false;
+                        saveBtn.PerformClick();
+                        if (editTonedDlg.DialogResult != DialogResult.OK) return false;
+                    }
+                    finally
+                    {
+                        editTonedDlg.Hide();
+                    }
+                }
+                RefreshPhraseGrid();
+                bool editPreservedToned = false;
+                for (int r = 0; r < _phraseGrid.Rows.Count; ++r)
+                {
+                    if (string.Equals(Convert.ToString(_phraseGrid.Rows[r].Cells[0].Value), "\u65E5", StringComparison.Ordinal))
+                    {
+                        var key = _phraseGrid.Rows[r].Tag as PhraseRowKey;
+                        editPreservedToned = (key != null && string.Equals(key.Reading, "\u7CB5\u8ABF:jat6", StringComparison.Ordinal));
+                        break;
+                    }
+                }
+                PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, "\u65E5", "\u7CB5\u8ABF:jat6");
+                if (!editPreservedToned) return false;
+                RefreshPhraseGrid();
             }
 
             ClearDirty();
@@ -5995,7 +6192,7 @@ namespace KeyKeyPreferences
                     }
                 }
 
-                using (Form editDlg = CreateEditPhraseDialog(new PhraseRowKey("\u597D\u884C", "\u7CB5:hou,haang")))
+                using (Form editDlg = CreateEditPhraseDialog(new PhraseRowKey("\u771F\u4FC2", "\u7CB5:zan,hai")))
                 {
                     string scaleStr = _dpiScale.ToString("0.00", CultureInfo.InvariantCulture);
                     try

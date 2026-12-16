@@ -21,6 +21,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using KeyKeyPreferences;
+using KeyKeyWinNative;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("KeyKey Uninstaller")]
@@ -117,6 +118,18 @@ namespace KeyKeyInstaller
                 }
             }
 
+            // Wave 2B C-M8: Pre-evict loaded DLLs in Process 1's interactive desktop user session before
+            // UAC elevation (without ILOT_UNINSTALL) so mapped DLLs unlock cleanly and Over-the-Shoulder
+            // UAC cancellation restores the active KeyKey session cleanly.
+            string userKeyKeyDir = !string.IsNullOrWhiteSpace(targetAppData)
+                ? Path.Combine(targetAppData, "KeyKey")
+                : null;
+            TipSessionSnapshot preSnap = null;
+            if (!IsAdministrator())
+            {
+                try { preSnap = TsfHotSwapInterop.PreEvictLoadedKeyKeyRuntime(userKeyKeyDir); } catch { }
+            }
+
             // Spawn elevated stage helper from current executable (trusted Program Files path) so
             // staging happens only after Administrator elevation into an Admin-only ProgramData folder.
             // Wait synchronously in BOTH interactive and --quiet modes so Revo Uninstaller, Windows 11
@@ -137,13 +150,34 @@ namespace KeyKeyInstaller
                 };
                 using (Process proc = Process.Start(psi))
                 {
-                    if (proc == null) return 1;
+                    if (proc == null)
+                    {
+                        try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                        return 1;
+                    }
                     proc.WaitForExit();
+                    if (proc.ExitCode == 0)
+                    {
+                        // Flush uninstalled TIP from interactive standard-user live Win+Space switcher (OTS UAC).
+                        try
+                        {
+                            TsfHotSwapInterop.FlushUninstalledTipFromLiveSession(
+                                TsfHotSwapInterop.TipIdHk,
+                                TsfHotSwapInterop.TipIdTw,
+                                userKeyKeyDir);
+                        }
+                        catch { }
+                    }
+                    else
+                    {
+                        try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                    }
                     return proc.ExitCode;
                 }
             }
             catch (System.ComponentModel.Win32Exception ex)
             {
+                try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
                 if (ex.NativeErrorCode == 1223) // ERROR_CANCELLED (user clicked No on UAC)
                 {
                     return 1602;
@@ -209,6 +243,23 @@ namespace KeyKeyInstaller
                 File.Copy(srcExe, stagedExe, true);
                 File.Copy(psScript, stagedPs1, true);
 
+                string psDir = Path.GetDirectoryName(psScript) ?? srcDir;
+                string srcInterop = Path.Combine(psDir, "TsfHotSwapInterop.cs");
+                if (!File.Exists(srcInterop) && !string.IsNullOrEmpty(installDir))
+                {
+                    srcInterop = Path.Combine(installDir, "TsfHotSwapInterop.cs");
+                }
+                if (!File.Exists(srcInterop))
+                {
+                    string repoCand = Path.GetFullPath(Path.Combine(psDir, @"..\..\WindowsModern\Installer\TsfHotSwapInterop.cs"));
+                    if (File.Exists(repoCand)) srcInterop = repoCand;
+                }
+                if (!File.Exists(srcInterop))
+                {
+                    throw new FileNotFoundException("TsfHotSwapInterop.cs was not found alongside Uninstall-KeyKeyWin.ps1.", srcInterop);
+                }
+                File.Copy(srcInterop, Path.Combine(stageDir, "TsfHotSwapInterop.cs"), true);
+
                 string runArgs = BuildWorkerArgs("--elevated-run", stageDir, installDir, targetSid, targetAppData, removeUserData, quiet);
                 var psi = new ProcessStartInfo
                 {
@@ -241,13 +292,7 @@ namespace KeyKeyInstaller
 
         private static void CreateAdminOnlyDirectory(string dirPath)
         {
-            var sec = new DirectorySecurity();
-            sec.SetAccessRuleProtection(true, false);
-            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            sec.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            Directory.CreateDirectory(dirPath, sec);
+            TsfHotSwapInterop.CreateAdminOnlyDirectory(dirPath);
         }
 
         private static int RunElevatedUninstallWorker(
@@ -853,6 +898,46 @@ namespace KeyKeyInstaller
                     throw new Exception("ScheduleSelfCleanup did not remove testStageDir2 within 25s.");
                 if (!File.Exists(testReinstallExe))
                     throw new Exception("ScheduleSelfCleanup erroneously deleted a replacement KeyKeyUninstall.exe whose SHA-256 did not match!");
+
+                // Verify unified TsfHotSwapInterop atomic CreateDirectoryW rejects pre-existing dirs (TOCTOU guard)
+                // and cross-session eviction event ACL includes Authenticated Users (OTS UAC) + S-1-15-2-1.
+                string atomicDir = Path.Combine(isolatedDir, "atomic_uninst_check");
+                var curUserSid = WindowsIdentity.GetCurrent().User;
+                var testDirSec = new DirectorySecurity();
+                testDirSec.SetAccessRuleProtection(true, false);
+                testDirSec.AddAccessRule(new FileSystemAccessRule(
+                    curUserSid,
+                    FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+                TsfHotSwapInterop.CreateNewDirectoryWithSecurity(atomicDir, testDirSec);
+                bool rejectedDup = false;
+                try { TsfHotSwapInterop.CreateNewDirectoryWithSecurity(atomicDir, testDirSec); }
+                catch (IOException) { rejectedDup = true; }
+                if (!rejectedDup)
+                    throw new Exception("TsfHotSwapInterop.CreateNewDirectoryWithSecurity accepted an already-existing directory.");
+
+                EventWaitHandleSecurity evSec = TsfHotSwapInterop.BuildCrossSessionEvictEventSecurity();
+                var authUsersSid = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+                var appPkgSid = new SecurityIdentifier("S-1-15-2-1");
+                bool sawAuthUsers = false;
+                bool sawAppPkg = false;
+                foreach (EventWaitHandleAccessRule r in evSec.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+                {
+                    if (r.IdentityReference.Equals(authUsersSid) &&
+                        (r.EventWaitHandleRights & (EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify)) == (EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify))
+                    {
+                        sawAuthUsers = true;
+                    }
+                    if (r.IdentityReference.Equals(appPkgSid) &&
+                        (r.EventWaitHandleRights & EventWaitHandleRights.Synchronize) != 0)
+                    {
+                        sawAppPkg = true;
+                    }
+                }
+                if (!sawAuthUsers || !sawAppPkg)
+                    throw new Exception("TsfHotSwapInterop.BuildCrossSessionEvictEventSecurity missing Authenticated Users or S-1-15-2-1 ACE.");
 
                 // Hermetically verify production PowerShell install/uninstall cleanup helpers against isolated directory & HKCU test key.
                 string selfDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? "";

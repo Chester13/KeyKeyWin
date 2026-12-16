@@ -248,11 +248,13 @@ if(KEYKEY_IS_X64)
                 /r:System.Drawing.dll
                 /r:System.Windows.Forms.dll
                 "${INST_SRC_DIR}/KeyKeyUninstall.cs"
+                "${INST_SRC_DIR}/TsfHotSwapInterop.cs"
                 "${PREF_SRC_DIR}/WinFormsDpiHelper.cs"
             DEPENDS
                 "${CMAKE_SOURCE_DIR}/WindowsModern/Resources/KeyKey.ico"
                 "${INST_SRC_DIR}/app.manifest"
                 "${INST_SRC_DIR}/KeyKeyUninstall.cs"
+                "${INST_SRC_DIR}/TsfHotSwapInterop.cs"
                 "${PREF_SRC_DIR}/WinFormsDpiHelper.cs"
             COMMENT "Compiling KeyKeyUninstall.exe (.NET Framework 4.8, Per-Monitor DPI V2)"
             VERBATIM

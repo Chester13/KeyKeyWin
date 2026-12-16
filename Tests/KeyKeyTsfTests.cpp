@@ -2254,6 +2254,60 @@ int main(int argc, char* argv[]) {
             Expect(UnregisterTsfTipTreeAtRoot(hTestRoot) == S_OK,
                    "Second UnregisterTsfTipTreeAtRoot treats absent CTF\\TIP tree as S_OK");
 
+            // Wave 2B B-17: Verify explicit KEY_WOW64_64KEY CTF\TIP\{CLSID} tree creation & removal
+            // works cleanly from both x64 and x86 (WOW64) test binaries using a least-privilege KEY_READ root handle.
+            HKEY hTip64 = nullptr;
+            LONG create64Rc = RegCreateKeyExW(
+                hTestRoot, tipLang.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE,
+                KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hTip64, nullptr);
+            if (hTip64) {
+                RegCloseKey(hTip64);
+                hTip64 = nullptr;
+            }
+            Expect(create64Rc == ERROR_SUCCESS,
+                   "Wave 2B B-17: Created explicit KEY_WOW64_64KEY CTF\\TIP\\{CLSID} fixture");
+            HKEY hTestRootReadOnly = nullptr;
+            LONG roRootRc = RegOpenKeyExW(HKEY_CURRENT_USER, testSubkey.c_str(), 0, KEY_READ, &hTestRootReadOnly);
+            Expect(roRootRc == ERROR_SUCCESS && hTestRootReadOnly != nullptr,
+                   "Wave 2B B-17: Opened least-privilege KEY_READ root handle");
+            Expect(UnregisterTsfTipTreeAtRoot(hTestRootReadOnly) == S_OK,
+                   "Wave 2B B-17: UnregisterTsfTipTreeAtRoot deletes KEY_WOW64_64KEY CTF\\TIP tree via KEY_READ root handle");
+            if (hTestRootReadOnly) RegCloseKey(hTestRootReadOnly);
+            HKEY hCheckTip64 = nullptr;
+            LONG check64Rc = RegOpenKeyExW(hTestRoot, tipBase.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &hCheckTip64);
+            if (hCheckTip64) RegCloseKey(hCheckTip64);
+            Expect(check64Rc == ERROR_FILE_NOT_FOUND || check64Rc == ERROR_PATH_NOT_FOUND,
+                   "Wave 2B B-17: KEY_WOW64_64KEY CTF\\TIP tree completely removed (zero residue on x86/x64)");
+
+            // Wave 2B B-18: Verify isolated Classes root registration/unregistration works through a
+            // least-privilege KEY_READ parent handle (mirroring TrustedInstaller HKLM\SOFTWARE\Classes)
+            // and is unaffected by a separate conflicting shadow Classes root (HKCU\Software\Classes).
+            HKEY hMachineSimInit = nullptr;
+            HKEY hMachineSimRo = nullptr;
+            HKEY hShadowSim = nullptr;
+            if (RegCreateKeyExW(hTestRoot, L"MachineClassesSim\\CLSID", 0, nullptr, REG_OPTION_NON_VOLATILE,
+                                KEY_WRITE, nullptr, &hMachineSimInit, nullptr) == ERROR_SUCCESS &&
+                RegOpenKeyExW(hTestRoot, L"MachineClassesSim", 0, KEY_READ, &hMachineSimRo) == ERROR_SUCCESS &&
+                RegCreateKeyExW(hTestRoot, L"ShadowHkcuClassesSim", 0, nullptr, REG_OPTION_NON_VOLATILE,
+                                KEY_ALL_ACCESS, nullptr, &hShadowSim, nullptr) == ERROR_SUCCESS) {
+                Expect(SUCCEEDED(RegisterTextServiceAtRoot(hShadowSim, L"C:\\Shadow\\StaleKeyKeyTSF.dll",
+                                                           [](const std::wstring&) { return S_OK; })),
+                       "Wave 2B B-18: Seeded conflicting shadow Classes registration");
+                Expect(SUCCEEDED(RegisterTextServiceAtRoot(hMachineSimRo, L"C:\\Program Files\\KeyKeyWin\\runtime-new\\KeyKeyTSF64.dll",
+                                                           [](const std::wstring&) { return S_OK; })),
+                       "Wave 2B B-18: Machine Classes registration succeeds via KEY_READ parent handle independently of shadow root");
+                Expect(UnregisterComServerAtRoot(hMachineSimRo) == S_OK,
+                       "Wave 2B B-18: UnregisterComServerAtRoot removes machine Classes CLSID cleanly via KEY_READ parent handle");
+                HKEY hShadowCheck = nullptr;
+                LONG shadowCheckRc = RegOpenKeyExW(hShadowSim, inprocSub.c_str(), 0, KEY_READ, &hShadowCheck);
+                if (hShadowCheck) RegCloseKey(hShadowCheck);
+                Expect(shadowCheckRc == ERROR_SUCCESS,
+                       "Wave 2B B-18: Explicit machine Classes unregistration leaves unrelated shadow root isolated");
+            }
+            if (hMachineSimInit) RegCloseKey(hMachineSimInit);
+            if (hMachineSimRo) RegCloseKey(hMachineSimRo);
+            if (hShadowSim) RegCloseKey(hShadowSim);
+
             RegCloseKey(hTestRoot);
         }
         RegDeleteTreeW(HKEY_CURRENT_USER, testSubkey.c_str());

@@ -225,13 +225,60 @@ bool IsTsfProfileKeyPresentInRegistry(LANGID langId) {
                         GuidToStringW(CLSID_KeyKeyTextService) +
                         L"\\LanguageProfile\\" + langSubkey + L"\\" +
                         GuidToStringW(GUID_KeyKeyProfile);
-    HKEY hKey = nullptr;
-    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_READ, &hKey);
-    if (rc == ERROR_SUCCESS) {
-        RegCloseKey(hKey);
-        return true;
+    // TSF stores machine TIP profiles in the 64-bit HKLM view; probe KEY_WOW64_64KEY first
+    // (plus KEY_WOW64_32KEY fallback) so 32-bit KeyKeyTSF32.dll never misses 64-bit CTF\TIP keys.
+    for (REGSAM view : {static_cast<REGSAM>(KEY_WOW64_64KEY), static_cast<REGSAM>(KEY_WOW64_32KEY)}) {
+        HKEY hKey = nullptr;
+        LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_READ | view, &hKey);
+        if (rc == ERROR_SUCCESS) {
+            RegCloseKey(hKey);
+            return true;
+        }
+        if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND) {
+            return true;
+        }
     }
-    return rc != ERROR_FILE_NOT_FOUND && rc != ERROR_PATH_NOT_FOUND;
+    return false;
+}
+
+HRESULT OpenMachineClassesRoot(REGSAM samDesired, HKEY& outKey) {
+    outKey = nullptr;
+    // Open HKLM\SOFTWARE\Classes explicitly (never merged HKEY_CLASSES_ROOT) so a stale
+    // HKCU\Software\Classes\CLSID shadow key cannot hijack reads or writes. Deliberately omit
+    // KEY_WOW64_64KEY so 64-bit KeyKeyTSF64.dll targets 64-bit CLSID and 32-bit KeyKeyTSF32.dll
+    // targets Wow6432Node\CLSID via native WOW64 redirection.
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Classes", 0, samDesired, &outKey);
+    return HRESULT_FROM_WIN32(rc);
+}
+
+HRESULT DeleteTipSubtreeForView(HKEY root, const std::wstring& clsidStr, REGSAM wow64Flag) {
+    // Never request DELETE or KEY_SET_VALUE on Windows' TrustedInstaller-owned parent key
+    // HKLM\SOFTWARE\Microsoft\CTF\TIP. Open only our own {CLSID} subkey, wipe its children
+    // via RegDeleteTreeW, close it, and remove the empty {CLSID} key with RegDeleteKeyExW.
+    const std::wstring tipClsidPath = L"SOFTWARE\\Microsoft\\CTF\\TIP\\" + clsidStr;
+    HKEY hTipClsid = nullptr;
+    LONG openRc = RegOpenKeyExW(
+        root,
+        tipClsidPath.c_str(),
+        0,
+        DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE | wow64Flag,
+        &hTipClsid);
+    if (openRc == ERROR_FILE_NOT_FOUND || openRc == ERROR_PATH_NOT_FOUND) {
+        return S_OK;
+    }
+    if (openRc != ERROR_SUCCESS) {
+        return HRESULT_FROM_WIN32(openRc);
+    }
+    LONG treeRc = RegDeleteTreeW(hTipClsid, nullptr);
+    RegCloseKey(hTipClsid);
+    if (treeRc != ERROR_SUCCESS && treeRc != ERROR_FILE_NOT_FOUND && treeRc != ERROR_PATH_NOT_FOUND) {
+        return HRESULT_FROM_WIN32(treeRc);
+    }
+    LONG delRc = RegDeleteKeyExW(root, tipClsidPath.c_str(), wow64Flag, 0);
+    if (delRc == ERROR_SUCCESS || delRc == ERROR_FILE_NOT_FOUND || delRc == ERROR_PATH_NOT_FOUND) {
+        return S_OK;
+    }
+    return HRESULT_FROM_WIN32(delRc);
 }
 
 HRESULT RegisterTsfProfileAndCategories(const std::wstring& modulePath, const ComRegistrationSnapshot& comSnap) {
@@ -485,12 +532,13 @@ HRESULT UnregisterTsfTipTreeAtRoot(HKEY machineOrUserRoot) {
     if (!machineOrUserRoot) {
         return E_INVALIDARG;
     }
-    const std::wstring tipSubkey = L"SOFTWARE\\Microsoft\\CTF\\TIP\\" + GuidToStringW(CLSID_KeyKeyTextService);
-    LONG rc = RegDeleteTreeW(machineOrUserRoot, tipSubkey.c_str());
-    if (rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) {
-        return S_OK;
-    }
-    return HRESULT_FROM_WIN32(rc);
+    const std::wstring clsidStr = GuidToStringW(CLSID_KeyKeyTextService);
+    HRESULT firstError = S_OK;
+    // Sweep both 64-bit and 32-bit WOW64 registry views so 32-bit SysWOW64 regsvr32 /u removes
+    // the 64-bit HKLM\SOFTWARE\Microsoft\CTF\TIP\{CLSID} skeleton as well as any 32-bit copy.
+    RecordFirstFailure(firstError, DeleteTipSubtreeForView(machineOrUserRoot, clsidStr, KEY_WOW64_64KEY));
+    RecordFirstFailure(firstError, DeleteTipSubtreeForView(machineOrUserRoot, clsidStr, KEY_WOW64_32KEY));
+    return firstError;
 }
 
 HRESULT RegisterTextServiceServer(HINSTANCE hInst) {
@@ -499,17 +547,27 @@ HRESULT RegisterTextServiceServer(HINSTANCE hInst) {
     if (FAILED(hr)) {
         return hr;
     }
-    const ComRegistrationSnapshot comSnap = CaptureComSnapshot(HKEY_CLASSES_ROOT);
-    hr = RegisterComServer(HKEY_CLASSES_ROOT, modulePath);
+    HKEY hMachineClasses = nullptr;
+    // Least privilege: open HKLM\SOFTWARE\Classes with KEY_READ only (never DELETE/KEY_WRITE
+    // on the TrustedInstaller-owned parent key); subkey create/delete checks occur on CLSID\{CLSID}.
+    hr = OpenMachineClassesRoot(KEY_READ, hMachineClasses);
+    if (FAILED(hr) || !hMachineClasses) {
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    const ComRegistrationSnapshot comSnap = CaptureComSnapshot(hMachineClasses);
+    hr = RegisterComServer(hMachineClasses, modulePath);
     if (FAILED(hr)) {
-        RestoreComSnapshot(HKEY_CLASSES_ROOT, comSnap);
+        RestoreComSnapshot(hMachineClasses, comSnap);
+        RegCloseKey(hMachineClasses);
         return hr;
     }
     hr = RegisterTsfProfileAndCategories(modulePath, comSnap);
     if (FAILED(hr)) {
-        RestoreComSnapshot(HKEY_CLASSES_ROOT, comSnap);
+        RestoreComSnapshot(hMachineClasses, comSnap);
+        RegCloseKey(hMachineClasses);
         return hr;
     }
+    RegCloseKey(hMachineClasses);
     return S_OK;
 }
 
@@ -520,7 +578,12 @@ HRESULT UnregisterTextServiceServer() {
     if (SUCCEEDED(hrTsf)) {
         hrTsf = hrTip;
     }
-    HRESULT hrCom = UnregisterComServerAtRoot(HKEY_CLASSES_ROOT);
+    HKEY hMachineClasses = nullptr;
+    HRESULT hrCom = OpenMachineClassesRoot(KEY_READ, hMachineClasses);
+    if (SUCCEEDED(hrCom) && hMachineClasses) {
+        hrCom = UnregisterComServerAtRoot(hMachineClasses);
+        RegCloseKey(hMachineClasses);
+    }
     if (FAILED(hrTsf)) {
         return hrTsf;
     }

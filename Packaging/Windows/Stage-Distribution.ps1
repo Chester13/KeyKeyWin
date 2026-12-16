@@ -39,6 +39,7 @@ $requiredFiles = @(
     (Join-Path $scriptDir "Install-KeyKeyWin.cmd"),
     (Join-Path $scriptDir "Install-KeyKeyWin.ps1"),
     (Join-Path $scriptDir "Uninstall-KeyKeyWin.ps1"),
+    (Join-Path $RepoRoot "WindowsModern\Installer\TsfHotSwapInterop.cs"),
     (Join-Path $RepoRoot "LICENSE.txt"),
     (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md")
 )
@@ -119,6 +120,7 @@ Copy-Item (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm") -Destination (Join
 Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.cmd") -Destination $OutDir -Force
 Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.ps1") -Destination $OutDir -Force
 Copy-Item (Join-Path $scriptDir "Uninstall-KeyKeyWin.ps1") -Destination $OutDir -Force
+Copy-Item (Join-Path $RepoRoot "WindowsModern\Installer\TsfHotSwapInterop.cs") -Destination $OutDir -Force
 Copy-Item (Join-Path $RepoRoot "LICENSE.txt") -Destination $OutDir -Force
 Copy-Item (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") -Destination $OutDir -Force
 
@@ -178,6 +180,7 @@ $iconPath = Join-Path $RepoRoot "WindowsModern\Resources\KeyKey.ico"
     /r:System.IO.Compression.dll `
     /r:System.IO.Compression.FileSystem.dll `
     "$instSrc\KeyKeySetup.cs" `
+    "$instSrc\TsfHotSwapInterop.cs" `
     "$prefSrc\PlistStore.cs" `
     "$prefSrc\CinHelper.cs" `
     "$prefSrc\WinFormsDpiHelper.cs"

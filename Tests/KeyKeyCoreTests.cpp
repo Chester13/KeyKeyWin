@@ -3020,16 +3020,144 @@ int main(int argc, char* argv[]) {
             const KeyKeyEngineRuntime* freshPtr = freshDuringEvict.get();
             Expect(freshDuringEvict && freshDuringEvict->isInitialized() && freshPtr != warm1Ptr,
                    "Section 29d: SharedInstance during signaled eviction replaces warm instance outside cache.mutex");
-            freshDuringEvict.reset();
 
             auto secondDuringEvict = KeyKeyEngineRuntime::SharedInstance();
-            Expect(secondDuringEvict && secondDuringEvict->isInitialized() && secondDuringEvict.get() != freshPtr,
+            Expect(secondDuringEvict && secondDuringEvict->isInitialized() &&
+                       freshDuringEvict.use_count() == 1 && secondDuringEvict.get() != freshDuringEvict.get(),
                    "Section 29d: SharedInstance refuses to pin warm cache while eviction event remains signaled");
+            freshDuringEvict.reset();
             secondDuringEvict.reset();
 
             if (hEvict) {
                 ResetEvent(hEvict);
                 CloseHandle(hEvict);
+            }
+            KeyKeyEngineRuntime::EvictSharedInstance();
+        }
+
+        // 29e. Wave 2B B-01: AppContainer filesystem reload (.keykey_reload_gen) & eviction (.keykey_evict_active)
+        //      markers work with ZERO Local\ named-event signaling (simulating \AppContainerNamedObjects\ isolation),
+        //      and stale (>30s) .keykey_evict_active markers are ignored so eviction cannot wedge permanently.
+        {
+            std::filesystem::path acUser = tempUser / "wave2b_ac_markers";
+            std::filesystem::create_directories(acUser, ec);
+            {
+                std::ofstream plist(acUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+                plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                      << "<plist version=\"1.0\"><dict>\n"
+                      << "  <key>PrimaryInputMethod</key><string>SmartCantonese</string>\n"
+                      << "  <key>Win11ThemeMode</key><string>Auto</string>\n"
+                      << "</dict></plist>\n";
+            }
+            SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
+            SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", acUser.wstring().c_str());
+            KeyKeyEngineRuntime::EvictSharedInstance();
+
+            auto rt = std::make_shared<KeyKeyEngineRuntime>(dataDir, acUser.wstring(), "", false);
+            Expect(rt->isInitialized() && rt->appearanceSettings().themeMode == "Auto",
+                   "Section 29e: Initialized runtime with Auto theme for .keykey_reload_gen test");
+            // Prime throttle tick so a non-signaled checkAndReloadConfigIfNeeded(false) within <250ms would skip
+            rt->checkAndReloadConfigIfNeeded(false);
+
+            // Rewrite plist AND touch .keykey_reload_gen WITHOUT setting Local\KeyKeyWinConfigReloadEvent
+            {
+                std::ofstream plist(acUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+                plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                      << "<plist version=\"1.0\"><dict>\n"
+                      << "  <key>PrimaryInputMethod</key><string>SmartCantonese</string>\n"
+                      << "  <key>Win11ThemeMode</key><string>Classic</string>\n"
+                      << "</dict></plist>\n";
+            }
+            {
+                std::ofstream gen(acUser / ".keykey_reload_gen", std::ios::binary);
+                gen << "999999:wave2b-ac-token-1";
+            }
+            rt->checkAndReloadConfigIfNeeded(false);
+            Expect(rt->appearanceSettings().themeMode == "Classic",
+                   "Section 29e: .keykey_reload_gen immediately reloads plist within <250ms without Local\\ event");
+            rt.reset();
+
+            // Fresh .keykey_evict_active triggers IsEvictionSignaled() & evicts SharedInstance without Local\ event
+            KeyKeyEngineRuntime::EvictSharedInstance();
+            auto warmAc = KeyKeyEngineRuntime::SharedInstance();
+            const KeyKeyEngineRuntime* warmAcPtr = warmAc.get();
+            Expect(warmAc && warmAc->isInitialized() && !KeyKeyEngineRuntime::IsEvictionSignaled(),
+                   "Section 29e: Warm SharedInstance active with no eviction marker present");
+            warmAc.reset();
+
+            std::filesystem::path evictMarker = acUser / ".keykey_evict_active";
+            {
+                std::ofstream ev(evictMarker, std::ios::binary);
+                ev << "1";
+            }
+            Expect(KeyKeyEngineRuntime::IsEvictionSignaled(),
+                   "Section 29e: Fresh .keykey_evict_active triggers IsEvictionSignaled() without Local\\ event");
+            auto afterMarker = KeyKeyEngineRuntime::SharedInstance();
+            Expect(afterMarker && afterMarker->isInitialized() && afterMarker.get() != warmAcPtr,
+                   "Section 29e: SharedInstance evicts warm instance on fresh .keykey_evict_active marker");
+            afterMarker.reset();
+
+            // Backdate .keykey_evict_active by 60 seconds -> must be treated as stale and ignored
+            HANDLE hStale = CreateFileW(evictMarker.c_str(), FILE_WRITE_ATTRIBUTES,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hStale != INVALID_HANDLE_VALUE) {
+                FILETIME ftNow = {};
+                GetSystemTimeAsFileTime(&ftNow);
+                ULARGE_INTEGER uli = {};
+                uli.LowPart = ftNow.dwLowDateTime;
+                uli.HighPart = ftNow.dwHighDateTime;
+                uli.QuadPart -= 60ULL * 10000000ULL;
+                FILETIME ftOld = {uli.LowPart, uli.HighPart};
+                SetFileTime(hStale, nullptr, nullptr, &ftOld);
+                CloseHandle(hStale);
+            }
+            Expect(!KeyKeyEngineRuntime::IsEvictionSignaled(),
+                   "Section 29e: Stale (>30s) .keykey_evict_active marker is ignored so warm cache never wedges");
+            std::filesystem::remove(evictMarker, ec);
+
+            // Per-runtime permanent retirement marker (<moduleDir>\.keykey_evicted):
+            // requires passing HMODULE (g_hInstance) and works with zero Local\ event or .keykey_evict_active.
+            wchar_t selfExeBuf[MAX_PATH] = {};
+            DWORD selfExeLen = GetModuleFileNameW(nullptr, selfExeBuf, MAX_PATH);
+            std::filesystem::path helperSrc = (selfExeLen > 0)
+                ? (std::filesystem::path(selfExeBuf).parent_path() / "KeyKeyPhraseHelper.dll")
+                : std::filesystem::path();
+            Expect(!helperSrc.empty() && std::filesystem::exists(helperSrc, ec),
+                   "Section 29e: Located adjacent KeyKeyPhraseHelper.dll for <moduleDir>\\.keykey_evicted test");
+            std::filesystem::path retiredDir = tempUser / "wave2b_retired_runtime";
+            std::filesystem::create_directories(retiredDir, ec);
+            std::filesystem::path retiredDll = retiredDir / "KeyKeyPhraseHelper.dll";
+            std::filesystem::copy_file(helperSrc, retiredDll, std::filesystem::copy_options::overwrite_existing, ec);
+            HMODULE hRetiredMod = LoadLibraryW(retiredDll.c_str());
+            Expect(hRetiredMod != nullptr,
+                   "Section 29e: Loaded isolated runtime DLL copy for <moduleDir>\\.keykey_evicted verification");
+            if (hRetiredMod) {
+                Expect(!KeyKeyEngineRuntime::IsEvictionSignaled(hRetiredMod),
+                       "Section 29e: IsEvictionSignaled(hModule) is false before <moduleDir>\\.keykey_evicted exists");
+                auto warmBeforeRetire = KeyKeyEngineRuntime::SharedInstance(hRetiredMod);
+                Expect(warmBeforeRetire && warmBeforeRetire->isInitialized(),
+                       "Section 29e: Warm SharedInstance populated prior to <moduleDir>\\.keykey_evicted");
+                {
+                    std::ofstream retiredMarker(retiredDir / ".keykey_evicted", std::ios::binary);
+                    retiredMarker << "retired";
+                }
+                Expect(!KeyKeyEngineRuntime::IsEvictionSignaled(nullptr),
+                       "Section 29e: IsEvictionSignaled(nullptr) ignores <moduleDir>\\.keykey_evicted (proving g_hInstance is required)");
+                Expect(KeyKeyEngineRuntime::IsEvictionSignaled(hRetiredMod),
+                       "Section 29e: IsEvictionSignaled(hModule) detects <moduleDir>\\.keykey_evicted without Local\\ event");
+                auto afterRetiredMarker = KeyKeyEngineRuntime::SharedInstance(hRetiredMod);
+                Expect(afterRetiredMarker && afterRetiredMarker->isInitialized() &&
+                           warmBeforeRetire.use_count() == 1 && afterRetiredMarker.get() != warmBeforeRetire.get(),
+                       "Section 29e: SharedInstance(hModule) evicts warm cache on <moduleDir>\\.keykey_evicted");
+                auto secondAfterRetired = KeyKeyEngineRuntime::SharedInstance(hRetiredMod);
+                Expect(secondAfterRetired && secondAfterRetired->isInitialized() &&
+                           afterRetiredMarker.use_count() == 1 && secondAfterRetired.get() != afterRetiredMarker.get(),
+                       "Section 29e: SharedInstance(hModule) refuses to re-pin warm cache once <moduleDir>\\.keykey_evicted is present");
+                secondAfterRetired.reset();
+                afterRetiredMarker.reset();
+                warmBeforeRetire.reset();
+                FreeLibrary(hRetiredMod);
             }
             KeyKeyEngineRuntime::EvictSharedInstance();
         }

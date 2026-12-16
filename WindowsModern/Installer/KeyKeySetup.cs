@@ -28,6 +28,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using KeyKeyPreferences;
+using KeyKeyWinNative;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("KeyKey for Windows 11 Setup")]
@@ -45,89 +46,8 @@ namespace KeyKeyInstaller
     {
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
-        private const string TipIdHk = "0C04:{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}";
-        private const string TipIdTw = "0404:{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}";
-
-        private static readonly Guid ClsidTfInputProcessorProfiles = new Guid("33C53A50-F456-4884-B049-85FD643ECFED");
-        private static readonly Guid ClsidKeyKeyTextService = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C101");
-        private static readonly Guid GuidKeyKeyProfile = new Guid("B87C6A12-3D49-4B7E-9A51-7F2B4E91C102");
-        private static readonly Guid GuidTfcatTipKeyboard = new Guid("34745C63-B2F0-4784-8B67-5E12C8701A31");
-
-        private const uint TfProfileTypeInputProcessor = 0x0001;
-        private const uint TfRipFlagFreeUnusedLibraries = 0x00000001;
-        private const uint TfIppmfForSession = 0x20000000;
-        private const uint TfIppmfEnableProfile = 0x00000001;
-        private const uint IlotUninstall = 0x00000001;
-
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct TF_INPUTPROCESSORPROFILE
-        {
-            public uint dwProfileType;
-            public ushort langid;
-            public Guid clsid;
-            public Guid guidProfile;
-            public Guid catid;
-            public IntPtr hklSubstitute;
-            public uint dwCaps;
-            public IntPtr hkl;
-            public uint dwFlags;
-        }
-
-        [ComImport]
-        [Guid("71C6E74C-0F28-11D8-A82A-00065B84435C")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface ITfInputProcessorProfileMgr
-        {
-            [PreserveSig]
-            int ActivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
-
-            [PreserveSig]
-            int DeactivateProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, uint dwFlags);
-
-            [PreserveSig]
-            int GetProfile(uint dwProfileType, ushort langid, ref Guid clsid, ref Guid guidProfile, IntPtr hkl, out TF_INPUTPROCESSORPROFILE pProfile);
-
-            [PreserveSig]
-            int EnumProfiles(ushort langid, out IntPtr ppEnum);
-
-            [PreserveSig]
-            int ReleaseInputProcessor(ref Guid rclsid, uint dwFlags);
-
-            [PreserveSig]
-            int RegisterProfile(
-                ref Guid rclsid,
-                ushort langid,
-                ref Guid guidProfile,
-                [MarshalAs(UnmanagedType.LPWStr)] string pchDesc,
-                uint cchDesc,
-                [MarshalAs(UnmanagedType.LPWStr)] string pchIconFile,
-                uint cchFile,
-                uint uIconIndex,
-                IntPtr hklsubstitute,
-                uint dwPreferredLayout,
-                int bEnabledByDefault,
-                uint dwFlags);
-
-            [PreserveSig]
-            int UnregisterProfile(ref Guid rclsid, ushort langid, ref Guid guidProfile, uint dwFlags);
-
-            [PreserveSig]
-            int GetActiveProfile(ref Guid catid, out TF_INPUTPROCESSORPROFILE pProfile);
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SECURITY_ATTRIBUTES
-        {
-            public int nLength;
-            public IntPtr lpSecurityDescriptor;
-            public int bInheritHandle;
-        }
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
-        private static extern bool CreateDirectoryW(string lpPathName, ref SECURITY_ATTRIBUTES lpSecurityAttributes);
-
-        [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        private static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
+        private const string TipIdHk = TsfHotSwapInterop.TipIdHk;
+        private const string TipIdTw = TsfHotSwapInterop.TipIdTw;
 
         [STAThread]
         private static int Main(string[] args)
@@ -185,26 +105,36 @@ namespace KeyKeyInstaller
 
             if (quiet)
             {
+                string userCfgDir = !string.IsNullOrWhiteSpace(callerAppData) ? Path.Combine(callerAppData, "KeyKey") : null;
+                TipSessionSnapshot preSnap = null;
+                if (HasExistingInstallation())
+                {
+                    try { preSnap = TsfHotSwapInterop.PreEvictLoadedKeyKeyRuntime(userCfgDir); } catch { }
+                }
                 string errText;
                 int rc = LaunchElevatedInstall(installDir, callerSid, callerAppData, out errText);
                 if (rc == 0)
                 {
-                    if (!string.IsNullOrWhiteSpace(callerAppData))
+                    if (!string.IsNullOrWhiteSpace(userCfgDir))
                     {
                         try
                         {
-                            EnsureSmartCantoneseDefaults(Path.Combine(callerAppData, "KeyKey"), null);
-                            PlistStore.SignalConfigReload();
+                            EnsureSmartCantoneseDefaults(userCfgDir, null);
+                            PlistStore.SignalConfigReload(userCfgDir);
                         }
                         catch
                         {
                         }
                     }
-                    EnableUserTipInLiveSession();
+                    EnableUserTipInLiveSession(preSnap, userCfgDir);
                 }
-                else if (!string.IsNullOrWhiteSpace(errText))
+                else
                 {
-                    Console.Error.WriteLine(errText);
+                    try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
+                    if (!string.IsNullOrWhiteSpace(errText))
+                    {
+                        Console.Error.WriteLine(errText);
+                    }
                 }
                 return rc;
             }
@@ -294,23 +224,7 @@ namespace KeyKeyInstaller
 
         internal static DirectorySecurity BuildAdminOnlyDirectorySecurity()
         {
-            var sec = new DirectorySecurity();
-            sec.SetAccessRuleProtection(true, false);
-            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            sec.AddAccessRule(new FileSystemAccessRule(
-                admins,
-                FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-            sec.AddAccessRule(new FileSystemAccessRule(
-                system,
-                FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-            return sec;
+            return TsfHotSwapInterop.BuildAdminOnlyDirectorySecurity();
         }
 
         internal static DirectorySecurity BuildAdminWriteCallerReadDirectorySecurity(string callerSid)
@@ -363,51 +277,14 @@ namespace KeyKeyInstaller
             return sec;
         }
 
-        // Atomically creates a brand-new directory via Win32 CreateDirectoryW with the supplied
-        // SECURITY_DESCRIPTOR. Unlike Directory.CreateDirectory(path, ds), CreateDirectoryW fails
-        // with ERROR_ALREADY_EXISTS (183) if an unprivileged user pre-created or planted a junction
-        // at dirPath, eliminating pre-creation TOCTOU in %ProgramData%.
         internal static void CreateNewDirectoryWithSecurity(string dirPath, DirectorySecurity security)
         {
-            if (string.IsNullOrWhiteSpace(dirPath))
-            {
-                throw new ArgumentException("Directory path must not be empty.", "dirPath");
-            }
-            if (security == null)
-            {
-                throw new ArgumentNullException("security");
-            }
-            byte[] sdBytes = security.GetSecurityDescriptorBinaryForm();
-            IntPtr pSd = Marshal.AllocHGlobal(sdBytes.Length);
-            try
-            {
-                Marshal.Copy(sdBytes, 0, pSd, sdBytes.Length);
-                var sa = new SECURITY_ATTRIBUTES
-                {
-                    nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)),
-                    lpSecurityDescriptor = pSd,
-                    bInheritHandle = 0
-                };
-                if (!CreateDirectoryW(dirPath, ref sa))
-                {
-                    int err = Marshal.GetLastWin32Error();
-                    throw new IOException("CreateDirectoryW failed for '" + dirPath + "' (Win32 " + err + ").");
-                }
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(pSd);
-            }
-
-            if ((File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException("Newly created directory is unexpectedly a reparse point: " + dirPath);
-            }
+            TsfHotSwapInterop.CreateNewDirectoryWithSecurity(dirPath, security);
         }
 
         internal static void CreateAdminOnlyDirectory(string dirPath)
         {
-            CreateNewDirectoryWithSecurity(dirPath, BuildAdminOnlyDirectorySecurity());
+            TsfHotSwapInterop.CreateAdminOnlyDirectory(dirPath);
         }
 
         internal static string GetSetupErrorDirectory(string stageId)
@@ -619,260 +496,71 @@ namespace KeyKeyInstaller
             }
         }
 
-        private static void RunOnStaThread(Action action)
+        internal static void EnableUserTipInLiveSession(TipSessionSnapshot preSnap = null, string userKeyKeyDir = null)
         {
-            var t = new Thread(() =>
-            {
-                try { action(); } catch { }
-            });
-            t.IsBackground = true;
-            t.SetApartmentState(ApartmentState.STA);
-            t.Start();
-            t.Join(5000);
-        }
-
-        internal static void EnableUserTipInLiveSession()
-        {
-            // Hot-swap KeyKey live in the non-elevated desktop user's session:
-            // 1. Query whether KeyKey is currently active, then deactivate + ILOT_UNINSTALL +
-            //    ITfInputProcessorProfileMgr::ReleaseInputProcessor(TF_RIP_FLAG_FREEUNUSEDLIBRARIES)
-            //    so already-open apps (Chrome, Edge, Notepad) unload the prior runtime's KeyKeyTSF DLL.
-            // 2. Re-register in WinUserLanguageList + input.dll and reactivate if KeyKey was active.
-            int activeLang = 0;
-            EventWaitHandle evictEvent = null;
+            // Hot-swap KeyKey live in the non-elevated desktop user's session via unified TsfHotSwapInterop:
+            // 1. Merge any pre-eviction snapshot + release active KeyKey TIPs so open apps unload prior DLLs.
+            // 2. Preserve dual zh-HK (0x0C04) + zh-TW (0x0404) profiles if previously enabled (C-M6).
+            // 3. Re-register in WinUserLanguageList + input.dll and reactivate prior active LANGID.
+            TipSessionSnapshot snap = null;
             try
             {
-                try
-                {
-                    var evSec = new EventWaitHandleSecurity();
-                    var curUser = WindowsIdentity.GetCurrent().User;
-                    if (curUser != null)
-                    {
-                        evSec.AddAccessRule(new EventWaitHandleAccessRule(
-                            curUser, EventWaitHandleRights.FullControl, AccessControlType.Allow));
-                    }
-                    evSec.AddAccessRule(new EventWaitHandleAccessRule(
-                        new SecurityIdentifier("S-1-15-2-1"), EventWaitHandleRights.Synchronize, AccessControlType.Allow));
-                    bool createdNew;
-                    evictEvent = new EventWaitHandle(
-                        true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent", out createdNew, evSec);
-                    evictEvent.Set();
-                }
-                catch
-                {
-                    try
-                    {
-                        evictEvent = new EventWaitHandle(
-                            true, EventResetMode.ManualReset, @"Local\KeyKeyWin_EvictRuntimeEvent");
-                        evictEvent.Set();
-                    }
-                    catch { }
-                }
-
-                object hotSwapGate = new object();
-                int fallbackClaimed = 0;
-                int tipHkUninstalled = 0;
-                int tipTwUninstalled = 0;
-                RunOnStaThread(() =>
-                {
-                    object rawMgr = null;
-                    ITfInputProcessorProfileMgr profMgr = null;
-                    try
-                    {
-                        try
-                        {
-                            Type comType = Type.GetTypeFromCLSID(ClsidTfInputProcessorProfiles, false);
-                            if (comType != null)
-                            {
-                                rawMgr = Activator.CreateInstance(comType);
-                                profMgr = rawMgr as ITfInputProcessorProfileMgr;
-                            }
-                        }
-                        catch
-                        {
-                        }
-
-                        if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
-                        {
-                            return;
-                        }
-
-                        bool workerGateTaken = false;
-                        try
-                        {
-                            Monitor.TryEnter(hotSwapGate, 1000, ref workerGateTaken);
-                            if (!workerGateTaken || Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0)
-                            {
-                                return;
-                            }
-
-                            Guid clsid = ClsidKeyKeyTextService;
-                            Guid guidProfile = GuidKeyKeyProfile;
-                            if (profMgr != null)
-                            {
-                                Guid catKeyboard = GuidTfcatTipKeyboard;
-                                TF_INPUTPROCESSORPROFILE activeProf;
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                if (profMgr.GetActiveProfile(ref catKeyboard, out activeProf) == 0 &&
-                                    activeProf.clsid == ClsidKeyKeyTextService &&
-                                    Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                                {
-                                    int detectedLang = (activeProf.langid == 0x0404 || activeProf.langid == 0x0C04)
-                                        ? (int)activeProf.langid
-                                        : 0x0C04;
-                                    Interlocked.Exchange(ref activeLang, detectedLang);
-                                }
-
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0C04, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                                if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                                try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0404, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
-                            }
-
-                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                            if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
-                            {
-                                try { InstallLayoutOrTip(TipIdHk, IlotUninstall); } catch { }
-                            }
-
-                            if (Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) != 0) return;
-                            if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
-                            {
-                                try { InstallLayoutOrTip(TipIdTw, IlotUninstall); } catch { }
-                            }
-
-                            if (profMgr != null && Interlocked.CompareExchange(ref fallbackClaimed, 0, 0) == 0)
-                            {
-                                try { profMgr.ReleaseInputProcessor(ref clsid, TfRipFlagFreeUnusedLibraries); } catch { }
-                            }
-                        }
-                        finally
-                        {
-                            if (workerGateTaken)
-                            {
-                                Monitor.Exit(hotSwapGate);
-                            }
-                        }
-                    }
-                    catch
-                    {
-                    }
-                    finally
-                    {
-                        if (rawMgr != null)
-                        {
-                            try { Marshal.ReleaseComObject(rawMgr); } catch { }
-                        }
-                    }
-                });
-                Interlocked.Exchange(ref fallbackClaimed, 1);
-                bool fallbackGateTaken = false;
-                try
-                {
-                    Monitor.TryEnter(hotSwapGate, 1000, ref fallbackGateTaken);
-                    if (fallbackGateTaken)
-                    {
-                        if (Interlocked.CompareExchange(ref tipHkUninstalled, 1, 0) == 0)
-                        {
-                            try { InstallLayoutOrTip(TipIdHk, IlotUninstall); } catch { }
-                        }
-                        if (Interlocked.CompareExchange(ref tipTwUninstalled, 1, 0) == 0)
-                        {
-                            try { InstallLayoutOrTip(TipIdTw, IlotUninstall); } catch { }
-                        }
-                    }
-                }
-                finally
-                {
-                    if (fallbackGateTaken)
-                    {
-                        Monitor.Exit(hotSwapGate);
-                    }
-                }
-
-                Thread.Sleep(120);
+                snap = TsfHotSwapInterop.ReleaseActiveKeyKeyTipWithSnapshot(TipIdHk, TipIdTw, userKeyKeyDir, preSnap);
             }
-            finally
-            {
-                if (evictEvent != null)
-                {
-                    try { evictEvent.Reset(); } catch { }
-                    try { evictEvent.Dispose(); } catch { }
-                }
-            }
+            catch { }
+
+            bool hadPriorHk = snap != null && snap.HadHkTip;
+            bool hadPriorTw = snap != null && snap.HadTwTip;
+            int activeLang = snap != null ? snap.ActiveLangId : 0;
 
             string script =
                 "$ErrorActionPreference='SilentlyContinue';" +
                 "$tipHk='" + TipIdHk + "';$tipTw='" + TipIdTw + "';" +
+                "$hadPriorHk=" + (hadPriorHk ? "$true" : "$false") + ";" +
+                "$hadPriorTw=" + (hadPriorTw ? "$true" : "$false") + ";" +
                 "$stateKey='HKCU:\\Software\\KeyKeyWin';" +
                 "$existingMarker=$null;if(Test-Path $stateKey){$p=Get-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -EA SilentlyContinue;if($p -and $null -ne $p.AddedZhHkLanguageEntry){$existingMarker=[int]$p.AddedZhHkLanguageEntry}};" +
-                "$list=Get-WinUserLanguageList;$target=$tipHk;" +
+                "$list=Get-WinUserLanguageList;$enabled=@();" +
                 "if($list){" +
                 "$zhHk=$list|Where-Object{$_.LanguageTag -match '^zh-(Hant-)?(HK|MO)$'}|Select-Object -First 1;" +
                 "$zhTw=$list|Where-Object{$_.LanguageTag -match '^zh-(Hant-)?TW$'}|Select-Object -First 1;" +
-                "if($zhHk){$target=$tipHk;if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhHk.InputMethodTips -contains $tipHk)){$zhHk.InputMethodTips.Add($tipHk)}}" +
-                "elseif($zhTw){$target=$tipTw;if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhTw.InputMethodTips -contains $tipTw)){$zhTw.InputMethodTips.Add($tipTw)}}" +
-                "else{$target=$tipHk;if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 1};$n=(New-WinUserLanguageList -Language 'zh-HK')[0];$n.InputMethodTips.Clear();$n.InputMethodTips.Add($tipHk);$list.Add($n)};" +
+                "$wantHk=$false;$wantTw=$false;" +
+                "if($hadPriorHk -or $hadPriorTw){$wantHk=($hadPriorHk -and ($null -ne $zhHk));$wantTw=($hadPriorTw -and ($null -ne $zhTw))};" +
+                "if(-not $wantHk -and -not $wantTw){" +
+                "  if($zhHk){$wantHk=$true}" +
+                "  elseif($zhTw){$wantTw=$true}" +
+                "  else{if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 1};$n=(New-WinUserLanguageList -Language 'zh-HK')[0];$n.InputMethodTips.Clear();$n.InputMethodTips.Add($tipHk);$list.Add($n);$enabled+=$tipHk}" +
+                "};" +
+                "if($wantHk -and $zhHk){if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhHk.InputMethodTips -contains $tipHk)){$zhHk.InputMethodTips.Add($tipHk)};$enabled+=$tipHk};" +
+                "if($wantTw -and $zhTw){if($null -eq $existingMarker){New-Item -Path $stateKey -Force|Out-Null;Set-ItemProperty -Path $stateKey -Name AddedZhHkLanguageEntry -Type DWord -Value 0};if(-not($zhTw.InputMethodTips -contains $tipTw)){$zhTw.InputMethodTips.Add($tipTw)};$enabled+=$tipTw};" +
                 "Set-WinUserLanguageList -LanguageList $list -Force -WarningAction SilentlyContinue;" +
-                "};Write-Output $target";
+                "};if($enabled.Count -eq 0){$enabled=@($tipHk)};$enabled -join ';'";
 
             string psStdout;
             string psStderr;
             RunHiddenPowerShell("-NoProfile -NonInteractive -Command " + QuoteArg(script), out psStdout, out psStderr);
-            string chosenTip = (!string.IsNullOrWhiteSpace(psStdout) && psStdout.Contains(TipIdTw)) ? TipIdTw : TipIdHk;
-            ushort chosenLangId = (chosenTip == TipIdTw) ? (ushort)0x0404 : (ushort)0x0C04;
-            try
+            bool enableHk = string.IsNullOrWhiteSpace(psStdout) || psStdout.IndexOf(TipIdHk, StringComparison.OrdinalIgnoreCase) >= 0;
+            bool enableTw = !string.IsNullOrWhiteSpace(psStdout) && psStdout.IndexOf(TipIdTw, StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!enableHk && !enableTw) enableHk = true;
+
+            if (enableHk)
             {
-                InstallLayoutOrTip(chosenTip, 0);
+                TsfHotSwapInterop.InstallLayoutOrTipSafe(TipIdHk, 0);
             }
-            catch
+            if (enableTw)
             {
+                TsfHotSwapInterop.InstallLayoutOrTipSafe(TipIdTw, 0);
             }
 
-            int detectedActiveLang = Interlocked.CompareExchange(ref activeLang, 0, 0);
-            if (detectedActiveLang != 0)
+            if (activeLang != 0)
             {
-                ushort targetLang = (detectedActiveLang == 0x0404 || detectedActiveLang == 0x0C04)
-                    ? (ushort)detectedActiveLang
-                    : chosenLangId;
-                RunOnStaThread(() =>
-                {
-                    object rawMgr = null;
-                    try
-                    {
-                        Type comType = Type.GetTypeFromCLSID(ClsidTfInputProcessorProfiles, false);
-                        if (comType != null)
-                        {
-                            rawMgr = Activator.CreateInstance(comType);
-                            var profMgr = rawMgr as ITfInputProcessorProfileMgr;
-                            if (profMgr != null)
-                            {
-                                Guid clsid = ClsidKeyKeyTextService;
-                                Guid guidProfile = GuidKeyKeyProfile;
-                                profMgr.ActivateProfile(
-                                    TfProfileTypeInputProcessor,
-                                    targetLang,
-                                    ref clsid,
-                                    ref guidProfile,
-                                    IntPtr.Zero,
-                                    TfIppmfForSession | TfIppmfEnableProfile);
-                            }
-                        }
-                    }
-                    catch
-                    {
-                    }
-                    finally
-                    {
-                        if (rawMgr != null)
-                        {
-                            try { Marshal.ReleaseComObject(rawMgr); } catch { }
-                        }
-                    }
-                });
+                ushort targetLang = (activeLang == 0x0404 && enableTw)
+                    ? (ushort)0x0404
+                    : (enableHk ? (ushort)0x0C04 : (ushort)0x0404);
+                TsfHotSwapInterop.ReactivateKeyKeyTip(targetLang);
             }
 
-            try { PlistStore.SignalConfigReload(); } catch { }
+            try { PlistStore.SignalConfigReload(userKeyKeyDir); } catch { }
         }
 
         internal static void EnsureSmartCantoneseDefaults(string userConfigDir, string optionalScheme)
@@ -974,7 +662,7 @@ namespace KeyKeyInstaller
 
             EnsureSmartCantoneseDefaults(userConfigDir, cantoScheme);
 
-            PlistStore.SignalConfigReload();
+            PlistStore.SignalConfigReload(userConfigDir);
         }
 
         internal static bool HasExistingInstallation()
@@ -1117,6 +805,7 @@ namespace KeyKeyInstaller
                     @"Databases\KeyKeyLexicon.klm",
                     "Install-KeyKeyWin.ps1",
                     "Uninstall-KeyKeyWin.ps1",
+                    "TsfHotSwapInterop.cs",
                     "LICENSE.txt",
                     "THIRD_PARTY_NOTICES.md"
                 };
@@ -1199,7 +888,7 @@ namespace KeyKeyInstaller
 
                 // 3b. Verify TF_INPUTPROCESSORPROFILE struct marshaling size matches Windows SDK msctf.h
                 int expectedProfileSize = (IntPtr.Size == 8) ? 88 : 68;
-                int actualProfileSize = Marshal.SizeOf(typeof(TF_INPUTPROCESSORPROFILE));
+                int actualProfileSize = Marshal.SizeOf(typeof(KeyKeyWinNative.TF_INPUTPROCESSORPROFILE));
                 if (actualProfileSize != expectedProfileSize)
                     throw new Exception("TF_INPUTPROCESSORPROFILE size mismatch: expected " + expectedProfileSize + ", got " + actualProfileSize);
 
@@ -1338,6 +1027,66 @@ namespace KeyKeyInstaller
                 if (!rejectedExisting)
                     throw new Exception("CreateNewDirectoryWithSecurity silently succeeded on an already-existing directory (TOCTOU regression).");
 
+                // 6. Verify Wave 2B C-M3: DetectInitialLanguage honors saved UiLanguage and returns "en" on non-Chinese locales,
+                //    and SetupWizardForm pre-populates & preserves existing user preferences (SidneyLau, Dark, custom .cin) on upgrade.
+                if (SetupWizardForm.DetectInitialLanguageForCulture(Path.Combine(isolatedDir, "no_existing_prefs"), "en-US") != "en" ||
+                    SetupWizardForm.DetectInitialLanguageForCulture(Path.Combine(isolatedDir, "no_existing_prefs"), "ja-JP") != "en" ||
+                    SetupWizardForm.DetectInitialLanguageForCulture(Path.Combine(isolatedDir, "no_existing_prefs"), "zh-HK") != "zh-HK" ||
+                    SetupWizardForm.DetectInitialLanguageForCulture(Path.Combine(isolatedDir, "no_existing_prefs"), "zh-CN") != "zh-CN")
+                {
+                    throw new Exception("DetectInitialLanguageForCulture failed non-Chinese -> 'en' or Chinese locale mapping.");
+                }
+                string upgAppData = Path.Combine(isolatedDir, "upgrade_appdata");
+                string upgKeyKey = Path.Combine(upgAppData, "KeyKey");
+                Directory.CreateDirectory(upgKeyKey);
+                var upgGen = new PlistDocument();
+                upgGen.SetString("UiLanguage", "en");
+                upgGen.SetString("PrimaryInputMethod", "SmartCantonese");
+                upgGen.SetString("Win11ThemeMode", "Dark");
+                PlistStore.SaveAtomic(PlistStore.PathForModule(upgKeyKey), upgGen);
+                var upgCanto = new PlistDocument();
+                upgCanto.SetString("RomanizationScheme", "SidneyLau");
+                PlistStore.SaveAtomic(PlistStore.PathForModule(upgKeyKey, "SmartCantonese"), upgCanto);
+                if (SetupWizardForm.DetectInitialLanguageForCulture(upgAppData, "zh-HK") != "en")
+                    throw new Exception("DetectInitialLanguageForCulture did not honor saved UiLanguage='en' over zh-HK OS culture.");
+                using (var upgWiz = new SetupWizardForm(isolatedDir, "S-1-5-21-0", upgAppData, null, 1.0f))
+                {
+                    string selIm, selScheme, selTheme;
+                    upgWiz.GetResolvedPersonalizationForTest(out selIm, out selScheme, out selTheme);
+                    if (selIm != "SmartCantonese" || selScheme != "SidneyLau" || selTheme != "Dark")
+                        throw new Exception("Upgrade SetupWizardForm did not preserve SidneyLau/Dark preferences: im=" + selIm + ", scheme=" + selScheme + ", theme=" + selTheme);
+                }
+
+                string upgCinAppData = Path.Combine(isolatedDir, "upgrade_cin_appdata");
+                string upgCinKeyKey = Path.Combine(upgCinAppData, "KeyKey");
+                Directory.CreateDirectory(upgCinKeyKey);
+                var upgCinGen = new PlistDocument();
+                upgCinGen.SetString("PrimaryInputMethod", "Generic-MyCustom-cin");
+                upgCinGen.SetString("Win11ThemeMode", "Classic");
+                PlistStore.SaveAtomic(PlistStore.PathForModule(upgCinKeyKey), upgCinGen);
+                using (var upgCinWiz = new SetupWizardForm(isolatedDir, "S-1-5-21-0", upgCinAppData, "zh-HK", 1.0f))
+                {
+                    string selIm, selScheme, selTheme;
+                    upgCinWiz.GetResolvedPersonalizationForTest(out selIm, out selScheme, out selTheme);
+                    if (selIm != "Generic-MyCustom-cin" || selTheme != "Classic")
+                        throw new Exception("Upgrade SetupWizardForm clobbered custom .cin PrimaryInputMethod or Classic theme: im=" + selIm + ", theme=" + selTheme);
+                }
+
+                // Verify SmartCantonese.plist EduHK scheme is preserved even when PrimaryInputMethod is absent
+                string upgSchemeOnlyAppData = Path.Combine(isolatedDir, "upgrade_scheme_only_appdata");
+                string upgSchemeOnlyKeyKey = Path.Combine(upgSchemeOnlyAppData, "KeyKey");
+                Directory.CreateDirectory(upgSchemeOnlyKeyKey);
+                var upgEduCanto = new PlistDocument();
+                upgEduCanto.SetString("RomanizationScheme", "EduHK");
+                PlistStore.SaveAtomic(PlistStore.PathForModule(upgSchemeOnlyKeyKey, "SmartCantonese"), upgEduCanto);
+                using (var upgEduWiz = new SetupWizardForm(isolatedDir, "S-1-5-21-0", upgSchemeOnlyAppData, "zh-HK", 1.0f))
+                {
+                    string selIm, selScheme, selTheme;
+                    upgEduWiz.GetResolvedPersonalizationForTest(out selIm, out selScheme, out selTheme);
+                    if (selIm != "SmartCantonese" || selScheme != "EduHK")
+                        throw new Exception("Upgrade SetupWizardForm clobbered EduHK when PrimaryInputMethod was absent: im=" + selIm + ", scheme=" + selScheme);
+                }
+
                 Directory.Delete(isolatedDir, true);
                 Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip layout, HK personalization & .cin pre-import).");
                 return 0;
@@ -1419,6 +1168,12 @@ namespace KeyKeyInstaller
             private int _step;
             private bool _installing;
             private bool _wasUpgrade;
+            private bool _loadingExistingPrefs;
+            private bool _userChangedIm;
+            private bool _userChangedTheme;
+            private string _preservedPrimaryIm;
+            private string _preservedCantoScheme;
+            private string _preservedThemeMode;
 
             private Icon _appIcon;
             private Bitmap _heroEmblem;
@@ -1479,9 +1234,10 @@ namespace KeyKeyInstaller
                 _callerSid = callerSid;
                 _callerAppData = callerAppData;
                 _testDpiScale = testDpiScale;
-                _lang = !string.IsNullOrEmpty(forceLang) ? forceLang : DetectInitialLanguage();
+                _lang = !string.IsNullOrEmpty(forceLang) ? forceLang : DetectInitialLanguage(callerAppData);
 
                 InitializeUi();
+                LoadExistingPreferencesFromDisk();
                 ApplyLocalization();
                 ShowStep(0);
             }
@@ -1513,14 +1269,176 @@ namespace KeyKeyInstaller
                 });
             }
 
-            private static string DetectInitialLanguage()
+            internal static string DetectInitialLanguageForCulture(string callerAppData, string uiCultureName)
             {
-                string ui = CultureInfo.CurrentUICulture.Name;
-                if (ui.StartsWith("zh-CN", StringComparison.OrdinalIgnoreCase) || ui.StartsWith("zh-SG", StringComparison.OrdinalIgnoreCase) || ui.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(callerAppData))
+                {
+                    try
+                    {
+                        string generalPlist = PlistStore.PathForModule(Path.Combine(callerAppData, "KeyKey"));
+                        if (File.Exists(generalPlist))
+                        {
+                            PlistDocument doc = PlistStore.Load(generalPlist);
+                            string saved = doc.GetString("UiLanguage", "");
+                            if (!string.IsNullOrWhiteSpace(saved))
+                            {
+                                return WinFormsDpiHelper.NormalizeUiLanguage(saved);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+                string ui = uiCultureName ?? "";
+                if (ui.StartsWith("zh-CN", StringComparison.OrdinalIgnoreCase) ||
+                    ui.StartsWith("zh-SG", StringComparison.OrdinalIgnoreCase) ||
+                    ui.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase))
                     return "zh-CN";
                 if (ui.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
                     return "zh-HK";
-                return "zh-HK"; // Hong Kong spiritual successor default
+                return "en";
+            }
+
+            private static string DetectInitialLanguage(string callerAppData = "")
+            {
+                return DetectInitialLanguageForCulture(callerAppData, CultureInfo.CurrentUICulture.Name);
+            }
+
+            private void LoadExistingPreferencesFromDisk()
+            {
+                if (string.IsNullOrWhiteSpace(_callerAppData)) return;
+                string userCfgDir = Path.Combine(_callerAppData, "KeyKey");
+                string generalPath = PlistStore.PathForModule(userCfgDir);
+                string cantoPath = PlistStore.PathForModule(userCfgDir, "SmartCantonese");
+                if (!File.Exists(generalPath) && !File.Exists(cantoPath)) return;
+
+                _loadingExistingPrefs = true;
+                try
+                {
+                    PlistDocument genDoc = File.Exists(generalPath) ? PlistStore.Load(generalPath) : null;
+                    PlistDocument cantoDoc = File.Exists(cantoPath) ? PlistStore.Load(cantoPath) : null;
+
+                    string existingIm = genDoc != null ? genDoc.GetString("PrimaryInputMethod", "") : "";
+                    string existingScheme = cantoDoc != null ? cantoDoc.GetString("RomanizationScheme", "") : "";
+                    string existingTheme = genDoc != null ? genDoc.GetString("Win11ThemeMode", "") : "";
+
+                    if (!string.IsNullOrWhiteSpace(existingIm))
+                    {
+                        _preservedPrimaryIm = existingIm;
+                        _rbYale.Checked = false;
+                        _rbJyutping.Checked = false;
+                        _rbQuick5.Checked = false;
+                        _rbCj5.Checked = false;
+                        _rbQuick3.Checked = false;
+                        _rbCj3.Checked = false;
+                        _rbStroke5.Checked = false;
+                        _rbBpmf.Checked = false;
+
+                        if (string.Equals(existingIm, "SmartCantonese", StringComparison.Ordinal))
+                        {
+                            if (string.Equals(existingScheme, "Jyutping", StringComparison.OrdinalIgnoreCase))
+                            {
+                                _rbJyutping.Checked = true;
+                            }
+                            else if (string.Equals(existingScheme, "SidneyLau", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(existingScheme, "EduHK", StringComparison.OrdinalIgnoreCase))
+                            {
+                                _preservedCantoScheme = existingScheme;
+                                _rbYale.Checked = true;
+                            }
+                            else
+                            {
+                                _rbYale.Checked = true;
+                            }
+                        }
+                        else if (string.Equals(existingIm, "Generic-simplex5-hk-cin", StringComparison.Ordinal))
+                            _rbQuick5.Checked = true;
+                        else if (string.Equals(existingIm, "Generic-cj5-hk-cin", StringComparison.Ordinal))
+                            _rbCj5.Checked = true;
+                        else if (string.Equals(existingIm, "Generic-simplex-cin", StringComparison.Ordinal))
+                            _rbQuick3.Checked = true;
+                        else if (string.Equals(existingIm, "Generic-cj-cin", StringComparison.Ordinal))
+                            _rbCj3.Checked = true;
+                        else if (string.Equals(existingIm, "Generic-stroke5-cin", StringComparison.Ordinal))
+                            _rbStroke5.Checked = true;
+                        else if (string.Equals(existingIm, "SmartMandarin", StringComparison.Ordinal))
+                            _rbBpmf.Checked = true;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(existingScheme))
+                    {
+                        _preservedPrimaryIm = PlistStore.DefaultPrimaryInputMethod;
+                        _preservedCantoScheme = existingScheme;
+                        if (string.Equals(existingScheme, "Jyutping", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _rbJyutping.Checked = true;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(existingTheme))
+                    {
+                        _preservedThemeMode = existingTheme;
+                        if (string.Equals(existingTheme, "Classic", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _rbThemeClassic.Checked = true;
+                        }
+                        else
+                        {
+                            _rbThemeAuto.Checked = true;
+                        }
+                    }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    _loadingExistingPrefs = false;
+                }
+            }
+
+            private void ResolveSelectedPersonalization(out string primaryIm, out string cantoScheme, out string themeMode)
+            {
+                if (!_userChangedIm && !string.IsNullOrWhiteSpace(_preservedPrimaryIm))
+                {
+                    primaryIm = _preservedPrimaryIm;
+                    if (string.Equals(primaryIm, "SmartCantonese", StringComparison.Ordinal))
+                    {
+                        cantoScheme = !string.IsNullOrWhiteSpace(_preservedCantoScheme)
+                            ? _preservedCantoScheme
+                            : (_rbJyutping.Checked ? "Jyutping" : "Yale");
+                    }
+                    else
+                    {
+                        cantoScheme = "";
+                    }
+                }
+                else
+                {
+                    primaryIm = "SmartCantonese";
+                    cantoScheme = "Yale";
+                    if (_rbJyutping.Checked) { primaryIm = "SmartCantonese"; cantoScheme = "Jyutping"; }
+                    else if (_rbQuick5.Checked) { primaryIm = "Generic-simplex5-hk-cin"; cantoScheme = ""; }
+                    else if (_rbCj5.Checked) { primaryIm = "Generic-cj5-hk-cin"; cantoScheme = ""; }
+                    else if (_rbQuick3.Checked) { primaryIm = "Generic-simplex-cin"; cantoScheme = ""; }
+                    else if (_rbCj3.Checked) { primaryIm = "Generic-cj-cin"; cantoScheme = ""; }
+                    else if (_rbStroke5.Checked) { primaryIm = "Generic-stroke5-cin"; cantoScheme = ""; }
+                    else if (_rbBpmf.Checked) { primaryIm = "SmartMandarin"; cantoScheme = ""; }
+                }
+
+                if (!_userChangedTheme && !string.IsNullOrWhiteSpace(_preservedThemeMode))
+                {
+                    themeMode = _preservedThemeMode;
+                }
+                else
+                {
+                    themeMode = _rbThemeClassic.Checked ? "Classic" : "Auto";
+                }
+            }
+
+            internal void GetResolvedPersonalizationForTest(out string primaryIm, out string cantoScheme, out string themeMode)
+            {
+                ResolveSelectedPersonalization(out primaryIm, out cantoScheme, out themeMode);
             }
 
             private string T(string hk, string cn, string en)
@@ -1809,6 +1727,18 @@ namespace KeyKeyInstaller
                 _rbCj3 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
                 _rbStroke5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
                 _rbBpmf = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                EventHandler onImRadioChanged = (s, e) =>
+                {
+                    var rb = s as RadioButton;
+                    if (!_loadingExistingPrefs && rb != null && rb.Checked)
+                    {
+                        _userChangedIm = true;
+                    }
+                };
+                foreach (var rb in new[] { _rbYale, _rbJyutping, _rbQuick5, _rbCj5, _rbQuick3, _rbCj3, _rbStroke5, _rbBpmf })
+                {
+                    rb.CheckedChanged += onImRadioChanged;
+                }
                 imGrid.Controls.Add(_rbYale, 0, 0);
                 imGrid.Controls.Add(_rbJyutping, 1, 0);
                 imGrid.Controls.Add(_rbQuick5, 0, 1);
@@ -1827,6 +1757,16 @@ namespace KeyKeyInstaller
                 thStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 _rbThemeAuto = new RadioButton { AutoSize = true, Checked = true, Margin = SPad(4, 4, 8, 4) };
                 _rbThemeClassic = new RadioButton { AutoSize = true, Margin = SPad(4, 4, 8, 4) };
+                EventHandler onThemeRadioChanged = (s, e) =>
+                {
+                    var rb = s as RadioButton;
+                    if (!_loadingExistingPrefs && rb != null && rb.Checked)
+                    {
+                        _userChangedTheme = true;
+                    }
+                };
+                _rbThemeAuto.CheckedChanged += onThemeRadioChanged;
+                _rbThemeClassic.CheckedChanged += onThemeRadioChanged;
                 thStack.Controls.Add(_rbThemeAuto, 0, 0);
                 thStack.Controls.Add(_rbThemeClassic, 0, 1);
                 _grpTheme.Controls.Add(thStack);
@@ -1990,16 +1930,16 @@ namespace KeyKeyInstaller
                     : "";
                 _lblFinishGuide.Text = T(
                     "快速上手：\n" +
-                    "• 按 Win + Space 切換至「KeyKey」，任務列會顯示輸入模式圖示（粵／速／倉／筆）\n" +
-                    "• 單擊 Shift 快速切換中／英文 · 按 ` 開啟一點通 · 按 Ctrl + \\ 切換輸入法模組\n" +
+                    "• 按 Win + Space 切換至「KeyKey」，工作列會顯示輸入模式圖示（粵／速／倉／筆／注）\n" +
+                    "• 單擊 Shift 切換中／英文 · 按 Shift + Space 切換全／半形 · 按 Ctrl + \\ 切換輸入法模組\n" +
                     "• 任何時候在檔案總管雙擊有效的 .cin 檔案即可匯入自訂輸入法表格",
                     "快速上手：\n" +
-                    "• 按 Win + Space 切换至“KeyKey”，任务栏会显示输入模式图标（粤／速／仓／笔）\n" +
-                    "• 单击 Shift 快速切换中／英文 · 按 ` 开启一点通 · 按 Ctrl + \\ 切换输入法模块\n" +
+                    "• 按 Win + Space 切换至“KeyKey”，任务栏会显示输入模式图标（粤／速／仓／笔／注）\n" +
+                    "• 单击 Shift 切换中／英文 · 按 Shift + Space 切换全／半角 · 按 Ctrl + \\ 切换输入法模块\n" +
                     "• 任何时候在资源管理器双击有效的 .cin 文件即可导入自定义输入法码表",
                     "Quick Start:\n" +
                     "• Press Win + Space to select 'KeyKey' (taskbar shows live mode glyph)\n" +
-                    "• Tap Shift for Chinese/English · Press ` for One-Key · Press Ctrl + \\ to cycle modules\n" +
+                    "• Tap Shift for Chinese/English · Press Shift + Space for Full/Half-width · Press Ctrl + \\ to cycle modules\n" +
                     "• Double-click any valid .cin file in Windows Explorer anytime to import custom tables") + upgradeNote;
                 _grpSandbox.Text = T("立即試打（按 Win + Space 切換至 KeyKey 後在此輸入）", "立即试打（按 Win + Space 切换至 KeyKey 后在此输入）", "Try Typing Here Now (Press Win + Space -> KeyKey)");
                 _chkOpenPrefs.Text = T("完成後開啟 KeyKey 偏好設定", "完成后打开 KeyKey 偏好设置", "Open KeyKey Preferences after closing Setup");
@@ -2116,6 +2056,13 @@ namespace KeyKeyInstaller
                             _lnkFinishCredit.Links.Count != 2)
                         {
                             throw new Exception("SetupWizardForm Keith Li author credit LinkLabels missing or misconfigured at lang=" + _lang);
+                        }
+                        if (_lblFinishGuide == null ||
+                            _lblFinishGuide.Text.IndexOf("\u4E00\u9EDE\u901A", StringComparison.Ordinal) >= 0 ||
+                            _lblFinishGuide.Text.IndexOf("\u4E00\u70B9\u901A", StringComparison.Ordinal) >= 0 ||
+                            _lblFinishGuide.Text.IndexOf("One-Key", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            throw new Exception("SetupWizardForm Quick Start must not advertise disabled-by-default One-Key shortcut at lang=" + _lang);
                         }
                         ShowStep(step);
                         PerformLayout();
@@ -2236,27 +2183,30 @@ namespace KeyKeyInstaller
                 _wasUpgrade = HasExistingInstallation();
                 ShowStep(2);
 
-                string primaryIm = "SmartCantonese";
-                string cantoScheme = "Yale";
-                if (_rbJyutping.Checked) { primaryIm = "SmartCantonese"; cantoScheme = "Jyutping"; }
-                else if (_rbQuick5.Checked) { primaryIm = "Generic-simplex5-hk-cin"; cantoScheme = ""; }
-                else if (_rbCj5.Checked) { primaryIm = "Generic-cj5-hk-cin"; cantoScheme = ""; }
-                else if (_rbQuick3.Checked) { primaryIm = "Generic-simplex-cin"; cantoScheme = ""; }
-                else if (_rbCj3.Checked) { primaryIm = "Generic-cj-cin"; cantoScheme = ""; }
-                else if (_rbStroke5.Checked) { primaryIm = "Generic-stroke5-cin"; cantoScheme = ""; }
-                else if (_rbBpmf.Checked) { primaryIm = "SmartMandarin"; cantoScheme = ""; }
-
-                string themeMode = _rbThemeClassic.Checked ? "Classic" : "Auto";
+                string primaryIm;
+                string cantoScheme;
+                string themeMode;
+                ResolveSelectedPersonalization(out primaryIm, out cantoScheme, out themeMode);
                 string userCfgDir = Path.Combine(_callerAppData, "KeyKey");
 
                 string errDetail = "";
                 int rc = await Task.Run(() =>
                 {
+                    // Wave 2B C-M5: On upgrade, pre-evict loaded DLLs before elevation (without ILOT_UNINSTALL)
+                    // so Install-KeyKeyWin.ps1 can delete the unlocked retired runtime-* (~40 MB) immediately;
+                    // if UAC is cancelled or install fails, restore the active KeyKey session cleanly.
+                    TipSessionSnapshot preSnap = null;
+                    if (_wasUpgrade)
+                    {
+                        try { preSnap = TsfHotSwapInterop.PreEvictLoadedKeyKeyRuntime(userCfgDir); } catch { }
+                    }
+
                     // Run elevated installation FIRST so canceling UAC never mutates %APPDATA%\KeyKey and
                     // Install-KeyKeyWin.ps1 sets AppContainer ACLs + Low-IL inheritance before creating plists.
                     int workerRc = LaunchElevatedInstall(_installDir, _callerSid, _callerAppData, out errDetail);
                     if (workerRc != 0)
                     {
+                        try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
                         return workerRc;
                     }
 
@@ -2268,10 +2218,11 @@ namespace KeyKeyInstaller
                     catch (Exception ex)
                     {
                         errDetail = ex.Message;
+                        try { TsfHotSwapInterop.RestorePreEvictedSession(preSnap); } catch { }
                         return 1;
                     }
 
-                    EnableUserTipInLiveSession();
+                    EnableUserTipInLiveSession(preSnap, userCfgDir);
                     return 0;
                 });
 

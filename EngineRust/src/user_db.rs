@@ -1366,6 +1366,26 @@ pub fn phrase_get_readings_for_char(system_db_path: &Path, single_char: &str) ->
     if single_char.is_empty() {
         return Vec::new();
     }
+
+    // `@CANTO_CONVERT:<scheme>:<csv_syllables>` converts canonical Jyutping syllables (e.g. `zan,hai`)
+    // into the requested active romanization scheme purely in memory (no system DB required) so the
+    // Phrase Editor displays and round-trips Yale / SidneyLau / EduHK readings cleanly.
+    if let Some(rest) = single_char.strip_prefix("@CANTO_CONVERT:") {
+        if let Some((scheme_name, body)) = rest.split_once(':') {
+            let scheme = crate::cantonese::CantoneseScheme::from_name(scheme_name);
+            let mut out = Vec::new();
+            for tok in body.split(|c: char| c == ',' || c == '-' || c.is_ascii_whitespace()) {
+                let t = tok.trim();
+                if t.is_empty() {
+                    continue;
+                }
+                out.push(crate::cantonese::jyutping_toned_to_scheme(scheme, t, false));
+            }
+            return out;
+        }
+        return Vec::new();
+    }
+
     let Some(store) = open_system_lexicon_for_readings(system_db_path) else {
         return Vec::new();
     };
@@ -3051,5 +3071,39 @@ mod tests {
         fs::set_permissions(&ro_ud_path, perms_rw).unwrap();
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_wave2b_canto_convert_scheme_syllables() {
+        let empty = Path::new("");
+        assert_eq!(
+            phrase_get_readings_for_char(empty, "@CANTO_CONVERT:Yale:zan,hai,zoeng,jyut"),
+            vec![
+                "jan".to_string(),
+                "hai".to_string(),
+                "jeung".to_string(),
+                "yut".to_string(),
+            ]
+        );
+        assert_eq!(
+            phrase_get_readings_for_char(empty, "@CANTO_CONVERT:SidneyLau:zan,hoeng,jyut"),
+            vec![
+                "jan".to_string(),
+                "heung".to_string(),
+                "yuet".to_string(),
+            ]
+        );
+        assert_eq!(
+            phrase_get_readings_for_char(empty, "@CANTO_CONVERT:EduHK:zan,ceoi,jyut"),
+            vec![
+                "dzan".to_string(),
+                "tsoey".to_string(),
+                "jyt".to_string(),
+            ]
+        );
+        assert_eq!(
+            phrase_get_readings_for_char(empty, "@CANTO_CONVERT:Jyutping:zan,hai"),
+            vec!["zan".to_string(), "hai".to_string()]
+        );
     }
 }

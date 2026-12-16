@@ -152,7 +152,7 @@ public:
 
     static std::shared_ptr<KeyKeyEngineRuntime> SharedInstance(HMODULE moduleHandle = nullptr);
     static void EvictSharedInstance();
-    static bool IsEvictionSignaled();
+    static bool IsEvictionSignaled(HMODULE moduleHandle = nullptr);
 
     // Explicit constructor for isolated unit tests or custom directories.
     KeyKeyEngineRuntime(const std::wstring& dataDir,
@@ -184,6 +184,7 @@ public:
     void checkAndReloadConfigIfNeeded(bool force = false);
     void checkConfigStampsNow();
     static void SignalConfigReloadEvent();
+    static void SignalConfigReloadForUserDir(const std::wstring& userDir);
 
     KeyKeyAppearanceSettings appearanceSettings() const;
     std::vector<KeyKeyInputMethodInfo> availableInputMethods() const;
@@ -240,6 +241,7 @@ private:
     mutable bool m_symbolCategoriesLoaded = false;
     mutable std::vector<KeyKeySymbolCategory> m_symbolCategories;
     HANDLE m_reloadEvent = nullptr;
+    std::string m_lastReloadGenToken;
 };
 
 class KeyKeyEngineSession {

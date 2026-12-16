@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Xml;
@@ -111,6 +114,35 @@ namespace KeyKeyPreferences
         public const string VendorId = "com.keykeywin.KeyKey";
         public const string DefaultPrimaryInputMethod = "SmartCantonese";
         public const string ReloadEventName = @"Local\KeyKeyWinConfigReloadEvent";
+        public const string ReloadGenMarkerFileName = ".keykey_reload_gen";
+
+        private const uint MOVEFILE_REPLACE_EXISTING = 0x00000001;
+        private const uint MOVEFILE_WRITE_THROUGH = 0x00000008;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
+
+        private static void ReplaceOrMoveFileAtomic(string tmpPath, string targetPath)
+        {
+            if (!File.Exists(targetPath))
+            {
+                File.Move(tmpPath, targetPath);
+                return;
+            }
+            try
+            {
+                // 4-arg File.Replace(..., ignoreMetadataErrors: true) prevents UnauthorizedAccessException
+                // when replacing an elevated/Admin-owned Low-IL plist from a Medium-IL user session.
+                File.Replace(tmpPath, targetPath, null, true);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (!MoveFileExW(tmpPath, targetPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                {
+                    throw;
+                }
+            }
+        }
 
         public static string ResolveUserConfigDir(string overrideDir = null)
         {
@@ -288,14 +320,7 @@ namespace KeyKeyPreferences
                 {
                     try
                     {
-                        if (File.Exists(path))
-                        {
-                            File.Replace(tmp, path, null);
-                        }
-                        else
-                        {
-                            File.Move(tmp, path);
-                        }
+                        ReplaceOrMoveFileAtomic(tmp, path);
                         break;
                     }
                     catch (IOException)
@@ -485,10 +510,7 @@ namespace KeyKeyPreferences
                 {
                     try
                     {
-                        if (File.Exists(path))
-                            File.Replace(tmp, path, null);
-                        else
-                            File.Move(tmp, path);
+                        ReplaceOrMoveFileAtomic(tmp, path);
                         break;
                     }
                     catch (IOException)
@@ -512,13 +534,93 @@ namespace KeyKeyPreferences
             }
         }
 
-        public static void SignalConfigReload()
+        public static void SignalConfigReload(string optionalUserDir = null)
         {
             try
             {
-                using (var ev = new EventWaitHandle(false, EventResetMode.ManualReset, ReloadEventName))
+                var evSec = new EventWaitHandleSecurity();
+                evSec.AddAccessRule(new EventWaitHandleAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                    EventWaitHandleRights.FullControl, AccessControlType.Allow));
+                evSec.AddAccessRule(new EventWaitHandleAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                    EventWaitHandleRights.FullControl, AccessControlType.Allow));
+                try
+                {
+                    var curUser = WindowsIdentity.GetCurrent().User;
+                    if (curUser != null)
+                    {
+                        evSec.AddAccessRule(new EventWaitHandleAccessRule(
+                            curUser, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+                    }
+                }
+                catch { }
+                evSec.AddAccessRule(new EventWaitHandleAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                    EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify, AccessControlType.Allow));
+                evSec.AddAccessRule(new EventWaitHandleAccessRule(
+                    new SecurityIdentifier("S-1-15-2-1"),
+                    EventWaitHandleRights.Synchronize, AccessControlType.Allow));
+
+                bool createdNew;
+                using (var ev = new EventWaitHandle(false, EventResetMode.ManualReset, ReloadEventName, out createdNew, evSec))
                 {
                     ev.Set();
+                }
+            }
+            catch
+            {
+                try
+                {
+                    using (var ev = EventWaitHandle.OpenExisting(ReloadEventName, EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize))
+                    {
+                        ev.Set();
+                    }
+                }
+                catch
+                {
+                    try
+                    {
+                        using (var ev = new EventWaitHandle(false, EventResetMode.ManualReset, ReloadEventName))
+                        {
+                            ev.Set();
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            // AppContainer-visible reload generation stamp (written only when the KeyKey user directory already exists).
+            try
+            {
+                string userDir = optionalUserDir;
+                if (string.IsNullOrWhiteSpace(userDir))
+                {
+                    string envDir = Environment.GetEnvironmentVariable("KEYKEYWIN_USER_DIR");
+                    if (!string.IsNullOrWhiteSpace(envDir))
+                    {
+                        userDir = envDir;
+                    }
+                    else
+                    {
+                        string appData = WinFormsDpiHelper.ResolveCanonicalRoamingAppData();
+                        if (!string.IsNullOrWhiteSpace(appData))
+                        {
+                            userDir = Path.Combine(appData, "KeyKey");
+                        }
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(userDir) && Directory.Exists(userDir))
+                {
+                    string markerPath = Path.Combine(userDir, ReloadGenMarkerFileName);
+                    string token = DateTime.UtcNow.Ticks.ToString() + ":" + Guid.NewGuid().ToString("N");
+                    using (var fs = new FileStream(markerPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                    using (var sw = new StreamWriter(fs, new UTF8Encoding(false)))
+                    {
+                        sw.Write(token);
+                    }
                 }
             }
             catch

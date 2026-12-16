@@ -25,6 +25,9 @@ namespace KeyKeyWin {
 namespace {
 
 constexpr const wchar_t* kConfigReloadEventName = L"Local\\KeyKeyWinConfigReloadEvent";
+constexpr const wchar_t* kReloadGenMarkerFileName = L".keykey_reload_gen";
+constexpr const wchar_t* kEvictActiveMarkerFileName = L".keykey_evict_active";
+constexpr const wchar_t* kRuntimeEvictedMarkerFileName = L".keykey_evicted";
 constexpr ULONGLONG kShiftTapTimeoutMs = 300;
 
 std::string ConsumeBytesToString(KkBytes b) {
@@ -654,6 +657,122 @@ bool HasLexiconAtDir(const std::wstring& dir) {
     return FileExistsW(JoinPathW(dbDir, L"KeyKey.db"));
 }
 
+HANDLE CreateOrOpenConfigReloadEvent(bool allowCreate) {
+    // Explicit DACL granting Admins & SYSTEM FullControl, Authenticated Users (S-1-5-11, covering
+    // both standard desktop users and Over-the-Shoulder UAC admin sessions) SYNCHRONIZE |
+    // EVENT_MODIFY_STATE (0x00100002), and ALL APPLICATION PACKAGES (S-1-15-2-1) SYNCHRONIZE.
+    if (allowCreate) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        SECURITY_ATTRIBUTES sa = {};
+        SECURITY_ATTRIBUTES* psa = nullptr;
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                L"D:(A;;GA;;;BA)(A;;GA;;;SY)(A;;0x00100002;;;AU)(A;;0x00100000;;;S-1-15-2-1)",
+                SDDL_REVISION_1, &sd, nullptr) && sd) {
+            sa.nLength = sizeof(sa);
+            sa.lpSecurityDescriptor = sd;
+            sa.bInheritHandle = FALSE;
+            psa = &sa;
+        }
+        HANDLE ev = CreateEventW(psa, TRUE, FALSE, kConfigReloadEventName);
+        if (sd) {
+            LocalFree(sd);
+        }
+        if (ev) {
+            return ev;
+        }
+    }
+    HANDLE hOpen = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, kConfigReloadEventName);
+    if (hOpen) {
+        return hOpen;
+    }
+    return OpenEventW(SYNCHRONIZE, FALSE, kConfigReloadEventName);
+}
+
+std::string ReadReloadGenToken(const std::wstring& userDir) {
+    if (userDir.empty()) return "";
+    const std::wstring markerPath = JoinPathW(userDir, kReloadGenMarkerFileName);
+    HANDLE hFile = CreateFileW(
+        markerPath.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return "";
+    }
+    char buf[64] = {};
+    DWORD bytesRead = 0;
+    const BOOL ok = ReadFile(hFile, buf, sizeof(buf) - 1, &bytesRead, nullptr);
+    CloseHandle(hFile);
+    if (!ok || bytesRead == 0) {
+        return "";
+    }
+    return TrimAscii(std::string(buf, bytesRead));
+}
+
+void WriteReloadGenToken(const std::wstring& userDir) {
+    if (userDir.empty() || !DirectoryExistsW(userDir)) {
+        return;
+    }
+    static std::atomic<uint64_t> s_reloadSeq{1};
+    const uint64_t seq = s_reloadSeq.fetch_add(1, std::memory_order_relaxed);
+    const std::string token = std::to_string(GetTickCount64()) + ":" +
+                              std::to_string(GetCurrentProcessId()) + ":" +
+                              std::to_string(seq);
+    const std::wstring markerPath = JoinPathW(userDir, kReloadGenMarkerFileName);
+    HANDLE hFile = CreateFileW(
+        markerPath.c_str(),
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(hFile, token.data(), static_cast<DWORD>(token.size()), &written, nullptr);
+        CloseHandle(hFile);
+    }
+}
+
+bool IsFreshEvictMarkerFile(const std::wstring& markerPath) {
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (!GetFileAttributesExW(markerPath.c_str(), GetFileExInfoStandard, &fad)) {
+        return false;
+    }
+    if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return false;
+    }
+    FILETIME nowFt = {};
+    GetSystemTimeAsFileTime(&nowFt);
+    const uint64_t writeTicks =
+        (static_cast<uint64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(fad.ftLastWriteTime.dwLowDateTime);
+    const uint64_t nowTicks =
+        (static_cast<uint64_t>(nowFt.dwHighDateTime) << 32) |
+        static_cast<uint64_t>(nowFt.dwLowDateTime);
+    constexpr uint64_t kMaxEvictAgeTicks = 30ULL * 10000000ULL;
+    constexpr uint64_t kMaxFutureSkewTicks = 5ULL * 10000000ULL;
+    if (nowTicks >= writeTicks) {
+        return (nowTicks - writeTicks) <= kMaxEvictAgeTicks;
+    }
+    return (writeTicks - nowTicks) <= kMaxFutureSkewTicks;
+}
+
+std::wstring ResolveExistingUserDirReadOnly() {
+    std::wstring envDir = GetEnvVarW(L"KEYKEYWIN_USER_DIR");
+    if (!envDir.empty()) {
+        return envDir;
+    }
+    std::wstring canonicalRoaming = KeyKeyEngineRuntime::ResolveCanonicalRoamingAppData();
+    if (!canonicalRoaming.empty()) {
+        return JoinPathW(canonicalRoaming, L"KeyKey");
+    }
+    return L"";
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -1104,22 +1223,48 @@ bool KeyKeyEngineRuntime::PrintableAsciiFromVirtualKey(UINT vk, bool shiftDown, 
     }
 }
 
-void KeyKeyEngineRuntime::SignalConfigReloadEvent() {
-    HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, kConfigReloadEventName);
+void KeyKeyEngineRuntime::SignalConfigReloadForUserDir(const std::wstring& userDir) {
+    HANDLE ev = CreateOrOpenConfigReloadEvent(true);
     if (ev) {
         SetEvent(ev);
         CloseHandle(ev);
     }
+    WriteReloadGenToken(userDir);
 }
 
-bool KeyKeyEngineRuntime::IsEvictionSignaled() {
+void KeyKeyEngineRuntime::SignalConfigReloadEvent() {
+    SignalConfigReloadForUserDir(ResolveExistingUserDirReadOnly());
+}
+
+bool KeyKeyEngineRuntime::IsEvictionSignaled(HMODULE moduleHandle) {
+    // 1. Fast in-session desktop & OTS named event check (strictly lock-free wrt SharedRuntimeCache::mutex).
     HANDLE hEv = OpenEventW(SYNCHRONIZE, FALSE, kRuntimeEvictEventName);
-    if (!hEv) {
-        return false;
+    if (hEv) {
+        const bool signaled = (WaitForSingleObject(hEv, 0) == WAIT_OBJECT_0);
+        CloseHandle(hEv);
+        if (signaled) {
+            return true;
+        }
     }
-    const bool signaled = (WaitForSingleObject(hEv, 0) == WAIT_OBJECT_0);
-    CloseHandle(hEv);
-    return signaled;
+
+    // 2. Per-runtime permanent retirement marker (<moduleDir>\.keykey_evicted), readable from AppContainers
+    //    (where Local\ maps to \AppContainerNamedObjects\<PackageSid>\ and never sees desktop events).
+    if (moduleHandle != nullptr) {
+        std::wstring modPath = GetModuleFilePathDynamic(moduleHandle);
+        std::wstring modDir = ParentDirW(modPath);
+        if (!modDir.empty() && FileExistsW(JoinPathW(modDir, kRuntimeEvictedMarkerFileName))) {
+            return true;
+        }
+    }
+
+    // 3. Transient active hot-swap/uninstall marker in %APPDATA%\KeyKey (bounded to 30s so a crashed
+    //    installer can never wedge warm caching permanently).
+    std::wstring probeUserDir = ResolveExistingUserDirReadOnly();
+    if (!probeUserDir.empty() && IsFreshEvictMarkerFile(JoinPathW(probeUserDir, kEvictActiveMarkerFileName))) {
+        return true;
+    }
+
+    return false;
 }
 
 void KeyKeyEngineRuntime::EvictSharedInstance() {
@@ -1143,7 +1288,7 @@ std::shared_ptr<KeyKeyEngineRuntime> KeyKeyEngineRuntime::SharedInstance(HMODULE
     {
         std::lock_guard<std::mutex> guard(cache.mutex);
 
-        const bool evictSignaled = IsEvictionSignaled();
+        const bool evictSignaled = IsEvictionSignaled(moduleHandle);
         if (evictSignaled) {
             evictedOnSignal = std::move(cache.warmInstance);
             cache.cachedModule = nullptr;
@@ -1212,7 +1357,8 @@ KeyKeyEngineRuntime::KeyKeyEngineRuntime(const std::wstring& dataDir,
     if (applyAppContainerAcl && !m_userDir.empty()) {
         ConfigureUserDirectoryAppContainerAccess(m_userDir);
     }
-    m_reloadEvent = CreateEventW(nullptr, TRUE, FALSE, kConfigReloadEventName);
+    m_reloadEvent = CreateOrOpenConfigReloadEvent(true);
+    m_lastReloadGenToken = ReadReloadGenToken(m_userDir);
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     m_initialized = initializeLocked();
 }
@@ -1403,6 +1549,11 @@ void KeyKeyEngineRuntime::checkAndReloadConfigIfNeeded(bool force) {
         ResetEvent(m_reloadEvent);
         signaled = true;
     }
+    const std::string curGenToken = ReadReloadGenToken(m_userDir);
+    if (!curGenToken.empty() && curGenToken != m_lastReloadGenToken) {
+        m_lastReloadGenToken = curGenToken;
+        signaled = true;
+    }
     if (kk_runtime_check_reload(m_rustRuntime, force ? 1 : 0, signaled ? 1 : 0) != 0) {
         refreshAppearanceLocked();
         m_symbolCategoriesLoaded = false;
@@ -1416,6 +1567,11 @@ void KeyKeyEngineRuntime::checkConfigStampsNow() {
     bool signaled = false;
     if (m_reloadEvent && WaitForSingleObject(m_reloadEvent, 0) == WAIT_OBJECT_0) {
         ResetEvent(m_reloadEvent);
+        signaled = true;
+    }
+    const std::string curGenToken = ReadReloadGenToken(m_userDir);
+    if (!curGenToken.empty() && curGenToken != m_lastReloadGenToken) {
+        m_lastReloadGenToken = curGenToken;
         signaled = true;
     }
     if (kk_runtime_check_reload(m_rustRuntime, 2, signaled ? 1 : 0) != 0) {
