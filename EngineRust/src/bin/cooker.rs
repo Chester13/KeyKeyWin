@@ -100,7 +100,7 @@ fn parse_args() -> Result<CookerArgs, String> {
     let version = positional
         .get(1)
         .cloned()
-        .unwrap_or_else(|| "1.0.5-win11-2026".to_string());
+        .unwrap_or_else(|| "1.0.6-win11-2026".to_string());
     let klm_out = klm_out.unwrap_or_else(|| {
         output_db
             .parent()
@@ -1499,6 +1499,27 @@ fn parse_and_clean_quick3_cin(openvanilla_dir: Option<&Path>) -> Result<CinTable
         "[KeyKeyDbCooker] Cleaned Generic-simplex-cin (MIT OpenVanilla Quick 3): dropped_pua={}, codes={}",
         dropped_pua,
         table.entries.len()
+    );
+    Ok(table)
+}
+
+/// Bundled Keith Li personal Cantonese Jyutping table (`鬆馳粵拼 / RelaxHK`, MIT License).
+/// Modified and maintained by Keith Li with relaxed spelling tolerance
+/// accepting common Cantonese lazy-sound (`懶音`) variants. Preserves exact `%chardef` candidate order.
+const RELAXHK_CIN_RAW: &str = include_str!("../../../DataTables/Relaxhk.cin");
+
+fn build_relaxhk_cin() -> Result<CinTable, String> {
+    let mut table = CinTable::parse_str("Generic-Relaxhk-cin", RELAXHK_CIN_RAW)?;
+    table.ename = "RelaxHK".to_string();
+    table.cname = "鬆馳粵拼".to_string();
+    table.tcname = "鬆馳粵拼".to_string();
+    table.scname = "松驰粤拼".to_string();
+    rebuild_cin_reverse(&mut table);
+    let pair_count: usize = table.entries.values().map(|v| v.len()).sum();
+    println!(
+        "[KeyKeyDbCooker] Bundled Keith Li Generic-Relaxhk-cin (鬆馳粵拼): codes={}, pairs={}",
+        table.entries.len(),
+        pair_count
     );
     Ok(table)
 }
@@ -2923,6 +2944,8 @@ fn run() -> Result<(), String> {
         system_cins.push(tbl);
         system_cin_val_idx.push(val_idx);
     }
+    system_cins.push(build_relaxhk_cin()?);
+    system_cin_val_idx.push(true);
     // Enforce the archaic-variant guard across Cantonese `@C:` / `@CT:` buckets too so
     // `爲`/`僞`/`衆`/`喫`/`个` never outrank standard HK forms (`為`/`偽`/`眾`/`吃`/`個`).
     apply_archaic_variant_guard(&mut unigrams, true);
@@ -3059,6 +3082,7 @@ fn run() -> Result<(), String> {
         "bigrams",
         "associated_phrases",
         "Mandarin-bpmf-cin",
+        "Generic-Relaxhk-cin",
         "Generic-cj-cin",
         "Generic-simplex-cin",
         "Generic-cj5-hk-cin",

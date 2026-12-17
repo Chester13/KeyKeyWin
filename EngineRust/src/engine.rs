@@ -171,8 +171,8 @@ impl Default for SmartCantoneseConfig {
     fn default() -> Self {
         Self {
             scheme: CantoneseScheme::Yale,
-            fuzzy_lazy_sounds: true,
-            enable_initial_abbreviations: true,
+            fuzzy_lazy_sounds: false,
+            enable_initial_abbreviations: false,
             selection_keys: "1234567890".chars().collect(),
             buffer_size: 15,
             show_candidate_list_with_space: false,
@@ -251,7 +251,22 @@ struct GenericImConfig {
 impl GenericImConfig {
     fn defaults_for(module_id: &str) -> Self {
         let lower = module_id.to_ascii_lowercase();
-        if lower == "generic-simplex5-hk-cin" {
+        if lower == "generic-relaxhk-cin" {
+            // Keith Li's personal RelaxHK Cantonese (鬆馳粵拼): live auto-compose + dynamic usage-frequency.
+            Self {
+                compose_while_typing: true,
+                clear_reading_on_error: false,
+                should_commit_at_max_radical_length: false,
+                use_dynamic_frequency: true,
+                match_one_char: Some('?'),
+                match_zero_or_more_char: Some('*'),
+                max_radical_length: 20,
+                use_space_as_first_candidate: false,
+                send_first_with_space_one_page: false,
+                use_override_table: String::new(),
+                use_encoding: String::new(),
+            }
+        } else if lower == "generic-simplex5-hk-cin" {
             // Hong Kong Quick 5 (速成五代): 2-key head+tail with default frequency learning.
             Self {
                 compose_while_typing: false,
@@ -523,6 +538,10 @@ impl EngineRuntime {
             .pick("智慧粵語", "智慧粤语", "Smart Cantonese")
             .to_string();
         push_im(&mut list, "SmartCantonese", canto_name);
+
+        if let Some(rhk_name) = self.cin_localized_name_without_decode("Generic-Relaxhk-cin", loc) {
+            push_im(&mut list, "Generic-Relaxhk-cin", rhk_name);
+        }
 
         if let Some(q5_name) = self.cin_localized_name_without_decode("Generic-simplex5-hk-cin", loc) {
             push_im(&mut list, "Generic-simplex5-hk-cin", q5_name);
@@ -848,9 +867,9 @@ impl EngineRuntime {
             if let Some(sc) = root.get_str("RomanizationScheme") {
                 cfg.scheme = CantoneseScheme::from_name(sc);
             }
-            cfg.fuzzy_lazy_sounds = root.get_bool("FuzzyLazySounds", true);
+            cfg.fuzzy_lazy_sounds = root.get_bool("FuzzyLazySounds", false);
             cfg.enable_initial_abbreviations =
-                root.get_bool("EnableInitialAbbreviations", true);
+                root.get_bool("EnableInitialAbbreviations", false);
             if let Some(sk) = root.get_str("CandidateSelectionKeys") {
                 let chars: Vec<char> = sk.chars().collect();
                 if chars.len() >= 4 {
@@ -5387,6 +5406,42 @@ impl EngineSession {
         }
 
         let allow_key = !shift || !ch.is_ascii_alphabetic() || cin.case_sensitive;
+        // Guard legacy `.cin` files (such as Relaxhk.cin) that list unused ASCII digits (`1..6`) in
+        // `%keyname`/`%endkey` while zero `%chardef` keys actually use those digits:
+        //  - When idle, let unused digits pass straight through to the host application.
+        //  - When radicals are buffered without a matching digit extension, treat declared `%endkey`
+        //    digits as pure commit/compose triggers without pushing the dead digit into `generic_keys`.
+        let is_wc_key = Some(ch) == cfg.match_one_char || Some(ch) == cfg.match_zero_or_more_char;
+        let has_buffered_wc = self.generic_keys.iter().any(|&k| {
+            Some(k) == cfg.match_one_char || Some(k) == cfg.match_zero_or_more_char
+        });
+        let norm_digit_ch = if cin.case_sensitive {
+            ch
+        } else {
+            ch.to_ascii_lowercase()
+        };
+        let mut is_unused_digit_key = false;
+        if ch.is_ascii_digit() && !is_wc_key && !has_buffered_wc {
+            if self.generic_keys.is_empty() {
+                let norm_start = norm_digit_ch.to_string();
+                if !cin.has_key_with_prefix(&norm_start) {
+                    is_unused_digit_key = true;
+                }
+            } else {
+                let mut norm_probe = String::with_capacity(self.generic_keys.len() + 1);
+                for &gk in &self.generic_keys {
+                    norm_probe.push(gk);
+                }
+                norm_probe.push(norm_digit_ch);
+                if !cin.has_key_with_prefix(&norm_probe) {
+                    if cin.is_end_key(ch) {
+                        self.compose_generic(rt, module_id, &cin, &cfg, true, false);
+                        return true;
+                    }
+                    is_unused_digit_key = true;
+                }
+            }
+        }
         // When idle (empty radical buffer), `?` configured as single-char wildcard should commit
         // full-width Chinese `？` unless the table explicitly defines `?` as a `%keyname` radical;
         // once at least one radical is buffered (e.g. `a?`), `?` acts as a wildcard normally.
@@ -5397,6 +5452,7 @@ impl EngineSession {
             && Self::generic_chinese_punctuation(ch).is_some();
         if allow_key
             && !is_idle_punct_wildcard
+            && !is_unused_digit_key
             && cin.is_valid_key(ch, cfg.match_one_char, cfg.match_zero_or_more_char)
         {
             let is_wc = Some(ch) == cfg.match_one_char || Some(ch) == cfg.match_zero_or_more_char;
@@ -6678,6 +6734,11 @@ aA 大小混合
         unigrams.insert("@CR:我".to_string(), vec![("ngo5".to_string(), 0.0, 0.0)]);
         unigrams.insert("@CR:係".to_string(), vec![("hai6".to_string(), 0.0, 0.0)]);
 
+        let relaxhk_cin = CinTable::parse_str(
+            "Generic-Relaxhk-cin",
+            "%gen_inp\n%ename RelaxHK\n%cname 鬆馳粵拼\n%tcname 鬆馳粵拼\n%scname 松驰粤拼\n%selkey 1234567890\n%endkey 123456\n%keyname begin\nn n\ng g\no o\n1 1\n2 2\n%keyname end\n%chardef begin\nngo 我\nngo 傲\n%chardef end\n",
+        )
+        .unwrap();
         let cj5_cin = CinTable::parse_str(
             "Generic-cj5-hk-cin",
             "%gen_inp\n%ename Cangjie5HK\n%tcname 倉頡五代（香港）\n%selkey 123456789\n%keyname begin\nh 竹\nd 木\na 日\n%keyname end\n%chardef begin\nhda 香\na 日\n%chardef end\n",
@@ -6713,7 +6774,7 @@ aA 大小混合
             assoc: BTreeMap::new(),
             tc2sc_stage0: BTreeMap::new(),
             tc2sc_stage1: BTreeMap::new(),
-            system_cins: vec![cj5_cin, q5_cin, cj_cin, sx_cin, st5_cin],
+            system_cins: vec![relaxhk_cin, cj5_cin, q5_cin, cj_cin, sx_cin, st5_cin],
             canned_messages_xml: String::new(),
         })
         .unwrap();
@@ -6723,9 +6784,11 @@ aA 大小混合
         fs::create_dir_all(&user_dir).unwrap();
         let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string())
             .expect("init zh_HK rt");
-        assert_eq!(rt.available_input_methods().len(), 8);
+        assert_eq!(rt.available_input_methods().len(), 9);
+        assert_eq!(rt.available_input_methods()[1].identifier, "Generic-Relaxhk-cin");
+        assert_eq!(rt.available_input_methods()[1].localized_name, "鬆馳粵拼");
 
-        // 1. SmartCantonese (default Yale): continuous sentence + low-h + abbreviations + fuzzy + OneKey `y`
+        // 1. SmartCantonese (default Yale): continuous sentence + low-h + default-OFF fuzzy/abbrev + opt-in + OneKey `y`
         assert!(rt.set_primary_input_method("SmartCantonese"));
         let mut sess = EngineSession::new();
         sess.activate(&mut rt);
@@ -6743,7 +6806,23 @@ aA 大小混合
         let yaht = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(yaht.committed_text, "日");
 
-        // Yale initial abbreviation `jhy` -> `張學友`
+        // By default (v1.0.6), EnableInitialAbbreviations & FuzzyLazySounds are OFF, so `jhy` must NOT match `張學友`.
+        for b in b"jhy" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let ab_default = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_ne!(
+            ab_default.committed_text, "張學友",
+            "EnableInitialAbbreviations must default to false"
+        );
+
+        // Opting in via SmartCantonese plist re-enables Yale initial abbreviation `jhy` -> `張學友`.
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
         for b in b"jhy" {
             sess.handle_ov_key(&mut rt, *b as u32, 0, "");
         }
@@ -8396,6 +8475,125 @@ go 哥
             fin2.handled && !fin2.candidate_visible && fin2.committed_text.starts_with(&expected_first),
             "Second Finalize must commit full 2-syllable SmartCantonese phrase cleanly"
         );
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_relaxhk_cin_bundle_lazy_variants_and_idle_digits() {
+        const RELAXHK_RAW: &str = include_str!("../../DataTables/Relaxhk.cin");
+        let mut relaxhk = CinTable::parse_str("Generic-Relaxhk-cin", RELAXHK_RAW)
+            .expect("parse bundled Relaxhk.cin");
+        relaxhk.ename = "RelaxHK".to_string();
+        relaxhk.cname = "鬆馳粵拼".to_string();
+        relaxhk.tcname = "鬆馳粵拼".to_string();
+        relaxhk.scname = "松驰粤拼".to_string();
+
+        let pair_count: usize = relaxhk.entries.values().map(|v| v.len()).sum();
+        assert_eq!(pair_count, 11_671, "Bundled Relaxhk.cin must preserve all 11,671 %chardef pairs");
+        assert_eq!(relaxhk.lookup_exact("ngo").first().map(|s| s.as_str()), Some("我"));
+        assert_eq!(relaxhk.lookup_exact("an").first().map(|s| s.as_str()), Some("銀"));
+        assert_eq!(relaxhk.lookup_exact("oi").first().map(|s| s.as_str()), Some("外"));
+        assert_eq!(relaxhk.lookup_exact("bui").first().map(|s| s.as_str()), Some("背"));
+        assert_eq!(relaxhk.lookup_exact("booi").first().map(|s| s.as_str()), Some("背"));
+        assert_eq!(relaxhk.lookup_exact("chui").first().map(|s| s.as_str()), Some("取"));
+        assert_eq!(relaxhk.lookup_exact("tsui").first().map(|s| s.as_str()), Some("取"));
+
+        let root = std::env::temp_dir().join(format!("kk_relaxhk_bundle_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.6-test".to_string(),
+            unigrams: BTreeMap::new(),
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![relaxhk],
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), klm_bytes).unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh_HK".to_string())
+            .expect("init RelaxHK rt");
+        assert_eq!(
+            rt.lexicon.decoded_system_cin_count(),
+            0,
+            "available_input_methods must not decode Relaxhk.cin at startup"
+        );
+        let ims = rt.available_input_methods();
+        assert_eq!(ims[1].identifier, "Generic-Relaxhk-cin");
+        assert_eq!(ims[1].localized_name, "鬆馳粵拼");
+        assert_eq!(rt.lexicon.decoded_system_cin_count(), 0);
+
+        assert!(rt.set_primary_input_method("Generic-Relaxhk-cin"));
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. Idle digits `1`..`6` (declared in legacy `%keyname`/`%endkey`) must pass through untouched.
+        for d in b'1'..=b'6' {
+            let st = sess.handle_ov_key(&mut rt, d as u32, 0, "");
+            assert!(
+                !st.handled && !st.beep && st.composing_text.is_empty() && st.committed_text.is_empty(),
+                "Idle digit '{}' must pass through to host app in RelaxHK",
+                d as char
+            );
+        }
+
+        // 2. Typing `ngo` + `1` commits `我` (preserving Keith's exact #1 candidate).
+        for b in b"ngo" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let ngo_open = sess.snapshot(&rt, true);
+        assert!(ngo_open.candidate_visible && ngo_open.candidates.first().map(|s| s.as_str()) == Some("我"));
+        let ngo_commit = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(ngo_commit.committed_text, "我");
+
+        // 3. Space paging on multi-page `sung` (`送`, `餸`, `鬆`, ...) + pick `3` (`鬆`) + MRU promotion.
+        for b in b"sung" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let sung_p0 = sess.snapshot(&rt, true);
+        assert!(sung_p0.candidate_visible && sung_p0.page_count >= 2 && sung_p0.candidates[2] == "鬆");
+        let sung_p1 = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(sung_p1.current_page, 1, "Space must advance RelaxHK candidate page by default");
+        let sung_back = sess.handle_ov_key(&mut rt, KEY_PAGE_UP, 0, "");
+        assert_eq!(sung_back.current_page, 0);
+        let sung_pick = sess.handle_ov_key(&mut rt, b'3' as u32, 0, "");
+        assert_eq!(sung_pick.committed_text, "鬆");
+
+        // Next typing of `sung` promotes `鬆` to #1 via dynamic frequency (MRU).
+        for b in b"sung" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let sung_mru = sess.snapshot(&rt, true);
+        assert_eq!(sung_mru.candidates.first().map(|s| s.as_str()), Some("鬆"));
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 4. Lazy-sound spelling variants (`an -> 銀`, `oi -> 外`, `booi`/`bui -> 背`, `chui`/`tsui -> 取`).
+        for (keys, expected) in [
+            ("an", "銀"),
+            ("oi", "外"),
+            ("booi", "背"),
+            ("bui", "背"),
+            ("chui", "取"),
+            ("tsui", "取"),
+        ] {
+            for b in keys.as_bytes() {
+                sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+            }
+            let c = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+            assert_eq!(c.committed_text, expected, "RelaxHK variant '{keys}' must produce '{expected}'");
+        }
 
         drop(sess);
         drop(rt);

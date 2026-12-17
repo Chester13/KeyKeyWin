@@ -376,6 +376,14 @@ namespace KeyKeyPreferences
             {
                 new CinTableInfo
                 {
+                    ModuleId = "Generic-Relaxhk-cin",
+                    TCName = "鬆馳粵拼",
+                    SCName = "松驰粤拼",
+                    EName = "RelaxHK Cantonese (鬆馳粵拼)",
+                    IsBuiltIn = true
+                },
+                new CinTableInfo
+                {
                     ModuleId = "Generic-simplex5-hk-cin",
                     TCName = "速成五代（香港）",
                     SCName = "速成五代（香港）",
@@ -445,7 +453,18 @@ namespace KeyKeyPreferences
             string defMatchMore = "*";
             bool seedCangjieExtras = false;
 
-            if (lower == "generic-simplex5-hk-cin")
+            if (lower == "generic-relaxhk-cin")
+            {
+                defMaxLen = "20";
+                defCommitAtMax = false;
+                defDynamicFreq = true;
+                defClearOnError = false;
+                defAutoCompose = true;
+                defSpaceFirst = false;
+                defMatchOne = "?";
+                defMatchMore = "*";
+            }
+            else if (lower == "generic-simplex5-hk-cin")
             {
                 defMaxLen = "2";
                 defCommitAtMax = true;
@@ -802,6 +821,7 @@ namespace KeyKeyPreferences
             var candidates = new List<string>
             {
                 "SmartCantonese",
+                "Generic-Relaxhk-cin",
                 "Generic-simplex5-hk-cin",
                 "Generic-cj5-hk-cin",
                 "Generic-simplex-cin",

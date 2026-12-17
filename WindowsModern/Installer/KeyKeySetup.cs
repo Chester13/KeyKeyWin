@@ -36,15 +36,15 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.5.0")]
-[assembly: AssemblyFileVersion("1.0.5.0")]
-[assembly: AssemblyInformationalVersion("1.0.5-win11-2026")]
+[assembly: AssemblyVersion("1.0.6.0")]
+[assembly: AssemblyFileVersion("1.0.6.0")]
+[assembly: AssemblyInformationalVersion("1.0.6-win11-2026")]
 
 namespace KeyKeyInstaller
 {
     internal static class KeyKeySetupProgram
     {
-        public const string ReleaseVersion = "1.0.5";
+        public const string ReleaseVersion = "1.0.6";
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
 
@@ -575,12 +575,21 @@ namespace KeyKeyInstaller
             {
                 cantoDoc.SetString("RomanizationScheme", optionalScheme);
             }
-            // Strip legacy ShowCandidateListWithSpace residue and explicitly seed Space=next-page
-            // when unset (preserving any explicit user-saved true/false choice).
+            // Strip legacy ShowCandidateListWithSpace residue and explicitly seed Space=next-page,
+            // FuzzyLazySounds=false, and EnableInitialAbbreviations=false when unset
+            // (preserving any explicit user-saved true/false choice).
             cantoDoc.Strings.Remove("ShowCandidateListWithSpace");
             if (!cantoDoc.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey"))
             {
                 cantoDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey", false);
+            }
+            if (!cantoDoc.Strings.ContainsKey("FuzzyLazySounds"))
+            {
+                cantoDoc.SetBool("FuzzyLazySounds", false);
+            }
+            if (!cantoDoc.Strings.ContainsKey("EnableInitialAbbreviations"))
+            {
+                cantoDoc.SetBool("EnableInitialAbbreviations", false);
             }
             PlistStore.SaveAtomic(cantoPath, cantoDoc);
         }
@@ -852,6 +861,7 @@ namespace KeyKeyInstaller
                     "KeyKeyUIHost.exe",
                     "KeyKeyUninstall.exe",
                     @"Databases\KeyKeyLexicon.klm",
+                    @"DataTables\Relaxhk.cin",
                     "Install-KeyKeyWin.ps1",
                     "Uninstall-KeyKeyWin.ps1",
                     "TsfHotSwapInterop.cs",
@@ -932,8 +942,10 @@ namespace KeyKeyInstaller
 
                 PlistDocument cantoDoc = PlistStore.Load(PlistStore.PathForModule(userCfgDir, "SmartCantonese"));
                 if (cantoDoc.GetString("RomanizationScheme") != "Yale" ||
-                    cantoDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false)
-                    throw new Exception("SmartCantonese personalization did not persist Yale and UseSpaceAsFirstCandidateSelectionKey=false.");
+                    cantoDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
+                    cantoDoc.GetBool("FuzzyLazySounds", true) != false ||
+                    cantoDoc.GetBool("EnableInitialAbbreviations", true) != false)
+                    throw new Exception("SmartCantonese personalization did not persist Yale with Space=NextPage, FuzzyLazySounds=false, and EnableInitialAbbreviations=false.");
 
                 // 3b. Verify TF_INPUTPROCESSORPROFILE struct marshaling size matches Windows SDK msctf.h
                 int expectedProfileSize = (IntPtr.Size == 8) ? 88 : 68;
@@ -954,17 +966,30 @@ namespace KeyKeyInstaller
                 PlistDocument legacyAfter = PlistStore.Load(legacyCantoPath);
                 if (legacyAfter.Strings.ContainsKey("ShowCandidateListWithSpace") ||
                     !legacyAfter.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey") ||
-                    legacyAfter.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false)
-                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed UseSpaceAsFirstCandidateSelectionKey=false.");
+                    legacyAfter.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
+                    !legacyAfter.Strings.ContainsKey("FuzzyLazySounds") ||
+                    legacyAfter.GetBool("FuzzyLazySounds", true) != false ||
+                    !legacyAfter.Strings.ContainsKey("EnableInitialAbbreviations") ||
+                    legacyAfter.GetBool("EnableInitialAbbreviations", true) != false)
+                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed Space=false / FuzzyLazySounds=false / EnableInitialAbbreviations=false.");
 
                 legacyAfter.SetBool("UseSpaceAsFirstCandidateSelectionKey", true);
+                legacyAfter.SetBool("FuzzyLazySounds", true);
+                legacyAfter.SetBool("EnableInitialAbbreviations", true);
                 PlistStore.SaveAtomic(legacyCantoPath, legacyAfter);
                 ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
                 PlistDocument legacyPreserved = PlistStore.Load(legacyCantoPath);
-                if (!legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", false))
-                    throw new Exception("EnsureSmartCantoneseDefaults overwrote explicit user UseSpaceAsFirstCandidateSelectionKey=true.");
+                if (!legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) ||
+                    !legacyPreserved.GetBool("FuzzyLazySounds", false) ||
+                    !legacyPreserved.GetBool("EnableInitialAbbreviations", false))
+                    throw new Exception("EnsureSmartCantoneseDefaults overwrote explicit user-saved true SmartCantonese preferences.");
 
-                // 4. Verify Quick 3 & Cangjie 3 primary-IM personalization
+                // 4. Verify RelaxHK, Quick 3 & Cangjie 3 primary-IM personalization
+                string rhkDir = Path.Combine(isolatedDir, "user_relaxhk");
+                string unusedRhk;
+                ApplyUserPersonalization(rhkDir, "zh-HK", "Generic-Relaxhk-cin", "", "Auto", "", out unusedRhk);
+                if (PlistStore.Load(PlistStore.PathForModule(rhkDir)).GetString("PrimaryInputMethod") != "Generic-Relaxhk-cin")
+                    throw new Exception("RelaxHK personalization did not set PrimaryInputMethod=Generic-Relaxhk-cin.");
                 string q3Dir = Path.Combine(isolatedDir, "user_quick3");
                 string unusedQ3;
                 ApplyUserPersonalization(q3Dir, "zh-HK", "Generic-simplex-cin", "", "Auto", "", out unusedQ3);
@@ -1857,6 +1882,7 @@ namespace KeyKeyInstaller
             private GroupBox _grpIm;
             private RadioButton _rbYale;
             private RadioButton _rbJyutping;
+            private RadioButton _rbRelaxHk;
             private RadioButton _rbQuick5;
             private RadioButton _rbCj5;
             private RadioButton _rbQuick3;
@@ -1878,6 +1904,7 @@ namespace KeyKeyInstaller
             // Step 4
             private Panel _stepFinish;
             private Label _lblFinishTitle;
+            private Label _lblRebootNotice;
             private Label _lblFinishGuide;
             private GroupBox _grpSandbox;
             private TextBox _txtSandbox;
@@ -2014,6 +2041,7 @@ namespace KeyKeyInstaller
                         _preservedPrimaryIm = existingIm;
                         _rbYale.Checked = false;
                         _rbJyutping.Checked = false;
+                        _rbRelaxHk.Checked = false;
                         _rbQuick5.Checked = false;
                         _rbCj5.Checked = false;
                         _rbQuick3.Checked = false;
@@ -2038,6 +2066,8 @@ namespace KeyKeyInstaller
                                 _rbYale.Checked = true;
                             }
                         }
+                        else if (string.Equals(existingIm, "Generic-Relaxhk-cin", StringComparison.Ordinal))
+                            _rbRelaxHk.Checked = true;
                         else if (string.Equals(existingIm, "Generic-simplex5-hk-cin", StringComparison.Ordinal))
                             _rbQuick5.Checked = true;
                         else if (string.Equals(existingIm, "Generic-cj5-hk-cin", StringComparison.Ordinal))
@@ -2104,6 +2134,7 @@ namespace KeyKeyInstaller
                     primaryIm = "SmartCantonese";
                     cantoScheme = "Yale";
                     if (_rbJyutping.Checked) { primaryIm = "SmartCantonese"; cantoScheme = "Jyutping"; }
+                    else if (_rbRelaxHk.Checked) { primaryIm = "Generic-Relaxhk-cin"; cantoScheme = ""; }
                     else if (_rbQuick5.Checked) { primaryIm = "Generic-simplex5-hk-cin"; cantoScheme = ""; }
                     else if (_rbCj5.Checked) { primaryIm = "Generic-cj5-hk-cin"; cantoScheme = ""; }
                     else if (_rbQuick3.Checked) { primaryIm = "Generic-simplex-cin"; cantoScheme = ""; }
@@ -2401,15 +2432,17 @@ namespace KeyKeyInstaller
                 pStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
                 _grpIm = new WinFormsDpiHelper.WidthAwareGroupBox { Dock = DockStyle.Top, AutoSize = true, Padding = SPad(12, 8, 12, 10), Margin = SPad(0, 0, 0, 10) };
-                var imGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 4 };
+                var imGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 5 };
                 imGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
                 imGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+                imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 _rbYale = new RadioButton { AutoSize = true, Checked = true, Margin = SPad(4, 3, 8, 3) };
                 _rbJyutping = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                _rbRelaxHk = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
                 _rbQuick5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
                 _rbCj5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
                 _rbQuick3 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
@@ -2424,18 +2457,20 @@ namespace KeyKeyInstaller
                         _userChangedIm = true;
                     }
                 };
-                foreach (var rb in new[] { _rbYale, _rbJyutping, _rbQuick5, _rbCj5, _rbQuick3, _rbCj3, _rbStroke5, _rbBpmf })
+                foreach (var rb in new[] { _rbYale, _rbJyutping, _rbRelaxHk, _rbQuick5, _rbCj5, _rbQuick3, _rbCj3, _rbStroke5, _rbBpmf })
                 {
                     rb.CheckedChanged += onImRadioChanged;
                 }
                 imGrid.Controls.Add(_rbYale, 0, 0);
                 imGrid.Controls.Add(_rbJyutping, 1, 0);
-                imGrid.Controls.Add(_rbQuick5, 0, 1);
-                imGrid.Controls.Add(_rbCj5, 1, 1);
-                imGrid.Controls.Add(_rbQuick3, 0, 2);
-                imGrid.Controls.Add(_rbCj3, 1, 2);
-                imGrid.Controls.Add(_rbStroke5, 0, 3);
-                imGrid.Controls.Add(_rbBpmf, 1, 3);
+                imGrid.Controls.Add(_rbRelaxHk, 0, 1);
+                imGrid.SetColumnSpan(_rbRelaxHk, 2);
+                imGrid.Controls.Add(_rbQuick5, 0, 2);
+                imGrid.Controls.Add(_rbCj5, 1, 2);
+                imGrid.Controls.Add(_rbQuick3, 0, 3);
+                imGrid.Controls.Add(_rbCj3, 1, 3);
+                imGrid.Controls.Add(_rbStroke5, 0, 4);
+                imGrid.Controls.Add(_rbBpmf, 1, 4);
                 _grpIm.Controls.Add(imGrid);
                 pStack.Controls.Add(_grpIm, 0, 0);
 
@@ -2498,14 +2533,27 @@ namespace KeyKeyInstaller
 
                 // Step 3: Finish & Live Sandbox
                 _stepFinish = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-                var fStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 5 };
+                var fStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 6 };
                 fStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
                 fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                fStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 _lblFinishTitle = new Label { Font = F(12f, FontStyle.Bold), ForeColor = Color.FromArgb(22, 101, 52), AutoSize = true, UseMnemonic = false, Dock = DockStyle.Fill, Margin = SPad(0, 0, 0, 8) };
+                _lblRebootNotice = new Label
+                {
+                    AutoSize = true,
+                    UseMnemonic = false,
+                    Dock = DockStyle.Fill,
+                    Font = F(9.5f, FontStyle.Bold),
+                    BackColor = Color.FromArgb(254, 243, 199),
+                    ForeColor = Color.FromArgb(146, 64, 14),
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Padding = SPad(10, 7, 10, 7),
+                    Margin = SPad(0, 0, 0, 10)
+                };
                 _lblFinishGuide = new Label { AutoSize = true, UseMnemonic = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(51, 65, 85), Margin = SPad(0, 0, 0, 12) };
                 _grpSandbox = new WinFormsDpiHelper.WidthAwareGroupBox { Dock = DockStyle.Top, AutoSize = true, Padding = SPad(12, 8, 12, 12), Margin = SPad(0, 0, 0, 12) };
                 _txtSandbox = new TextBox
@@ -2521,10 +2569,11 @@ namespace KeyKeyInstaller
                 _chkOpenPrefs = new CheckBox { AutoSize = true, Checked = true, Margin = SPad(2, 2, 2, 4) };
                 _lnkFinishCredit = CreateAuthorCreditLink(SPad(2, 6, 2, 2));
                 fStack.Controls.Add(_lblFinishTitle, 0, 0);
-                fStack.Controls.Add(_lblFinishGuide, 0, 1);
-                fStack.Controls.Add(_grpSandbox, 0, 2);
-                fStack.Controls.Add(_chkOpenPrefs, 0, 3);
-                fStack.Controls.Add(_lnkFinishCredit, 0, 4);
+                fStack.Controls.Add(_lblRebootNotice, 0, 1);
+                fStack.Controls.Add(_lblFinishGuide, 0, 2);
+                fStack.Controls.Add(_grpSandbox, 0, 3);
+                fStack.Controls.Add(_chkOpenPrefs, 0, 4);
+                fStack.Controls.Add(_lnkFinishCredit, 0, 5);
                 _stepFinish.Controls.Add(fStack);
 
                 _contentHost.Controls.Add(_stepWelcome);
@@ -2554,30 +2603,30 @@ namespace KeyKeyInstaller
                 if (IsSameVersionReinstall())
                 {
                     _lblWelcomeLead.Text = T(
-                        "偵測到已安裝相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安裝或修復引擎，所有個人詞庫、自訂 .cin 碼表與偏好設定都會 100% 保留。",
-                        "检测到已安装相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安装或修复引擎，所有个人词库、自定义 .cin 码表与偏好设置都会 100% 保留。",
-                        "KeyKey v" + ReleaseVersion + " is already installed. You can reinstall or repair the engine now while preserving 100% of your user phrases, custom .cin tables, and preferences.");
+                        "偵測到已安裝相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安裝或修復引擎，所有個人詞庫、自訂 .cin 碼表與偏好設定都會 100% 保留。完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
+                        "检测到已安装相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安装或修复引擎，所有个人词库、自定义 .cin 码表与偏好设置都会 100% 保留。完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
+                        "KeyKey v" + ReleaseVersion + " is already installed. You can reinstall or repair the engine now while preserving 100% of your user phrases, custom .cin tables, and preferences. Please reboot Windows after setup completes so KeyKeyWin operates properly.");
                 }
                 else if (_isExistingInstall && !string.IsNullOrEmpty(_installedVersion))
                 {
                     _lblWelcomeLead.Text = T(
-                        "偵測到已安裝 KeyKey v" + _installedVersion + "，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留，無需重新開機。",
-                        "检测到已安装 KeyKey v" + _installedVersion + "，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留，无需重启电脑。",
-                        "Detected KeyKey v" + _installedVersion + ", ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved with no reboot required.");
+                        "偵測到已安裝 KeyKey v" + _installedVersion + "，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留。升級完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
+                        "检测到已安装 KeyKey v" + _installedVersion + "，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留。升级完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
+                        "Detected KeyKey v" + _installedVersion + ", ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved. Please reboot Windows after upgrading so KeyKeyWin operates properly.");
                 }
                 else if (_isExistingInstall)
                 {
                     _lblWelcomeLead.Text = T(
-                        "偵測到已安裝舊版 KeyKey，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留，無需重新開機。",
-                        "检测到已安装旧版 KeyKey，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留，无需重启电脑。",
-                        "Detected an existing KeyKey installation, ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved with no reboot required.");
+                        "偵測到已安裝舊版 KeyKey，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留。升級完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
+                        "检测到已安装旧版 KeyKey，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留。升级完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
+                        "Detected an existing KeyKey installation, ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved. Please reboot Windows after upgrading so KeyKeyWin operates properly.");
                 }
                 else
                 {
                     _lblWelcomeLead.Text = T(
-                        "歡迎安裝 KeyKey！安裝完成後按 Win + Space 即可切換使用，無需重新登入。",
-                        "欢迎安装 KeyKey！安装完成后按 Win + Space 即可切换使用，无需重新登录。",
-                        "Welcome to KeyKey! After setup completes, press Win + Space to start typing immediately, with no sign-out required.");
+                        "歡迎安裝 KeyKey！安裝完成後請重新啟動 Windows，再按 Win + Space 切換使用，以確保 KeyKeyWin 在所有應用程式中正常運作。",
+                        "欢迎安装 KeyKey！安装完成后请重新启动 Windows，再按 Win + Space 切换使用，以确保 KeyKeyWin 在所有应用程序中正常运作。",
+                        "Welcome to KeyKey! After setup completes, please reboot Windows and press Win + Space to select KeyKey so it operates properly across all apps.");
                 }
                 _txtLicense.Text = T(
                     "KeyKey for Windows 11（v" + ReleaseVersion + "）\r\n" +
@@ -2585,10 +2634,12 @@ namespace KeyKeyInstaller
                     "授權條款：MIT 開源軟件（輸入法引擎 100% 離線、零追蹤、無廣告）\r\n\r\n" +
                     "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
                     "• 智慧粵語：支援耶魯拼音（預設）、香港粵拼 (Jyutping)、劉錫祥及教院拼音，可自選空白鍵翻頁或送出候選字。\r\n" +
+                    "• 鬆馳粵拼 (RelaxHK)：內建 Keith Li 個人持續修訂的粵拼 .cin，具備寬鬆拼法容錯，接受多種常見廣東話懶音變體。\r\n" +
                     "• 香港速成五代、倉頡五代（香港字形）、經典 KeyKey 速成三代、倉頡三代與五筆畫。\r\n" +
                     "• 原汁原味 .cin 自訂碼表支援：於檔案總管雙擊任何有效的 .cin 檔案即可匯入。\r\n" +
                     "• 完整保留關聯詞、反查字根、符號表與好打注音。\r\n\r\n" +
                     "開源詞庫與資料來源（詳見 THIRD_PARTY_NOTICES.md）：\r\n" +
+                    "• RelaxHK 鬆馳粵拼個人碼表（Keith Li，MIT）\r\n" +
                     "• Rime Cantonese / CanCLID 粵語詞庫（CC-BY-4.0）\r\n" +
                     "• YuetYam 粵語頻率與五筆畫資料集（CC0-1.0）\r\n" +
                     "• Jackchows 香港倉頡五代碼表（MIT）及 OpenVanilla 倉頡／速成三代與注音碼表（MIT）\r\n" +
@@ -2599,10 +2650,12 @@ namespace KeyKeyInstaller
                     "许可协议：MIT 开源软件（输入法引擎 100% 离线、零追踪、无广告）\r\n\r\n" +
                     "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
                     "• 智慧粤语：支持耶鲁拼音（默认）、香港粤拼 (Jyutping)、刘锡祥及教院拼音，可自选空格键翻页或送出候选字。\r\n" +
+                    "• 松驰粤拼 (RelaxHK)：内置 Keith Li 个人持续修订的粤拼 .cin，具备宽松拼法容错，接受多种常见广东话懒音变体。\r\n" +
                     "• 香港速成五代、仓颉五代（香港字形）、经典 KeyKey 速成三代、仓颉三代与五笔画。\r\n" +
                     "• 原汁原味 .cin 自定义码表支持：在资源管理器双击任意有效的 .cin 文件即可导入。\r\n" +
                     "• 完整保留关联词、反查字根、符号表与好打注音。\r\n\r\n" +
                     "开源词库与数据来源（详见 THIRD_PARTY_NOTICES.md）：\r\n" +
+                    "• RelaxHK 松驰粤拼个人码表（Keith Li，MIT）\r\n" +
                     "• Rime Cantonese / CanCLID 粤语词库（CC-BY-4.0）\r\n" +
                     "• YuetYam 粤语频率与五笔画数据集（CC0-1.0）\r\n" +
                     "• Jackchows 香港仓颉五代码表（MIT）及 OpenVanilla 仓颉／速成三代与注音码表（MIT）\r\n" +
@@ -2613,17 +2666,19 @@ namespace KeyKeyInstaller
                     "License: MIT Open-Source Software (100% offline IME engine, zero telemetry)\r\n\r\n" +
                     "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
                     "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (next page or send candidate).\r\n" +
+                    "• RelaxHK Cantonese (鬆馳粵拼): Bundled Keith Li's personal Cantonese .cin with relaxed spelling tolerance accepting common lazy-sound (懶音) variants.\r\n" +
                     "• Hong Kong Quick 5 & Cangjie 5, classic KeyKey Quick 3 & Cangjie 3, and 5-Stroke.\r\n" +
                     "• Authentic Generic .cin table support: double-click any valid .cin file in Explorer to import.\r\n" +
                     "• Classic Associated Phrases, Reverse Lookup, Symbol Picker, and Smart Bopomofo Phonetic.\r\n\r\n" +
                     "Open-Source Lexicon & Corpus Attributions (see THIRD_PARTY_NOTICES.md):\r\n" +
-                    "• Rime Cantonese / CanCLID (CC-BY-4.0) · YuetYam Cantonese & 5-Stroke (CC0-1.0)\r\n" +
+                    "• RelaxHK Cantonese .cin (Keith Li, MIT) · Rime Cantonese / CanCLID (CC-BY-4.0) · YuetYam Cantonese & 5-Stroke (CC0-1.0)\r\n" +
                     "• Jackchows Cangjie 5 Hong Kong (MIT) · OpenVanilla Cangjie/Quick 3 & BPMF (MIT)\r\n" +
                     "• McBopomofo (MIT) · OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0) · OpenCC (Apache-2.0)");
 
                 _grpIm.Text = T("選擇您的預設主要輸入法（可隨時在偏好設定新增或切換）", "选择您的默认主要输入法（可随时在偏好设置新增或切换）", "Choose Your Default Primary Input Method");
                 _rbYale.Text = T("智慧粵語：耶魯拼音 (Yale，推薦)", "智慧粤语：耶鲁拼音 (Yale，推荐)", "Smart Cantonese: Yale (Recommended)");
                 _rbJyutping.Text = T("智慧粵語：香港粵拼 (Jyutping)", "智慧粤语：香港粤拼 (Jyutping)", "Smart Cantonese: LSHK Jyutping");
+                _rbRelaxHk.Text = T("鬆馳粵拼 (RelaxHK，Keith Li 自訂懶音容錯 .cin)", "松驰粤拼 (RelaxHK，Keith Li 自定义懒音容错 .cin)", "RelaxHK Cantonese (Keith Li's relaxed lazy-sound .cin)");
                 _rbQuick5.Text = T("速成五代（香港，預設常用字置頂）", "速成五代（香港，默认常用字置顶）", "Quick 5 (HK, MRU enabled)");
                 _rbCj5.Text = T("倉頡五代（香港字形）", "仓颉五代（香港字形）", "Cangjie 5 (HK glyphs)");
                 _rbQuick3.Text = T("速成三代（經典 KeyKey）", "速成三代（经典 KeyKey）", "Quick 3 (Classic KeyKey)");
@@ -2649,28 +2704,26 @@ namespace KeyKeyInstaller
                         "Installing KeyKey (please approve the Windows prompt)...");
 
                 _lblFinishTitle.Text = _wasUpgrade
-                    ? T("升級完成！KeyKey v" + ReleaseVersion + " 已即時生效。", "升级完成！KeyKey v" + ReleaseVersion + " 已即时生效。", "Upgrade Complete! KeyKey v" + ReleaseVersion + " is active now.")
-                    : T("安裝完成！KeyKey 已準備就緒。", "安装完成！KeyKey 已准备就绪。", "Installation Complete! KeyKey is ready.");
-                string upgradeNote = _wasUpgrade
-                    ? T(
-                        "\n• 已自動為開啟中的瀏覽器與應用程式切換至最新 KeyKey 引擎（若個別程式仍未生效，重新啟動該程式即可）",
-                        "\n• 已自动为打开中的浏览器与应用程序切换至最新 KeyKey 引擎（若个别程序仍未生效，重新启动该程序即可）",
-                        "\n• Open browsers and apps are hot-swapped to the updated KeyKey engine automatically (restart an app only if it still holds the previous engine)")
-                    : "";
+                    ? T("升級完成！請重新啟動 Windows 以讓 KeyKey v" + ReleaseVersion + " 正常運作。", "升级完成！请重新启动 Windows 以让 KeyKey v" + ReleaseVersion + " 正常运作。", "Upgrade Complete! Please reboot Windows for KeyKey v" + ReleaseVersion + " to operate properly.")
+                    : T("安裝完成！請重新啟動 Windows 以讓 KeyKey 正常運作。", "安装完成！请重新启动 Windows 以让 KeyKey 正常运作。", "Installation Complete! Please reboot Windows for KeyKey to operate properly.");
+                _lblRebootNotice.Text = T(
+                    "重要提示：本版本安裝／升級後需要重新啟動 Windows，以確保所有系統視窗與應用程式載入新版 KeyKeyWin 引擎並正常運作。",
+                    "重要提示：本版本安装／升级后需要重新启动 Windows，以确保所有系统窗口与应用程序加载新版 KeyKeyWin 引擎并正常运作。",
+                    "Important: Please reboot Windows after installing or upgrading so every app loads the new KeyKeyWin engine and operates properly.");
                 _lblFinishGuide.Text = T(
                     "快速上手：\n" +
-                    "• 按 Win + Space 切換至「KeyKey」，工作列會顯示輸入模式圖示（粵／速／倉／筆／注）\n" +
+                    "• 重新啟動電腦後按 Win + Space 切換至「KeyKey」，工作列會顯示輸入模式圖示（粵／鬆／速／倉／筆／注）\n" +
                     "• 單擊 Shift 切換中／英文 · 按 Shift + Space 切換全／半形 · 按 Ctrl + \\ 切換輸入法模組\n" +
                     "• 任何時候在檔案總管雙擊有效的 .cin 檔案即可匯入自訂輸入法表格",
                     "快速上手：\n" +
-                    "• 按 Win + Space 切换至“KeyKey”，任务栏会显示输入模式图标（粤／速／仓／笔／注）\n" +
+                    "• 重新启动电脑后按 Win + Space 切换至“KeyKey”，任务栏会显示输入模式图标（粤／松／速／仓／笔／注）\n" +
                     "• 单击 Shift 切换中／英文 · 按 Shift + Space 切换全／半角 · 按 Ctrl + \\ 切换输入法模块\n" +
                     "• 任何时候在资源管理器双击有效的 .cin 文件即可导入自定义输入法码表",
                     "Quick Start:\n" +
-                    "• Press Win + Space to select 'KeyKey' (taskbar shows live mode glyph)\n" +
+                    "• After rebooting Windows, press Win + Space to select 'KeyKey' (taskbar shows live mode glyph)\n" +
                     "• Tap Shift for Chinese/English · Press Shift + Space for Full/Half-width · Press Ctrl + \\ to cycle modules\n" +
-                    "• Double-click any valid .cin file in Windows Explorer anytime to import custom tables") + upgradeNote;
-                _grpSandbox.Text = T("立即試打（按 Win + Space 切換至 KeyKey 後在此輸入）", "立即试打（按 Win + Space 切换至 KeyKey 后在此输入）", "Try Typing Here Now (Press Win + Space -> KeyKey)");
+                    "• Double-click any valid .cin file in Windows Explorer anytime to import custom tables");
+                _grpSandbox.Text = T("（選用）試打預覽區（建議重新啟動 Windows 後正常使用）", "（可选）试打预览区（建议重新启动 Windows 后正常使用）", "(Optional) Typing Preview (reboot Windows recommended for full operation)");
                 _chkOpenPrefs.Text = T("完成後開啟 KeyKey 偏好設定", "完成后打开 KeyKey 偏好设置", "Open KeyKey Preferences after closing Setup");
 
                 _btnCustomize.Text = T("自訂設定...", "自定义设置...", "Customize Settings...");
@@ -2855,7 +2908,18 @@ namespace KeyKeyInstaller
                         {
                             throw new Exception("SetupWizardForm Quick Start must not advertise disabled-by-default One-Key shortcut at lang=" + _lang);
                         }
+                        if (_lblRebootNotice == null || string.IsNullOrWhiteSpace(_lblRebootNotice.Text) ||
+                            _lblWelcomeLead == null ||
+                            _lblWelcomeLead.Text.IndexOf("no reboot", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            _lblWelcomeLead.Text.IndexOf("\u7121\u9700\u91CD\u65B0\u958B\u6A5F", StringComparison.Ordinal) >= 0)
+                        {
+                            throw new Exception("SetupWizardForm reboot notice missing or contradicted at lang=" + _lang);
+                        }
                         ShowStep(step);
+                        if (step == 3 && !_lblRebootNotice.Visible)
+                        {
+                            throw new Exception("SetupWizardForm _lblRebootNotice must be visible on Step 3 at lang=" + _lang);
+                        }
                         PerformLayout();
                         Application.DoEvents();
                         WinFormsDpiHelper.VerifyNoClippedControls(

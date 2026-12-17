@@ -979,6 +979,7 @@ int main(int argc, char* argv[]) {
                 << "  <key>ToggleInputMethodWithControlBackslash</key><string>false</string>\n"
                 << "  <key>ModulesSuppressedFromUI</key><array>\n"
                 << "    <string>SmartCantonese</string>\n"
+                << "    <string>Generic-Relaxhk-cin</string>\n"
                 << "    <string>SmartMandarin</string>\n"
                 << "    <string>TraditionalMandarin</string>\n"
                 << "    <string>Generic-cj5-hk-cin</string>\n"
@@ -1512,7 +1513,7 @@ int main(int argc, char* argv[]) {
                    "Section 23: PhraseBridge GetReadingsForChar(好) reads KeyKeyLexicon.klm directly -> ㄏㄠˇ");
         }
         auto ims = cRt.availableInputMethods();
-        Expect(ims.size() >= 8, "Section 23: At least 8 built-in HK/Traditional Chinese input methods registered");
+        Expect(ims.size() >= 9, "Section 23: At least 9 built-in HK/Traditional Chinese input methods registered");
 
         auto hasIm = [&](const std::string& id) {
             for (const auto& m : ims) {
@@ -1520,9 +1521,9 @@ int main(int argc, char* argv[]) {
             }
             return false;
         };
-        Expect(hasIm("SmartCantonese") && hasIm("Generic-cj5-hk-cin") &&
+        Expect(hasIm("SmartCantonese") && hasIm("Generic-Relaxhk-cin") && hasIm("Generic-cj5-hk-cin") &&
                hasIm("Generic-simplex5-hk-cin") && hasIm("Generic-stroke5-cin"),
-               "Section 23: SmartCantonese, Cangjie5 HK, Quick5 HK, and 5-Stroke are all present");
+               "Section 23: SmartCantonese, RelaxHK, Cangjie5 HK, Quick5 HK, and 5-Stroke are all present");
 
         // 23a. SmartCantonese default Yale: continuous sentence, low-register -h, fuzzy, abbreviations, HK slang
         Expect(cRt.setPrimaryInputMethod("SmartCantonese"), "Section 23a: Switch to SmartCantonese");
@@ -1694,14 +1695,33 @@ int main(int argc, char* argv[]) {
         }
         Expect(typeAndCommit("leuhnggo") == L"\u5169\u500B",
                "Section 23a: Yale low-register leuhnggo -> 兩個");
+        // v1.0.6 defaults: FuzzyLazySounds & EnableInitialAbbreviations are OFF until opted in
+        Expect(typeAndCommit("lei") != L"\u4F60",
+               "Section 23a: Default FuzzyLazySounds=false does not map lei -> 你");
+        Expect(typeAndCommit("mgs") != L"\u5514\u8A72\u6652",
+               "Section 23a: Default EnableInitialAbbreviations=false does not map mgs -> 唔該晒");
+        Expect(typeAndCommit("gdw") != L"\u5EE3\u6771\u8A71",
+               "Section 23a: Default EnableInitialAbbreviations=false does not map gdw -> 廣東話");
+        Expect(typeAndCommit("jhy") != L"\u5F35\u5B78\u53CB",
+               "Section 23a: Default EnableInitialAbbreviations=false does not map jhy -> 張學友");
+        // Opt-in FuzzyLazySounds=true & EnableInitialAbbreviations=true re-enables fuzzy & abbreviations
+        {
+            std::ofstream optfs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            optfs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                  << "<plist version=\"1.0\"><dict>\n"
+                  << "  <key>FuzzyLazySounds</key><string>true</string>\n"
+                  << "  <key>EnableInitialAbbreviations</key><string>true</string>\n"
+                  << "</dict></plist>\n";
+        }
+        cRt.checkAndReloadConfigIfNeeded(true);
         Expect(typeAndCommit("lei") == L"\u4F60",
-               "Section 23a: HK lazy-sound fuzzy merger lei -> 你");
+               "Section 23a: Opt-in HK lazy-sound fuzzy merger lei -> 你");
         Expect(typeAndCommit("mgs") == L"\u5514\u8A72\u6652",
-               "Section 23a: Cantonese initial abbreviation mgs -> 唔該晒");
+               "Section 23a: Opt-in Cantonese initial abbreviation mgs -> 唔該晒");
         Expect(typeAndCommit("gdw") == L"\u5EE3\u6771\u8A71",
-               "Section 23a: Cantonese initial abbreviation gdw -> 廣東話");
+               "Section 23a: Opt-in Cantonese initial abbreviation gdw -> 廣東話");
         Expect(typeAndCommit("jhy") == L"\u5F35\u5B78\u53CB",
-               "Section 23a: Yale initial abbreviation jhy -> 張學友");
+               "Section 23a: Opt-in Yale initial abbreviation jhy -> 張學友");
         Expect(typeAndCommit("daaplip") == L"\u642D\U000282E2",
                "Section 23a: HK colloquial lexicon daaplip -> 搭𨋢");
         Expect(typeAndCommit("gaaudim") == L"\u641E\u6382",
@@ -2021,6 +2041,84 @@ int main(int argc, char* argv[]) {
             cs->clearComposition();
         }
 
+        // 23c-relaxhk. Bundled Keith Li personal RelaxHK Cantonese (鬆馳粵拼, Generic-Relaxhk-cin):
+        //              trilingual localized names, idle digit 1..6 passthrough, exact candidate order,
+        //              Space paging, MRU promotion, lazy-sound variants, and reverse lookup.
+        {
+            std::wstring rhkHk, rhkCn, rhkEn;
+            for (const auto& m : cRt.availableInputMethods()) {
+                if (m.identifier == "Generic-Relaxhk-cin") rhkHk = m.localizedName;
+            }
+            {
+                KeyKeyEngineRuntime cnRhkRt(dataDir, cantoUser.wstring(), "zh_CN", false);
+                for (const auto& m : cnRhkRt.availableInputMethods()) {
+                    if (m.identifier == "Generic-Relaxhk-cin") rhkCn = m.localizedName;
+                }
+                KeyKeyEngineRuntime enRhkRt(dataDir, cantoUser.wstring(), "en", false);
+                for (const auto& m : enRhkRt.availableInputMethods()) {
+                    if (m.identifier == "Generic-Relaxhk-cin") rhkEn = m.localizedName;
+                }
+            }
+            Expect(rhkHk == L"\u9B06\u99B3\u7CB5\u62FC" &&
+                   rhkCn == L"\u677E\u9A70\u7CA4\u62FC" &&
+                   rhkEn == L"RelaxHK",
+                   "Section 23c-relaxhk: Localized names resolve cleanly (鬆馳粵拼 / 松驰粤拼 / RelaxHK)");
+
+            Expect(cRt.setReverseLookup("ReverseLookup-Generic-Relaxhk-cin"),
+                   "Section 23c-relaxhk: Enable ReverseLookup-Generic-Relaxhk-cin");
+            Expect(cRt.setPrimaryInputMethod("Generic-Relaxhk-cin"),
+                   "Section 23c-relaxhk: Switch to Generic-Relaxhk-cin");
+
+            // Idle digits 1..6 must pass through untouched despite legacy `%keyname`/`%endkey` digits
+            bool idleDigitsClean = true;
+            for (char d = '1'; d <= '6'; ++d) {
+                KeyKeyStepResult st = cs->handleOVKey(static_cast<uint32_t>(d), 0);
+                if (st.handled || st.beep || !st.composingText.empty() || !st.committedText.empty()) {
+                    idleDigitsClean = false;
+                }
+            }
+            Expect(idleDigitsClean,
+                   "Section 23c-relaxhk: Idle digits 1..6 pass through untouched in RelaxHK");
+
+            auto typeRelaxAndPick1 = [&](const std::string& keys) -> std::wstring {
+                cs->clearComposition();
+                for (char ch : keys) cs->handleOVKey(static_cast<uint32_t>(ch), 0);
+                KeyKeyStepResult pick = cs->handleOVKey('1', 0);
+                return pick.committedText;
+            };
+            Expect(typeRelaxAndPick1("ngo") == L"\u6211",
+                   "Section 23c-relaxhk: RelaxHK ngo + 1 commits 我 (#1 order preserved)");
+            Expect(typeRelaxAndPick1("an") == L"\u9280" &&
+                   typeRelaxAndPick1("oi") == L"\u5916" &&
+                   typeRelaxAndPick1("booi") == L"\u80CC" &&
+                   typeRelaxAndPick1("bui") == L"\u80CC" &&
+                   typeRelaxAndPick1("chui") == L"\u53D6" &&
+                   typeRelaxAndPick1("tsui") == L"\u53D6",
+                   "Section 23c-relaxhk: Relaxed Cantonese lazy-sound variants (an/oi/booi/bui/chui/tsui) resolve cleanly");
+
+            // Multi-page Space paging & MRU promotion on `sung` (送, 餸, 鬆, ...)
+            KeyKeyStepResult sungP0;
+            for (char ch : std::string("sung")) sungP0 = cs->handleOVKey(static_cast<uint32_t>(ch), 0);
+            Expect(sungP0.candidateVisible && sungP0.pageCount >= 2 &&
+                   sungP0.candidates.size() >= 3 && sungP0.candidates[2] == L"\u9B06",
+                   "Section 23c-relaxhk: RelaxHK sung opens multi-page candidates with 鬆 at #3");
+            KeyKeyStepResult sungP1 = cs->handleOVKey(OVKeyCode::Space, 0);
+            Expect(sungP1.candidateVisible && sungP1.currentPage == 1 && sungP1.committedText.empty(),
+                   "Section 23c-relaxhk: Space advances RelaxHK candidate page");
+            KeyKeyStepResult sungBack = cs->handleOVKey(OVKeyCode::PageUp, 0);
+            Expect(sungBack.candidateVisible && sungBack.currentPage == 0,
+                   "Section 23c-relaxhk: PageUp returns to page 0");
+            KeyKeyStepResult sungPick3 = cs->handleOVKey('3', 0);
+            Expect(sungPick3.committedText == L"\u9B06",
+                   "Section 23c-relaxhk: Picking 3 commits 鬆");
+            KeyKeyStepResult sungMru;
+            for (char ch : std::string("sung")) sungMru = cs->handleOVKey(static_cast<uint32_t>(ch), 0);
+            Expect(sungMru.candidateVisible && !sungMru.candidates.empty() && sungMru.candidates[0] == L"\u9B06",
+                   "Section 23c-relaxhk: Dynamic MRU promotes 鬆 to #1 for sung");
+            cs->clearComposition();
+            cRt.setReverseLookup("");
+        }
+
         Expect(cRt.appearanceSettings().playSoundOnTypingError,
                "Section 23d: Default ShouldPlaySoundOnTypingError is true");
         Expect(!cRt.appearanceSettings().showNotifyWindow,
@@ -2127,11 +2225,21 @@ int main(int argc, char* argv[]) {
         Expect(typeAndCommitSoul("yiga") == L"\u4F9D\u5BB6", "Section 24a: YuetYam benzi normalized yiga -> 依家");
         Expect(typeAndCommitSoul("ukkei") == L"\u5C4B\u4F01", "Section 24a: YuetYam benzi normalized ukkei -> 屋企");
         Expect(typeAndCommitSoul("faanukkei") == L"\u8FD4\u5C4B\u4F01", "Section 24a: YuetYam benzi normalized faanukkei -> 返屋企");
-        Expect(typeAndCommitSoul("ngak") == L"\u5443", "Section 24a: YuetYam benzi normalized ngak -> 呃");
+        Expect(typeAndCommitSoul("ngaak") == L"\u5443", "Section 24a: YuetYam benzi normalized ngaak -> 呃");
         Expect(typeAndCommitSoul("dim") == L"\u6382" || typeAndCommitSoul("dimqq") == L"\u6382", "Section 24a: HK colloquial dimqq -> 掂");
         Expect(typeAndCommitSoul("lai") == L"\u569F", "Section 24a: Everyday HK BMP lai -> 嚟 (ahead of Ext-A)");
         Expect(typeAndCommitSoul("bei") == L"\u4FFE", "Section 24a: Everyday HK BMP bei -> 俾 (ahead of Ext-A)");
-        Expect(typeAndCommitSoul("lei") == L"\u4F60", "Section 24a: HK lazy-sound lei -> 你 still ranks #1");
+        Expect(typeAndCommitSoul("lei") != L"\u4F60", "Section 24a: Default FuzzyLazySounds=false keeps lei distinct from 你");
+        {
+            std::ofstream fz(soulUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            fz << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+               << "<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string></dict></plist>\n";
+        }
+        sRt.checkAndReloadConfigIfNeeded(true);
+        Expect(typeAndCommitSoul("lei") == L"\u4F60", "Section 24a: Opt-in HK lazy-sound lei -> 你 still ranks #1");
+        Expect(typeAndCommitSoul("ngak") == L"\u5443", "Section 24a: Opt-in HK lazy-sound ngak -> 呃 still resolves cleanly");
+        std::filesystem::remove(soulUser / "com.keykeywin.KeyKey.SmartCantonese.plist", ec);
+        sRt.checkAndReloadConfigIfNeeded(true);
 
         // 24b. CB-5 + HNG-1 + HNG-10: Shift+Letter uppercase default, Shift+Enter raw ASCII, cursor-back Space,
         //      < / > -> 《 / 》 + punctuation Down, 4-char Reverse Lookup

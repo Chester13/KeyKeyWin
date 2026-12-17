@@ -14,9 +14,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.5.0")]
-[assembly: AssemblyFileVersion("1.0.5.0")]
-[assembly: AssemblyInformationalVersion("1.0.5-win11-2026")]
+[assembly: AssemblyVersion("1.0.6.0")]
+[assembly: AssemblyFileVersion("1.0.6.0")]
+[assembly: AssemblyInformationalVersion("1.0.6-win11-2026")]
 
 namespace KeyKeyPreferences
 {
@@ -357,12 +357,13 @@ namespace KeyKeyPreferences
                             throw new Exception("KeyKey Soul & HK Fidelity UI checks failed (toolbar order, HK v5 Cangjie/Quick binding, built-in symbols, Yale phrase editor).");
                         if (!form.TestAuthorCreditLinksForTest())
                             throw new Exception("About tab Keith Li author credit LinkLabel check failed.");
-                        if (!form.SelectGenericModuleForTest("Generic-cj5-hk-cin") ||
+                        if (!form.SelectGenericModuleForTest("Generic-Relaxhk-cin") ||
+                            !form.SelectGenericModuleForTest("Generic-cj5-hk-cin") ||
                             !form.SelectGenericModuleForTest("Generic-simplex5-hk-cin") ||
                             !form.SelectGenericModuleForTest("Generic-cj-cin") ||
                             !form.SelectGenericModuleForTest("Generic-simplex-cin") ||
                             !form.SelectGenericModuleForTest("Generic-stroke5-cin"))
-                            throw new Exception("Generic tab did not expose built-in HK and classic Gen 3 shape modules.");
+                            throw new Exception("Generic tab did not expose built-in RelaxHK, HK, and classic Gen 3 modules.");
                         form.SaveSettings();
                         if (form.IsApplyEnabledForTest())
                             throw new Exception("Apply button should reset to disabled after SaveSettings.");
@@ -385,11 +386,13 @@ namespace KeyKeyPreferences
                 if (!reloaded.GetBool("ShouldShowFloatingBar", false))
                     throw new Exception("ShouldShowFloatingBar should default to true.");
                 var cantoDefaults = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "SmartCantonese"));
-                if (!cantoDefaults.GetBool("UseDynamicFrequency", false) ||
+                if (cantoDefaults.GetBool("FuzzyLazySounds", true) ||
+                    cantoDefaults.GetBool("EnableInitialAbbreviations", true) ||
+                    !cantoDefaults.GetBool("UseDynamicFrequency", false) ||
                     cantoDefaults.GetBool("AllowNumericToneInput", true) ||
                     cantoDefaults.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) ||
                     cantoDefaults.GetString("CandidateSelectionKeys", "") != "1234567890")
-                    throw new Exception("SmartCantonese defaults should have UseDynamicFrequency=true, AllowNumericToneInput=false, UseSpaceAsFirstCandidateSelectionKey=false, and CandidateSelectionKeys=1234567890.");
+                    throw new Exception("SmartCantonese defaults should have FuzzyLazySounds=false, EnableInitialAbbreviations=false, UseDynamicFrequency=true, AllowNumericToneInput=false, UseSpaceAsFirstCandidateSelectionKey=false, and CandidateSelectionKeys=1234567890.");
 
                 // 1b. Verify live UI language hot-swap on Apply, disabled ChineseConverterToggleKey, and auto-filled phrase reading.
                 using (var langForm = new PreferencesForm(isolatedDir, systemDb, false, "zh-HK", false))
@@ -501,6 +504,7 @@ namespace KeyKeyPreferences
                 using (var customForm = new PreferencesForm(isolatedDir, systemDb, false, "en", true))
                 {
                     if (!customForm.SetModuleEnabledForTest("SmartCantonese", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-Relaxhk-cin", false) ||
                         !customForm.SetModuleEnabledForTest("SmartMandarin", false) ||
                         !customForm.SetModuleEnabledForTest("TraditionalMandarin", false) ||
                         !customForm.SetModuleEnabledForTest("Generic-cj5-hk-cin", false) ||
@@ -531,6 +535,7 @@ namespace KeyKeyPreferences
                     }
                     customForm.SelectCangjieGenerationForTest("5");
                     if (customForm.IsModuleEnabledForTest("SmartCantonese") ||
+                        customForm.IsModuleEnabledForTest("Generic-Relaxhk-cin") ||
                         customForm.IsModuleEnabledForTest("SmartMandarin") ||
                         customForm.IsModuleEnabledForTest("TraditionalMandarin") ||
                         customForm.IsModuleEnabledForTest("Generic-cj5-hk-cin") ||
@@ -617,7 +622,8 @@ namespace KeyKeyPreferences
                 if (cannedCats.Count != 1 || cannedCats[0].Name != "\u81EA\u8A02\u7F50\u982D" || !cannedCats[0].Items.Contains("user@example.com"))
                     throw new Exception("UserCannedMessages.plist did not round-trip custom snippets.");
                 var supArr = afterCustomSave.GetArray("ModulesSuppressedFromUI");
-                if (!supArr.Contains("SmartCantonese") || !supArr.Contains("SmartMandarin") ||
+                if (!supArr.Contains("SmartCantonese") || !supArr.Contains("Generic-Relaxhk-cin") ||
+                    !supArr.Contains("SmartMandarin") ||
                     !supArr.Contains("TraditionalMandarin") || !supArr.Contains("Generic-cj5-hk-cin") ||
                     !supArr.Contains("Generic-simplex5-hk-cin") || !supArr.Contains("Generic-cj-cin") ||
                     !supArr.Contains("Generic-simplex-cin") || !supArr.Contains("Generic-stroke5-cin") ||

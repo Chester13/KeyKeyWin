@@ -3735,6 +3735,7 @@ int main(int argc, char* argv[]) {
                 << "  <key>ToggleInputMethodWithControlBackslash</key><string>false</string>\n"
                 << "  <key>ModulesSuppressedFromUI</key><array>\n"
                 << "    <string>SmartCantonese</string>\n"
+                << "    <string>Generic-Relaxhk-cin</string>\n"
                 << "    <string>SmartMandarin</string>\n"
                 << "    <string>TraditionalMandarin</string>\n"
                 << "    <string>Generic-cj5-hk-cin</string>\n"
@@ -3810,6 +3811,11 @@ int main(int argc, char* argv[]) {
         Expect(badgeSvc->primaryInputMethod() == "SmartCantonese" &&
                badgeSvc->currentModeBadgeGlyph() == L"\u7CB5",
                "Section 12: SmartCantonese taskbar badge glyph is 粵");
+
+        badgeSvc->selectInputMethodFromLangBar("Generic-Relaxhk-cin");
+        Expect(badgeSvc->primaryInputMethod() == "Generic-Relaxhk-cin" &&
+               badgeSvc->currentModeBadgeGlyph() == L"\u9B06",
+               "Section 12: RelaxHK Cantonese taskbar badge glyph is 鬆");
 
         badgeSvc->selectInputMethodFromLangBar("Generic-simplex5-hk-cin");
         Expect(badgeSvc->currentModeBadgeGlyph() == L"\u901F",

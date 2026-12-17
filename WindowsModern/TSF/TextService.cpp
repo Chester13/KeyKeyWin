@@ -4027,6 +4027,9 @@ std::wstring KeyKeyTextService::currentModeBadgeGlyph() const {
     if (im == "SmartCantonese") {
         return L"\u7CB5";
     }
+    if (im == "Generic-Relaxhk-cin") {
+        return L"\u9B06";
+    }
     if (im.find("simplex") != std::string::npos) {
         return L"\u901F";
     }

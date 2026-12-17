@@ -325,6 +325,7 @@ $required = @(
     "KeyKeyPreferences.exe",
     "KeyKeyUIHost.exe",
     "Databases\KeyKeyLexicon.klm",
+    "DataTables\Relaxhk.cin",
     "Uninstall-KeyKeyWin.ps1",
     "LICENSE.txt",
     "THIRD_PARTY_NOTICES.md"
@@ -388,6 +389,7 @@ if (Test-Path $runtimeDir) {
     $runtimeDir = "$runtimeDir-$PID"
 }
 New-Item -ItemType Directory -Path (Join-Path $runtimeDir "Databases") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $runtimeDir "DataTables") -Force | Out-Null
 
 Copy-Item (Join-Path $sourceDir "KeyKeyTSF64.dll") -Destination $runtimeDir -Force
 Copy-Item (Join-Path $sourceDir "KeyKeyTSF32.dll") -Destination $runtimeDir -Force
@@ -398,6 +400,7 @@ if (Test-Path (Join-Path $sourceDir "Databases\KeyKey.db")) {
     Copy-Item (Join-Path $sourceDir "Databases\KeyKey.db") -Destination (Join-Path $runtimeDir "Databases\KeyKey.db") -Force
 }
 Copy-Item (Join-Path $sourceDir "Databases\KeyKeyLexicon.klm") -Destination (Join-Path $runtimeDir "Databases\KeyKeyLexicon.klm") -Force
+Copy-Item (Join-Path $sourceDir "DataTables\Relaxhk.cin") -Destination (Join-Path $runtimeDir "DataTables\Relaxhk.cin") -Force
 Copy-Item (Join-Path $sourceDir "LICENSE.txt") -Destination $runtimeDir -Force
 Copy-Item (Join-Path $sourceDir "THIRD_PARTY_NOTICES.md") -Destination $runtimeDir -Force
 # Pre-stage top-level uninstaller and legal notices before switching COM registration
@@ -568,6 +571,8 @@ function Ensure-SmartCantonesePlistDefaults {
             return
         }
         $hasUseSpace = $false
+        $hasFuzzy = $false
+        $hasAbbrev = $false
         $modified = (-not $loaded)
         $nodes = @($dict.ChildNodes)
         for ($i = 0; $i -lt $nodes.Count; $i++) {
@@ -575,6 +580,10 @@ function Ensure-SmartCantonesePlistDefaults {
             if ($n.NodeType -eq [System.Xml.XmlNodeType]::Element -and $n.Name -eq "key") {
                 if ($n.InnerText -eq "UseSpaceAsFirstCandidateSelectionKey") {
                     $hasUseSpace = $true
+                } elseif ($n.InnerText -eq "FuzzyLazySounds") {
+                    $hasFuzzy = $true
+                } elseif ($n.InnerText -eq "EnableInitialAbbreviations") {
+                    $hasAbbrev = $true
                 } elseif ($n.InnerText -eq "ShowCandidateListWithSpace") {
                     $nextVal = $n.NextSibling
                     while ($nextVal -and $nextVal.NodeType -ne [System.Xml.XmlNodeType]::Element) {
@@ -588,14 +597,20 @@ function Ensure-SmartCantonesePlistDefaults {
                 }
             }
         }
-        if (-not $hasUseSpace) {
-            $k = $doc.CreateElement("key")
-            $k.InnerText = "UseSpaceAsFirstCandidateSelectionKey"
-            $v = $doc.CreateElement("string")
-            $v.InnerText = "false"
-            [void]$dict.AppendChild($k)
-            [void]$dict.AppendChild($v)
-            $modified = $true
+        foreach ($seed in @(
+            @("UseSpaceAsFirstCandidateSelectionKey", $hasUseSpace),
+            @("FuzzyLazySounds", $hasFuzzy),
+            @("EnableInitialAbbreviations", $hasAbbrev)
+        )) {
+            if (-not $seed[1]) {
+                $k = $doc.CreateElement("key")
+                $k.InnerText = $seed[0]
+                $v = $doc.CreateElement("string")
+                $v.InnerText = "false"
+                [void]$dict.AppendChild($k)
+                [void]$dict.AppendChild($v)
+                $modified = $true
+            }
         }
         if ($modified) {
             $tmpPath = "$plistPath.tmp.$PID"
@@ -953,7 +968,7 @@ $quietUninstallCmd = if (Test-Path -LiteralPath $uninstallExe) {
 
 New-Item -Path $uninstKey -Force | Out-Null
 Set-ItemProperty -Path $uninstKey -Name "DisplayName" -Value "KeyKey for Windows 11"
-Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.5"
+Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.6"
 Set-ItemProperty -Path $uninstKey -Name "Publisher" -Value "Keith Li"
 Set-ItemProperty -Path $uninstKey -Name "DisplayIcon" -Value "$prefExe,0"
 Set-ItemProperty -Path $uninstKey -Name "InstallLocation" -Value $InstallDir
@@ -1109,4 +1124,4 @@ try {
     }
 } catch { }
 
-Write-Host "[Install-KeyKeyWin] Installed successfully. Press Win+Space to select 'KeyKey'."
+Write-Host "[Install-KeyKeyWin] Installed successfully. Please reboot Windows for KeyKeyWin to operate properly, then press Win+Space to select 'KeyKey'."

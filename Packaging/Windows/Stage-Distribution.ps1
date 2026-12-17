@@ -1,7 +1,7 @@
 ﻿<#
 .SYNOPSIS
     Assembles the self-contained Windows 11 portable bundle (dist\KeyKeyWin), single-file GUI
-    installer (dist\KeyKeyWin-Setup-1.0.5.exe), portable zip, and SHA256SUMS.txt.
+    installer (dist\KeyKeyWin-Setup-1.0.6.exe), portable zip, and SHA256SUMS.txt.
 #>
 [CmdletBinding()]
 param(
@@ -10,7 +10,7 @@ param(
     [string]$BuildX86 = "",
     [string]$DataDir = "",
     [string]$OutDir = "",
-    [string]$ReleaseVersion = "1.0.5"
+    [string]$ReleaseVersion = "1.0.6"
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,6 +37,7 @@ $requiredFiles = @(
     (Join-Path $BuildX64 "KeyKeyUIHost.exe"),
     (Join-Path $BuildX64 "KeyKeyUninstall.exe"),
     (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm"),
+    (Join-Path $RepoRoot "DataTables\Relaxhk.cin"),
     (Join-Path $scriptDir "Install-KeyKeyWin.cmd"),
     (Join-Path $scriptDir "Install-KeyKeyWin.ps1"),
     (Join-Path $scriptDir "Uninstall-KeyKeyWin.ps1"),
@@ -132,6 +133,7 @@ if (Test-Path $OutDir) {
 }
 
 New-Item -ItemType Directory -Path (Join-Path $OutDir "Databases") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $OutDir "DataTables") -Force | Out-Null
 
 Copy-Item (Join-Path $BuildX64 "KeyKeyTSF64.dll") -Destination $OutDir -Force
 Copy-Item (Join-Path $BuildX86 "KeyKeyTSF32.dll") -Destination $OutDir -Force
@@ -140,6 +142,7 @@ Copy-Item (Join-Path $BuildX64 "KeyKeyPreferences.exe") -Destination $OutDir -Fo
 Copy-Item (Join-Path $BuildX64 "KeyKeyUIHost.exe") -Destination $OutDir -Force
 Copy-Item (Join-Path $BuildX64 "KeyKeyUninstall.exe") -Destination $OutDir -Force
 Copy-Item (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm") -Destination (Join-Path $OutDir "Databases\KeyKeyLexicon.klm") -Force
+Copy-Item (Join-Path $RepoRoot "DataTables\Relaxhk.cin") -Destination (Join-Path $OutDir "DataTables\Relaxhk.cin") -Force
 
 Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.cmd") -Destination $OutDir -Force
 Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.ps1") -Destination $OutDir -Force

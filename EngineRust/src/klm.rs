@@ -471,7 +471,7 @@ impl LexiconStore {
             }
         }
 
-        let mut version = String::from("1.0.5-win11");
+        let mut version = String::from("1.0.6-win11");
         if db.has_table("cooked_information")? {
             if let Ok(mut st) = db.prepare("SELECT value FROM cooked_information WHERE key = 'version' LIMIT 1") {
                 if let Ok(StepResult::Row) = st.step() {
@@ -558,6 +558,7 @@ impl LexiconStore {
 
         let mut system_cins = Vec::new();
         for tbl_name in [
+            "Generic-Relaxhk-cin",
             "Generic-cj-cin",
             "Generic-simplex-cin",
             "Generic-cj5-hk-cin",
@@ -1789,5 +1790,58 @@ mod tests {
         assert!(decoded.starts_with('a'));
         assert!(decoded.len() <= u16::MAX as usize);
         assert!(decoded.len() >= (u16::MAX as usize) - 2);
+    }
+
+    #[test]
+    fn test_sqlite_readonly_fallback_loads_generic_relaxhk_cin() {
+        let root = std::env::temp_dir().join(format!("kk_klm_sql_rhk_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let db_path = root.join("KeyKey.db");
+        {
+            let db = SqliteDb::open_readwrite_create(db_path.to_str().unwrap()).unwrap();
+            db.execute("CREATE TABLE unigrams (qstring TEXT, current TEXT, probability REAL, backoff REAL)").unwrap();
+            db.execute("INSERT INTO unigrams VALUES ('@C:ngo', '我', -1.0, 0.0)").unwrap();
+            db.execute("CREATE TABLE bigrams (qstring TEXT, previous TEXT, current TEXT, probability REAL)").unwrap();
+            db.execute("CREATE TABLE \"Mandarin-bpmf-cin\" (key TEXT, value TEXT)").unwrap();
+            db.execute("CREATE TABLE cooked_information (key TEXT, value TEXT)").unwrap();
+            db.execute("INSERT INTO cooked_information VALUES ('version', '1.0.6-win11-2026')").unwrap();
+            db.execute("CREATE TABLE \"Generic-Relaxhk-cin\" (key TEXT, value TEXT)").unwrap();
+            for (k, v) in [
+                ("__property_ename", "RelaxHK"),
+                ("__property_cname", "鬆馳粵拼"),
+                ("__property_tcname", "鬆馳粵拼"),
+                ("__property_scname", "松驰粤拼"),
+                ("__property_selkey", "1234567890"),
+                ("__property_endkey", "123456"),
+                ("__property_keyname-n", "n"),
+                ("__property_keyname-g", "g"),
+                ("__property_keyname-o", "o"),
+                ("ngo", "我"),
+                ("ngo", "傲"),
+            ] {
+                let mut ins = db
+                    .prepare("INSERT INTO \"Generic-Relaxhk-cin\" (key, value) VALUES (?, ?)")
+                    .unwrap();
+                ins.bind_text(1, k).unwrap();
+                ins.bind_text(2, v).unwrap();
+                ins.step().unwrap();
+            }
+        }
+
+        let store = LexiconStore::load_from_sqlite_readonly(&db_path)
+            .expect("load_from_sqlite_readonly should load Generic-Relaxhk-cin");
+        assert!(store.has_system_cin("Generic-Relaxhk-cin"));
+        assert_eq!(store.system_cin_localized_name("Generic-Relaxhk-cin", "zh_HK").as_deref(), Some("鬆馳粵拼"));
+        assert_eq!(store.system_cin_localized_name("Generic-Relaxhk-cin", "zh_CN").as_deref(), Some("松驰粤拼"));
+        assert_eq!(store.system_cin_localized_name("Generic-Relaxhk-cin", "en").as_deref(), Some("RelaxHK"));
+        assert_eq!(store.decoded_system_cin_count(), 0);
+        let tbl = store
+            .system_cin("Generic-Relaxhk-cin")
+            .expect("Generic-Relaxhk-cin table decodes cleanly from SQLite fallback");
+        assert_eq!(tbl.lookup_exact("ngo"), vec!["我".to_string(), "傲".to_string()]);
+
+        drop(store);
+        let _ = fs::remove_dir_all(&root);
     }
 }

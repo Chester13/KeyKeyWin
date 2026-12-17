@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
-project(KeyKeyWin VERSION 1.0.5 LANGUAGES CXX)
+project(KeyKeyWin VERSION 1.0.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,6 +49,7 @@ file(GLOB_RECURSE RUST_ENGINE_SOURCES CONFIGURE_DEPENDS
     "${RUST_CRATE_DIR}/.cargo/config.toml"
     "${RUST_CRATE_DIR}/src/*.rs"
 )
+list(APPEND RUST_ENGINE_SOURCES "${CMAKE_SOURCE_DIR}/DataTables/Relaxhk.cin")
 
 if(KEYKEY_IS_X64)
     set(RUST_COOKER_SRC "${RUST_TARGET_DIR}/KeyKeyDbCooker.exe")

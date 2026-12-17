@@ -3769,7 +3769,7 @@ namespace KeyKeyPreferences
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.5",
+                Text = "KeyKey  1.0.6",
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -3929,20 +3929,20 @@ namespace KeyKeyPreferences
             stack.Controls.Add(new Label
             {
                 Text = T(
-                    "內建智慧粵語（耶魯、粵拼、劉錫祥、教院）、倉頡五代（香港）、速成五代（香港）、倉頡三代、速成三代、五筆畫與注音，\n" +
-                    "並支援雙擊匯入自訂 .cin 輸入法表格、常用字置頂與繁簡轉換。\n\n" +
+                    "內建智慧粵語（耶魯、粵拼、劉錫祥、教院）、鬆馳粵拼 (RelaxHK，Keith Li 個人修訂的粵拼 .cin，具備寬鬆廣東話懶音拼法容錯)、\n" +
+                    "倉頡五代（香港）、速成五代（香港）、倉頡三代、速成三代、五筆畫與注音，並支援匯入自訂 .cin 表格、常用字置頂與繁簡轉換。\n\n" +
                     "開放原始碼詞庫致謝（MIT License，詳見 THIRD_PARTY_NOTICES.md）：\n" +
-                    "• OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
+                    "• RelaxHK 鬆馳粵拼 (Keith Li, MIT)  • OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
                     "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
-                    "内置智慧粤语（耶鲁、粤拼、刘锡祥、教院）、仓颉五代（香港）、速成五代（香港）、仓颉三代、速成三代、五笔画与注音，\n" +
-                    "并支持双击导入自定义 .cin 输入法码表、常用字置顶与繁简转换。\n\n" +
+                    "内置智慧粤语（耶鲁、粤拼、刘锡祥、教院）、松驰粤拼 (RelaxHK，Keith Li 个人修订的粤拼 .cin，具备宽松广东话懒音拼法容错)、\n" +
+                    "仓颉五代（香港）、速成五代（香港）、仓颉三代、速成三代、五笔画与注音，并支持导入自定义 .cin 码表、常用字置顶与繁简转换。\n\n" +
                     "开源词库致谢（MIT License，详见 THIRD_PARTY_NOTICES.md）：\n" +
-                    "• OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
+                    "• RelaxHK 松驰粤拼 (Keith Li, MIT)  • OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
                     "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
-                    "Includes Smart Cantonese (Yale, Jyutping, Sidney Lau, EduHK), Cangjie 5 (HK), Quick 5 (HK), Cangjie 3, Quick 3, 5-Stroke,\n" +
-                    "and Phonetic, with double-click custom .cin table import, dynamic candidate ordering, and TC→SC conversion.\n\n" +
+                    "Includes Smart Cantonese (Yale, Jyutping, Sidney Lau, EduHK), RelaxHK Cantonese (Keith Li's personal Cantonese .cin\n" +
+                    "with relaxed Cantonese lazy-sound spelling tolerance), Cangjie 5 (HK), Quick 5 (HK), Cangjie 3, Quick 3, 5-Stroke, and Phonetic.\n\n" +
                     "Open-Source Lexicon Attributions (MIT License, see THIRD_PARTY_NOTICES.md):\n" +
-                    "• OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
+                    "• RelaxHK .cin (Keith Li, MIT)  • OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
                     "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)"),
                 AutoSize = true,
                 UseMnemonic = false,
@@ -4112,9 +4112,9 @@ namespace KeyKeyPreferences
             string newVer = info.LatestVersion ?? "";
             _lblUpdateStatus.ForeColor = Color.FromArgb(88, 28, 135);
             _lblUpdateStatus.Text = T(
-                "發現新版本 v" + newVer + "（目前已安裝 v" + curVer + "）。下載後會驗證 SHA-256 校驗值，升級將完整保留您的個人詞庫、粵語詞頻、自訂 .cin 碼表與偏好設定。",
-                "发现新版本 v" + newVer + "（当前已安装 v" + curVer + "）。下载后会验证 SHA-256 校验值，升级将完整保留您的个人词库、粤语词频、自定义 .cin 码表与偏好设置。",
-                "New version v" + newVer + " is available (installed: v" + curVer + "). The installer is verified against SHA-256 before launch and preserves all user phrases, Cantonese frequencies, custom .cin tables, and preferences.");
+                "發現新版本 v" + newVer + "（目前已安裝 v" + curVer + "）。下載後會驗證 SHA-256 校驗值，升級將完整保留您的個人詞庫、粵語詞頻、自訂 .cin 碼表與偏好設定。安裝完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
+                "发现新版本 v" + newVer + "（当前已安装 v" + curVer + "）。下载后会验证 SHA-256 校验值，升级将完整保留您的个人词库、粤语词频、自定义 .cin 码表与偏好设置。安装完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
+                "New version v" + newVer + " is available (installed: v" + curVer + "). The installer is verified against SHA-256 before launch and preserves all user phrases, Cantonese frequencies, custom .cin tables, and preferences. Please reboot Windows after installing so KeyKeyWin operates properly.");
             if (_prgUpdate != null) _prgUpdate.Visible = false;
             if (_btnCheckUpdate != null)
             {
@@ -4543,6 +4543,7 @@ namespace KeyKeyPreferences
             };
 
             add("SmartCantonese", T("智慧粵語（耶魯／粵拼）", "智慧粤语（耶鲁／粤拼）", "Smart Cantonese (Yale/Jyutping)"));
+            add("Generic-Relaxhk-cin", T("鬆馳粵拼 (RelaxHK)", "松驰粤拼 (RelaxHK)", "RelaxHK Cantonese (鬆馳粵拼)"));
             add("Generic-simplex5-hk-cin", T("速成五代（香港）", "速成五代（香港）", "Quick 5 (HK)"));
             add("Generic-cj5-hk-cin", T("倉頡五代（香港）", "仓颉五代（香港）", "Cangjie 5 (HK)"));
             add("Generic-simplex-cin", T("速成三代", "速成三代", "Quick 3"));
@@ -4664,6 +4665,7 @@ namespace KeyKeyPreferences
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("", T("停用字根反查", "停用字根反查", "Disabled")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Yale", T("反查粵語耶魯拼音 (Yale)", "反查粤语耶鲁拼音 (Yale)", "Reverse Lookup: Cantonese Yale")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Jyutping", T("反查粵語粵拼 (Jyutping)", "反查粤语粤拼 (Jyutping)", "Reverse Lookup: Cantonese Jyutping")));
+            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-Relaxhk-cin", T("反查鬆馳粵拼 (RelaxHK)", "反查松驰粤拼 (RelaxHK)", "Reverse Lookup: RelaxHK Cantonese")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-cj5-hk-cin", T("反查倉頡五代（香港）", "反查仓颉五代（香港）", "Reverse Lookup: Cangjie 5 (HK)")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-cj-cin", T("反查倉頡三代", "反查仓颉三代", "Reverse Lookup: Cangjie 3")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-stroke5-cin", T("反查五筆畫", "反查五笔画", "Reverse Lookup: 5-Stroke")));
@@ -4813,10 +4815,20 @@ namespace KeyKeyPreferences
                 }
                 else if (isBuiltIn)
                 {
-                    _lblGenericSubtitle.Text = T(
-                        "內建輸入法表格（可在「一般」分頁勾選啟用或停用）",
-                        "内置输入法码表（可在“常规”分页勾选启用或停用）",
-                        "Built-in Input Method Table (enable or disable in General tab)");
+                    if (string.Equals(selected.Id, "Generic-Relaxhk-cin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _lblGenericSubtitle.Text = T(
+                            "Keith Li 個人修訂粵拼 .cin 碼表，提供寬鬆拼法容錯，接受多種常見廣東話懶音變體。",
+                            "Keith Li 个人修订粤拼 .cin 码表，提供宽松拼法容错，接受多种常见广东话懒音变体。",
+                            "Keith Li's personal Cantonese .cin table with relaxed spelling tolerance accepting common lazy-sound (懶音) variants.");
+                    }
+                    else
+                    {
+                        _lblGenericSubtitle.Text = T(
+                            "內建輸入法表格（可在「一般」分頁勾選啟用或停用）",
+                            "内置输入法码表（可在“常规”分页勾选启用或停用）",
+                            "Built-in Input Method Table (enable or disable in General tab)");
+                    }
                 }
                 else
                 {
@@ -4835,7 +4847,8 @@ namespace KeyKeyPreferences
                 int maxLen = doc.GetInt("MaximumRadicalLength", (info != null && info.MaxKeystroke.HasValue) ? info.MaxKeystroke.Value : 20);
                 bool defaultAuto = (!isBuiltIn)
                     ? ((info != null && info.AutoCompose.HasValue) ? info.AutoCompose.Value : true)
-                    : false;
+                    : (string.Equals(selected.Id, "Generic-Relaxhk-cin", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(selected.Id, "Generic-stroke5-cin", StringComparison.OrdinalIgnoreCase));
                 bool autoComp = doc.GetBool("ComposeWhileTyping", defaultAuto);
                 bool clearErr = doc.GetBool("ClearReadingBufferAtCompositionError", false);
                 if (autoComp && clearErr)
@@ -5041,8 +5054,8 @@ namespace KeyKeyPreferences
 
             // Cantonese
             SelectComboByKey(_cmbCantoScheme, _cantoneseDoc.GetString("RomanizationScheme", "Yale"));
-            _chkCantoFuzzy.Checked = _cantoneseDoc.GetBool("FuzzyLazySounds", true);
-            _chkCantoAbbrev.Checked = _cantoneseDoc.GetBool("EnableInitialAbbreviations", true);
+            _chkCantoFuzzy.Checked = _cantoneseDoc.GetBool("FuzzyLazySounds", false);
+            _chkCantoAbbrev.Checked = _cantoneseDoc.GetBool("EnableInitialAbbreviations", false);
             string cantoSelKeys = _cantoneseDoc.GetString("CandidateSelectionKeys", "1234567890");
             if (!string.IsNullOrEmpty(cantoSelKeys) && _cmbCantoSelKeys.Items.IndexOf(cantoSelKeys) < 0)
             {
@@ -5431,6 +5444,7 @@ namespace KeyKeyPreferences
             var allValidIds = new HashSet<string>(activeIds, StringComparer.OrdinalIgnoreCase)
             {
                 "SmartCantonese",
+                "Generic-Relaxhk-cin",
                 "SmartMandarin",
                 "TraditionalMandarin",
                 "Generic-cj5-hk-cin",
@@ -6453,25 +6467,37 @@ namespace KeyKeyPreferences
                 if (_toolbarIconIds[i] != expectedIconIds[i]) return false;
             }
 
-            // 2. Verify HK-first Module Management order (including Quick 3 & Cangjie 3) & exact whole-row height
+            // 2. Verify HK-first Module Management order (including RelaxHK, Quick 3 & Cangjie 3) & exact whole-row height
             int modItemH = Math.Max(1, _chkModules.ItemHeight);
             if (_chkModules.IntegralHeight ||
                 _chkModules.Height < modItemH * 5 ||
-                _moduleListIds.Count < 6 ||
+                _moduleListIds.Count < 7 ||
                 _moduleListIds[0] != "SmartCantonese" ||
-                _moduleListIds[1] != "Generic-simplex5-hk-cin" ||
-                _moduleListIds[2] != "Generic-cj5-hk-cin" ||
-                _moduleListIds[3] != "Generic-simplex-cin" ||
-                _moduleListIds[4] != "Generic-cj-cin" ||
-                _moduleListIds[5] != "Generic-stroke5-cin")
+                _moduleListIds[1] != "Generic-Relaxhk-cin" ||
+                _moduleListIds[2] != "Generic-simplex5-hk-cin" ||
+                _moduleListIds[3] != "Generic-cj5-hk-cin" ||
+                _moduleListIds[4] != "Generic-simplex-cin" ||
+                _moduleListIds[5] != "Generic-cj-cin" ||
+                _moduleListIds[6] != "Generic-stroke5-cin")
             {
                 return false;
             }
 
-            // 3. Verify Cantonese Shift+Letter uppercase, dynamic frequency, default Space=NextPage, and floating bar defaults
-            if (!_chkCantoShiftUppercase.Checked || !_chkCantoDynamicFreq.Checked ||
+            // 3. Verify Cantonese defaults (Fuzzy & Initial Abbreviations default OFF, Shift+Letter uppercase, dynamic frequency, Space=NextPage, floating bar)
+            if (_chkCantoFuzzy.Checked || _chkCantoAbbrev.Checked ||
+                !_chkCantoShiftUppercase.Checked || !_chkCantoDynamicFreq.Checked ||
                 _chkCantoNumericTones.Checked || !_chkShowFloatingBar.Checked ||
                 SelectedComboKey(_cmbCantoSpaceMode, "") != "NextPage") return false;
+
+            // 3b. Verify bundled Keith Li RelaxHK remark and live auto-compose default in Generic tab
+            SelectPage(_tabGeneric);
+            if (!SelectGenericModuleForTest("Generic-Relaxhk-cin") ||
+                _lblGenericSubtitle == null ||
+                _lblGenericSubtitle.Text.IndexOf("Keith Li", StringComparison.Ordinal) < 0 ||
+                !_chkGenAutoCompose.Checked)
+            {
+                return false;
+            }
 
             // 4. Verify Cangjie/Quick tab binds live to active generation (5代 vs 3代) independently
             SelectPage(_tabCangjieSimplex);

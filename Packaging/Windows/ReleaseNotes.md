@@ -1,28 +1,30 @@
-## KeyKey for Windows 11 v1.0.5
+## KeyKey for Windows 11 v1.0.6
 
 本版本以繁體中文與英文雙語發佈版本說明。
 KeyKey for Windows 11 publishes bilingual Traditional Chinese and English release notes.
 
 ### 繁體中文
 
-- **修復 Windows 11 工作列搜尋欄（SearchHost）選字窗空白與齒輪選單問題：** 將全部六個 Direct2D 彈出視窗（選字窗、浮動語言列、組字欄、符號表、標點小鍵盤、模式提示窗）由受限於 LPAC DXGI 交換鏈的 `ID2D1HwndRenderTarget`，升級為 `ID2D1DCRenderTarget` + 32-bpp DIB 畫布 + `BitBlt` 繪製管線（附自動軟體渲染後備），並解除浮動語言列齒輪按鈕與右鍵選單對 `ITfLangBarItemMgr` 的硬性依賴。升級時若背景 `SearchHost.exe` 仍載入舊版引擎，會自動輕量重啟搜尋宿主以即時生效。
-- **修復 Microsoft Store 及原生桌面 UWP 應用程式無法顯示選字窗問題：** 新增輕量原生 C++ 中權限介面助手 `KeyKeyUIHost.exe`（僅負責介面繪製，零詞庫與網路存取）。當 UWP 視窗受限於 `ZBID_IMMERSIVE_RESTRICTED`（`Band = 15`）或被 DWM 遮蔽（`DWMWA_CLOAKED`）時，自動切換至 `KeyKeyUIHost.exe` 繪製選字窗與浮動語言列，並完整支援滑鼠點選與齒輪設定選單（直接開啟偏好設定且不因焦點切換遺失選單）。
-- **修復 Windows 檔案總管搜尋欄切換與浮動語言列穩定度：** 沿用 `v1.0.4` 穩定單一固定 CLSID 與非破壞性升級機制（升級時絕不強制移除使用中的舊執行期資料夾，完整保留 `%APPDATA%\KeyKey` 與同系統其他速成輸入法），同時建立頂層硬連結詞庫並自動清理 `input.dll` 額外產生的重複 `zh-Hant-TW` 語言項目，消除檔案總管 WinUI 3 搜尋欄切換衝突。並為全部六個彈出視窗加入 RAII 建立重入鎖與孤立視窗自毀防護，杜絕重複殘影浮動列；偏好設定標題列亦會顯示 `(v1.0.5)` 以便核對版本。
-- **升級方式：** 已安裝 `v1.0.4` 的用戶可點擊浮動語言列齒輪圖示的 **「檢查更新...」** 一鍵驗證並升級，或直接下載下方 `KeyKeyWin-Setup-1.0.5.exe` 覆蓋升級（完整保留 `%APPDATA%\KeyKey` 個人詞庫與設定）。
+- **重要提示（必須重新啟動 Windows）：** 安裝或升級至 `v1.0.6` 後，**請務必重新啟動 Windows**，讓所有系統宿主與應用程式載入新版 KeyKeyWin 引擎，以確保浮動語言列與選字窗正常運作。安裝程式介面、偏好設定更新提示及說明文件已同步加入明確重啟提醒。
+- **內建並隨附 Keith Li 個人「鬆馳粵拼 (RelaxHK)」(`.cin`)：** 完整收錄作者 Keith Li 個人長期親手修訂的粵拼碼表 `DataTables/Relaxhk.cin`（11,671 筆字根對照），並直接編譯進零複製詞庫 `KeyKeyLexicon.klm`（同時隨安裝包附帶原始 `.cin` 檔）。鬆馳粵拼具備寬鬆拼法容錯，接受多種常見廣東話懶音變體，原生支援即時選字、空白鍵翻頁、常用字置頂（MRU）及字根反查，工作列與浮動語言列會顯示「鬆」字徽章，亦可於安裝精靈及偏好設定內一鍵選用。
+- **預設關閉智慧粵語「懶音容錯」與「首字母簡拼」：** 為減少誤配並令標準拼音輸入更精準，智慧粵語（Smart Cantonese）預設改為關閉「懶音容錯 (`FuzzyLazySounds`)」與「首字母簡拼 (`EnableInitialAbbreviations`)」。既有使用者已手動儲存的設定會完整保留；如有需要，隨時可在「偏好設定 -> 粵語」重新勾選啟用。
+- **延續 `v1.0.5` 全方位穩定性修復：** 完整保留 Windows 11 工作列搜尋欄（`SearchHost.exe`）、Microsoft Store 及原生 UWP 應用程式（`KeyKeyUIHost.exe`）、Windows 檔案總管搜尋欄切換與浮動語言列穩定度改進，並完整保留 `%APPDATA%\KeyKey` 個人詞庫及同系統速成輸入法。
+- **升級方式：** 已安裝舊版本的用戶可透過浮動語言列齒輪圖示的 **「檢查更新...」** 或直接執行下方 `KeyKeyWin-Setup-1.0.6.exe` 升級（完整保留個人詞庫、自訂 `.cin` 碼表與偏好設定），**完成後請重新啟動 Windows**。
 
 ### English
 
-- **Fixed Blank Candidate Box and Gear Menu in Windows 11 Taskbar Search (`SearchHost.exe`):** Migrated all six Direct2D TSF popups (Candidate Window, Floating Bar, Input Buffer, Symbol Table, Punctuation Keyboard, and Mode Notify) from `ID2D1HwndRenderTarget` (blocked by DXGI swapchain restrictions in LPAC processes) to a shared `ID2D1DCRenderTarget` + cached 32-bpp top-down DIB + `BitBlt` presenter with automatic software fallback, and decoupled Floating Bar gear, input-method, and right-click menus from `ITfLangBarItemMgr` via `RunKeyKeyModalPopupMenu`. Upgrading automatically refreshes stale background `SearchHost.exe` instances so Taskbar Search works immediately.
-- **Fixed Missing Candidate Window in Microsoft Store and Native Desktop UWP Apps:** Added a lightweight native C++ Medium-IL UI broker (`KeyKeyUIHost.exe`, UI-only with zero lexicon or network access). Whenever an AppContainer popup lands on restricted `Band = 15` (`ZBID_IMMERSIVE_RESTRICTED`) or is shell-cloaked (`DWMWA_CLOAKED != 0`, as inside `WinStore.App.exe`), `TextService` dynamically delegates popup rendering, candidate clicks, and Gear menu actions (with mid-menu hide deferral and direct `KeyKeyPreferences.exe` launch) over `HWND_MESSAGE` IPC to `KeyKeyUIHost.exe` with zero hardcoded process names.
-- **Fixed Windows Explorer Search Bar Switching and Floating Bar Stability:** Preserved `v1.0.4`'s clean single fixed TIP CLSID and non-destructive upgrade path (never deleting or quarantining in-use runtime folders during upgrade, keeping 100% of `%APPDATA%\KeyKey` user data and sibling Quick IMEs intact), staged a top-level hard-linked `KeyKeyLexicon.klm` with `ActiveRuntimeDir` fallback, pruned synthesized duplicate `zh-Hant-TW` entries alongside `zh-Hant-HK` so WinUI 3 Explorer Search switches cleanly, and added RAII re-entrancy guards plus orphaned-HWND self-destruction across all six popup classes to eliminate duplicate zombie Floating Bars. Preferences also displays `(v1.0.5)` in its window title bar.
-- **1-Click Upgrade:** Existing `v1.0.4` users can upgrade directly via **Floating Bar gear -> Check for Updates...** (or **Preferences -> About -> Check for Updates**), or run `KeyKeyWin-Setup-1.0.5.exe` to upgrade cleanly while preserving 100% of `%APPDATA%\KeyKey` user data.
+- **Important Reboot Notice:** After installing or upgrading to `v1.0.6`, **please reboot Windows** so every desktop, browser, and system host loads the new KeyKeyWin engine cleanly and operates properly. Prominent reboot notices have been added across Setup, Preferences Update prompts, installer output, and documentation.
+- **Bundled Keith Li's Personal RelaxHK Cantonese (`鬆馳粵拼`, `DataTables/Relaxhk.cin`):** Includes Keith Li's personal Cantonese `.cin` table (11,671 character definitions), cooked directly into the zero-copy `KeyKeyLexicon.klm` lexicon for instant `Win+Space` switching and full UWP/LPAC compatibility while also bundling the original `DataTables\Relaxhk.cin`. RelaxHK offers relaxed spelling tolerance accepting common Cantonese lazy-sound (`懶音`) variants, live candidates, Space-bar paging, dynamic MRU promotion, reverse lookup, and a `鬆` badge glyph, selectable in both Setup and Preferences.
+- **Disabled Smart Cantonese Lazy-Sound Tolerance & Initial Abbreviations by Default:** Smart Cantonese now defaults `FuzzyLazySounds` (`懶音容錯`) and `EnableInitialAbbreviations` (`首字母簡拼`) to OFF for tighter, more predictable standard typing. Existing user-saved preferences are preserved, and either option can be re-enabled anytime under **Preferences -> Cantonese**.
+- **Carries Forward All `v1.0.5` Fixes:** Retains all Direct2D DC/DIB Taskbar Search fixes, `KeyKeyUIHost.exe` Microsoft Store / UWP popup support, Windows Explorer Search switching improvements, and non-destructive upgrade preservation of `%APPDATA%\KeyKey` and sibling Quick IMEs.
+- **Upgrade Path:** Upgrade via **Floating Bar gear -> Check for Updates...** (or **Preferences -> About -> Check for Updates**) or run `KeyKeyWin-Setup-1.0.6.exe` directly while preserving 100% of `%APPDATA%\KeyKey` user data, then **reboot Windows**.
 
 ### 下載與校驗 / Downloads & Checksums
 
-- **安裝及一鍵升級程式 / Recommended Installer & Upgrader:** `KeyKeyWin-Setup-1.0.5.exe` (~14 MiB, Windows 11 x64 + WOW64)
-- **免安裝便攜版 / Portable Archive:** `KeyKeyWin-Portable-1.0.5-win11.zip` (~13.5 MiB)
+- **安裝及一鍵升級程式 / Recommended Installer & Upgrader:** `KeyKeyWin-Setup-1.0.6.exe` (~14 MiB, Windows 11 x64 + WOW64)
+- **免安裝便攜版 / Portable Archive:** `KeyKeyWin-Portable-1.0.6-win11.zip` (~13.5 MiB)
 - **SHA-256 校驗碼 / Checksums:** `SHA256SUMS.txt`
 
 KeyKeyWin created by Keith Li, follow me on [LinkedIn](https://www.linkedin.com/in/keithlihk/) or [keithli.com](https://keithli.com/). MIT License.
 
-**Full Changelog**: https://github.com/keithligh/KeyKeyWin/compare/v1.0.4...v1.0.5
+**Full Changelog**: https://github.com/keithligh/KeyKeyWin/compare/v1.0.5...v1.0.6

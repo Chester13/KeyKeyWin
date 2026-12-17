@@ -226,6 +226,7 @@ def verify_cooked_artifacts(db_path: str, klm_path: str, from_source_only: bool 
         "bigrams",
         "associated_phrases",
         "Mandarin-bpmf-cin",
+        "Generic-Relaxhk-cin",
         "Generic-cj-cin",
         "Generic-simplex-cin",
         "Generic-cj5-hk-cin",
@@ -243,6 +244,7 @@ def verify_cooked_artifacts(db_path: str, klm_path: str, from_source_only: bool 
     full_build_table_floors = {
         "unigrams": 100000,
         "bigrams": 10000,
+        "Generic-Relaxhk-cin": 11000,
         "Generic-cj5-hk-cin": 50000,
         "Generic-cj-cin": 25000,
         "Generic-simplex5-hk-cin": 50000,
@@ -312,7 +314,7 @@ def main() -> int:
     parser.add_argument("--output", required=True, help="Output path for KeyKey.db")
     parser.add_argument("--klm-output", default=None, help="Output path for KeyKeyLexicon.klm")
     parser.add_argument("--cache-dir", default=None, help="Cache directory for pinned corpus artifacts")
-    parser.add_argument("--version", default="1.0.5-win11-2026", help="Cooked lexicon version string")
+    parser.add_argument("--version", default="1.0.6-win11-2026", help="Cooked lexicon version string")
     parser.add_argument("--from-source-only", action="store_true", help="Skip network corpus; cook strictly from built-in MIT fallback tables")
     args = parser.parse_args()
 
