@@ -471,7 +471,7 @@ impl LexiconStore {
             }
         }
 
-        let mut version = String::from("1.0.6-win11");
+        let mut version = String::from("1.0.7-win11");
         if db.has_table("cooked_information")? {
             if let Ok(mut st) = db.prepare("SELECT value FROM cooked_information WHERE key = 'version' LIMIT 1") {
                 if let Ok(StepResult::Row) = st.step() {
@@ -1805,7 +1805,7 @@ mod tests {
             db.execute("CREATE TABLE bigrams (qstring TEXT, previous TEXT, current TEXT, probability REAL)").unwrap();
             db.execute("CREATE TABLE \"Mandarin-bpmf-cin\" (key TEXT, value TEXT)").unwrap();
             db.execute("CREATE TABLE cooked_information (key TEXT, value TEXT)").unwrap();
-            db.execute("INSERT INTO cooked_information VALUES ('version', '1.0.6-win11-2026')").unwrap();
+            db.execute("INSERT INTO cooked_information VALUES ('version', '1.0.7-win11-2026')").unwrap();
             db.execute("CREATE TABLE \"Generic-Relaxhk-cin\" (key TEXT, value TEXT)").unwrap();
             for (k, v) in [
                 ("__property_ename", "RelaxHK"),

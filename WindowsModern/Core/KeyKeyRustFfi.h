@@ -71,6 +71,7 @@ KkBytes kk_session_snapshot(const KkSession* s, const KkRuntime* rt, int32_t han
 
 int32_t kk_phrase_get_count(const uint8_t* db_ptr, size_t db_len);
 KkBytes kk_phrase_get_row(const uint8_t* db_ptr, size_t db_len, int32_t row_index);
+KkBytes kk_phrase_get_all(const uint8_t* db_ptr, size_t db_len);
 KkBytes kk_phrase_get_readings_for_char(const uint8_t* sys_db_ptr, size_t sys_db_len,
                                         const uint8_t* ch_ptr, size_t ch_len);
 int32_t kk_phrase_add_or_update(const uint8_t* db_ptr, size_t db_len,

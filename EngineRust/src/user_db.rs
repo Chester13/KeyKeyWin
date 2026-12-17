@@ -1337,6 +1337,36 @@ pub fn phrase_get_row(user_db_path: &Path, row_index: i32) -> Option<(String, St
     None
 }
 
+pub fn phrase_get_all(user_db_path: &Path) -> Option<Vec<(String, String)>> {
+    let db = match open_readonly_user_phrase_db(user_db_path, 1000) {
+        Ok(Some(db)) => db,
+        Ok(None) => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    match db.has_table("user_unigrams") {
+        Ok(true) => {}
+        Ok(false) => return Some(Vec::new()),
+        Err(_) => return None,
+    }
+    let mut st = db
+        .prepare("SELECT qstring, current FROM user_unigrams ORDER BY rowid ASC")
+        .ok()?;
+    let mut rows = Vec::new();
+    loop {
+        match st.step() {
+            Ok(StepResult::Row) => {
+                let qs = st.col_text(0);
+                let cur = st.col_text(1);
+                let reading = qstring_to_user_reading(&qs);
+                rows.push((cur, reading));
+            }
+            Ok(StepResult::Done) => break,
+            Err(_) => return None,
+        }
+    }
+    Some(rows)
+}
+
 fn open_system_lexicon_for_readings(system_path: &Path) -> Option<Arc<LexiconStore>> {
     let is_klm = system_path
         .extension()
@@ -3105,5 +3135,49 @@ mod tests {
             phrase_get_readings_for_char(empty, "@CANTO_CONVERT:Jyutping:zan,hai"),
             vec!["zan".to_string(), "hai".to_string()]
         );
+    }
+
+    #[test]
+    fn test_phrase_get_all_parity_and_errors() {
+        let dir = std::env::temp_dir().join(format!(
+            "kk_phrase_get_all_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Missing DB returns Some(vec![]), matching phrase_get_count == 0.
+        let missing = dir.join("missing.db");
+        assert_eq!(phrase_get_count(&missing), 0);
+        assert_eq!(phrase_get_all(&missing), Some(Vec::new()));
+
+        // 2. Empty SQLite DB without user_unigrams returns Some(vec![]).
+        let empty_db = dir.join("empty.db");
+        {
+            let _ = SqliteDb::open_readwrite_create(empty_db.to_str().unwrap()).unwrap();
+        }
+        assert_eq!(phrase_get_count(&empty_db), 0);
+        assert_eq!(phrase_get_all(&empty_db), Some(Vec::new()));
+
+        // 3. Multi-row Cantonese, Bopomofo, and HKSCS Plane-2 glyph parity with get_count/get_row.
+        let populated = dir.join("populated.db");
+        assert!(phrase_add_or_update(&populated, "真係", "粵:zan,hai"));
+        assert!(phrase_add_or_update(&populated, "你好", "ㄋㄧˇ,ㄏㄠˇ"));
+        assert!(phrase_add_or_update(&populated, "搭𨋢", "粵:daap,lip"));
+        let count = phrase_get_count(&populated);
+        assert_eq!(count, 3);
+        let mut expected = Vec::new();
+        for i in 0..count {
+            expected.push(phrase_get_row(&populated, i).unwrap());
+        }
+        assert_eq!(phrase_get_all(&populated), Some(expected));
+
+        // 4. Corrupt file returns None, matching phrase_get_count == -1.
+        let corrupt = dir.join("corrupt.db");
+        fs::write(&corrupt, b"not a valid sqlite database file").unwrap();
+        assert_eq!(phrase_get_count(&corrupt), -1);
+        assert_eq!(phrase_get_all(&corrupt), None);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

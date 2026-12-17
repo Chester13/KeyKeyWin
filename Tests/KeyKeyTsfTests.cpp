@@ -7351,6 +7351,94 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Section 19: Native Preferences arg->IPC mapping & direct WM_COPYDATA fast-forward (no child spawn)
+    {
+        Expect(MapPreferencesArgsToIpcCommand(L"") == "OPEN:GENERAL" &&
+                   MapPreferencesArgsToIpcCommand(L"/phrases") == "OPEN:PHRASES" &&
+                   MapPreferencesArgsToIpcCommand(L"/PHRASES") == "OPEN:PHRASES" &&
+                   MapPreferencesArgsToIpcCommand(L"/generic") == "OPEN:GENERIC" &&
+                   MapPreferencesArgsToIpcCommand(L"/snippets") == "OPEN:SNIPPETS" &&
+                   MapPreferencesArgsToIpcCommand(L"/update") == "OPEN:UPDATE" &&
+                   MapPreferencesArgsToIpcCommand(L"/install-cin-ui foo.cin").empty(),
+               "Section 19: MapPreferencesArgsToIpcCommand maps whitelisted flags and ignores unknown flags");
+
+        struct PrefIpcSinkState {
+            std::vector<std::string> commands;
+            int invalidCount = 0;
+        };
+        PrefIpcSinkState sinkState;
+        const wchar_t* kSinkClass = L"KeyKeyTsfTests_PrefIpcSink";
+        WNDCLASSEXW wc = {};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            if (msg == WM_NCCREATE) {
+                auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+                return TRUE;
+            }
+            if (msg == WM_COPYDATA) {
+                auto* st = reinterpret_cast<PrefIpcSinkState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+                auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+                if (st && cds && cds->dwData == kPreferencesIpcMagic && cds->lpData && cds->cbData > 0) {
+                    st->commands.emplace_back(static_cast<const char*>(cds->lpData), cds->cbData);
+                    return 1;
+                }
+                if (st) ++st->invalidCount;
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        };
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kSinkClass;
+        ATOM clsAtom = RegisterClassExW(&wc);
+        HWND sinkHwnd = nullptr;
+        if (clsAtom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+            sinkHwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                kSinkClass,
+                L"",
+                WS_POPUP,
+                -32000, -32000, 1, 1,
+                nullptr, nullptr, wc.hInstance, &sinkState);
+        }
+        Expect(sinkHwnd != nullptr, "Section 19: Created hidden top-level Preferences IPC sink HWND");
+        if (sinkHwnd) {
+            SetPropW(sinkHwnd, kPreferencesWindowPropTag, reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1)));
+            bool okGen = TryActivateExistingKeyKeyPreferences("OPEN:GENERAL");
+            bool okPhr = TryActivateExistingKeyKeyPreferences("OPEN:PHRASES");
+            bool okUpd = LaunchOrActivateKeyKeyPreferences(L"Z:\\nonexistent\\KeyKeyPreferences.exe", L"/update", L"Z:\\nonexistent");
+            RemovePropW(sinkHwnd, kPreferencesWindowPropTag);
+            DestroyWindow(sinkHwnd);
+            Expect(okGen && okPhr && okUpd &&
+                       sinkState.invalidCount == 0 &&
+                       sinkState.commands.size() == 3 &&
+                       sinkState.commands[0] == "OPEN:GENERAL" &&
+                       sinkState.commands[1] == "OPEN:PHRASES" &&
+                       sinkState.commands[2] == "OPEN:UPDATE",
+                   "Section 19: Direct WM_COPYDATA fast-forward delivers exact UTF-8 payloads without spawning child process");
+        }
+        if (clsAtom != 0) {
+            UnregisterClassW(kSinkClass, wc.hInstance);
+        }
+
+        // Verify 3500 ms same-argument pending-PID debounce & different-arg/expiry pass-through
+        ResetPendingPreferencesLaunchForTest();
+        FILETIME selfCreate = {}, selfExit = {}, selfKernel = {}, selfUser = {};
+        Expect(GetProcessTimes(GetCurrentProcess(), &selfCreate, &selfExit, &selfKernel, &selfUser) != 0,
+               "Section 19: Queried current process creation time for debounce test");
+        const ULONGLONG baseTick = 100000;
+        RecordPendingPreferencesLaunch(GetCurrentProcessId(), selfCreate, baseTick, L"/phrases");
+        DWORD debouncedPid = 0;
+        Expect(ShouldDebouncePendingPreferencesLaunch(L"/phrases", baseTick + 100, &debouncedPid) &&
+                   debouncedPid == GetCurrentProcessId() &&
+                   ShouldDebouncePendingPreferencesLaunch(L"/PHRASES", baseTick + 100, &debouncedPid) &&
+                   debouncedPid == GetCurrentProcessId() &&
+                   !ShouldDebouncePendingPreferencesLaunch(L"/update", baseTick + 100, &debouncedPid) &&
+                   !ShouldDebouncePendingPreferencesLaunch(L"/phrases", baseTick + 4000, &debouncedPid),
+               "Section 19: Pending-PID debounce suppresses same-arg within 3500 ms and passes through different-arg or expired launches");
+        ResetPendingPreferencesLaunchForTest();
+    }
+
     KeyKeyEngineRuntime::EvictSharedInstance();
     EvictSharedDirect2DFactories();
 

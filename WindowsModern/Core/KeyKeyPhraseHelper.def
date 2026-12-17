@@ -2,6 +2,8 @@ LIBRARY KeyKeyPhraseHelper
 EXPORTS
     KeyKeyPhrase_GetCount
     KeyKeyPhrase_GetRow
+    KeyKeyPhrase_GetAll
+    KeyKeyPhrase_FreeBuffer
     KeyKeyPhrase_GetReadingsForChar
     KeyKeyPhrase_AddOrUpdate
     KeyKeyPhrase_DeleteRow

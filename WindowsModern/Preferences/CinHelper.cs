@@ -78,13 +78,10 @@ namespace KeyKeyPreferences
             // 1. UTF-8 BOM
             if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
             {
-                for (int i = 3; i < bytes.Length; ++i)
+                if (HasNulByte(bytes, 3))
                 {
-                    if (bytes[i] == 0)
-                    {
-                        error = "Binary NUL byte detected in UTF-8 .cin file.";
-                        return false;
-                    }
+                    error = "Binary NUL byte detected in UTF-8 .cin file.";
+                    return false;
                 }
                 try
                 {
@@ -129,13 +126,10 @@ namespace KeyKeyPreferences
             }
 
             // Reject raw binary NUL bytes
-            for (int i = 0; i < bytes.Length; ++i)
+            if (HasNulByte(bytes, 0))
             {
-                if (bytes[i] == 0)
-                {
-                    error = "Binary NUL byte detected; file is not a valid text .cin table.";
-                    return false;
-                }
+                error = "Binary NUL byte detected; file is not a valid text .cin table.";
+                return false;
             }
 
             // 4. Strict UTF-8 without BOM
@@ -185,6 +179,267 @@ namespace KeyKeyPreferences
             }
         }
 
+        private static bool HasNulByte(byte[] bytes, int startIndex)
+        {
+            for (int i = startIndex; i < bytes.Length; ++i)
+            {
+                if (bytes[i] == 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static CinTableInfo CreateEmptyCinInfo(string sourcePath)
+        {
+            string fileName = Path.GetFileName(sourcePath);
+            return new CinTableInfo
+            {
+                FilePath = sourcePath,
+                FileName = fileName,
+                ModuleId = ModuleIdFromFileName(fileName),
+                EName = string.Empty,
+                CName = string.Empty,
+                TCName = string.Empty,
+                SCName = string.Empty,
+                KeynameCount = 0,
+                EntryCount = 0
+            };
+        }
+
+        private static void ProcessCinLine(string rawLine, ref int section, HashSet<string> keynameKeys, CinTableInfo parsed)
+        {
+            if (rawLine.Length > 0 && rawLine[0] == '\uFEFF')
+            {
+                rawLine = rawLine.Substring(1);
+            }
+
+            if (section == 0)
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0 || line[0] == '#') return;
+
+                string first;
+                string rest;
+                SplitKeyValue(line, out first, out rest);
+                if (string.Equals(first, "%keyname", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.Equals(rest, "begin", StringComparison.OrdinalIgnoreCase)) section = 1;
+                    else if (string.Equals(rest, "end", StringComparison.OrdinalIgnoreCase)) section = 0;
+                    return;
+                }
+                if (string.Equals(first, "%chardef", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.Equals(rest, "begin", StringComparison.OrdinalIgnoreCase)) section = 2;
+                    else if (string.Equals(rest, "end", StringComparison.OrdinalIgnoreCase)) section = 0;
+                    return;
+                }
+                if (first.Length > 1 && first[0] == '%')
+                {
+                    string val = rest.Trim('"');
+                    if (string.Equals(first, "%ename", StringComparison.OrdinalIgnoreCase)) parsed.EName = val;
+                    else if (string.Equals(first, "%cname", StringComparison.OrdinalIgnoreCase)) parsed.CName = val;
+                    else if (string.Equals(first, "%tcname", StringComparison.OrdinalIgnoreCase)) parsed.TCName = val;
+                    else if (string.Equals(first, "%scname", StringComparison.OrdinalIgnoreCase)) parsed.SCName = val;
+                    else if (string.Equals(first, "%auto_compose", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (string.Equals(val, "true", StringComparison.OrdinalIgnoreCase) ||
+                            val == "1" ||
+                            string.Equals(val, "yes", StringComparison.OrdinalIgnoreCase))
+                        {
+                            parsed.AutoCompose = true;
+                        }
+                        else if (string.Equals(val, "false", StringComparison.OrdinalIgnoreCase) ||
+                                 val == "0" ||
+                                 string.Equals(val, "no", StringComparison.OrdinalIgnoreCase))
+                        {
+                            parsed.AutoCompose = false;
+                        }
+                    }
+                    else if (string.Equals(first, "%max_keystroke", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int mk;
+                        if (int.TryParse(val, out mk) && mk >= 1 && mk <= 100)
+                        {
+                            parsed.MaxKeystroke = mk;
+                        }
+                    }
+                }
+                return;
+            }
+
+            string bodyLine = rawLine.TrimStart(' ', '\t');
+            if (bodyLine.Length == 0) return;
+
+            string bFirst;
+            string bRest;
+            SplitKeyValue(bodyLine, out bFirst, out bRest);
+            if (section == 1 &&
+                string.Equals(bFirst, "%keyname", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(bRest, "end", StringComparison.OrdinalIgnoreCase))
+            {
+                section = 0;
+                return;
+            }
+            if (section == 2 &&
+                string.Equals(bFirst, "%chardef", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(bRest, "end", StringComparison.OrdinalIgnoreCase))
+            {
+                section = 0;
+                return;
+            }
+
+            if (bRest.Length == 0 || (bFirst.Length > 1 && bFirst[0] == '#')) return;
+            if (section == 2 && bFirst == "#" && keynameKeys.Count > 0 && !keynameKeys.Contains("#")) return;
+
+            if (section == 1)
+            {
+                keynameKeys.Add(bFirst);
+                parsed.KeynameCount++;
+            }
+            else if (section == 2)
+            {
+                parsed.EntryCount++;
+            }
+        }
+
+        private static bool TryReadCinMetadataStream(byte[] rawBytes, int offset, Encoding encoding, string sourcePath, out CinTableInfo info)
+        {
+            CinTableInfo parsed = CreateEmptyCinInfo(sourcePath);
+            var keynameKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int section = 0;
+            using (var ms = new MemoryStream(rawBytes, offset, rawBytes.Length - offset, false))
+            using (var reader = new StreamReader(ms, encoding, false, 4096, false))
+            {
+                string rawLine;
+                while ((rawLine = reader.ReadLine()) != null)
+                {
+                    ProcessCinLine(rawLine, ref section, keynameKeys, parsed);
+                }
+            }
+            info = parsed;
+            return true;
+        }
+
+        public static bool TryInspectCinMetadata(string sourcePath, out CinTableInfo info, out string error)
+        {
+            info = null;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            {
+                error = "Source .cin file does not exist.";
+                return false;
+            }
+
+            string ext = Path.GetExtension(sourcePath);
+            if (!string.Equals(ext, ".cin", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "File does not have a .cin extension.";
+                return false;
+            }
+
+            byte[] rawBytes;
+            try
+            {
+                rawBytes = File.ReadAllBytes(sourcePath);
+            }
+            catch (Exception ex)
+            {
+                error = "Unable to read .cin file: " + ex.Message;
+                return false;
+            }
+
+            if (rawBytes == null || rawBytes.Length == 0)
+            {
+                error = "The .cin file is empty.";
+                return false;
+            }
+
+            CinTableInfo parsed = null;
+            if (rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF)
+            {
+                if (HasNulByte(rawBytes, 3))
+                {
+                    error = "Binary NUL byte detected in UTF-8 .cin file.";
+                    return false;
+                }
+                try
+                {
+                    TryReadCinMetadataStream(rawBytes, 3, new UTF8Encoding(false, true), sourcePath, out parsed);
+                }
+                catch (DecoderFallbackException)
+                {
+                    error = "Invalid UTF-8 byte sequence after BOM.";
+                    return false;
+                }
+            }
+            else if (rawBytes.Length >= 2 && rawBytes[0] == 0xFF && rawBytes[1] == 0xFE && (rawBytes.Length % 2 == 0))
+            {
+                try
+                {
+                    TryReadCinMetadataStream(rawBytes, 2, new UnicodeEncoding(false, true, true), sourcePath, out parsed);
+                }
+                catch (DecoderFallbackException)
+                {
+                    error = "Invalid UTF-16LE encoding.";
+                    return false;
+                }
+            }
+            else if (rawBytes.Length >= 2 && rawBytes[0] == 0xFE && rawBytes[1] == 0xFF && (rawBytes.Length % 2 == 0))
+            {
+                try
+                {
+                    TryReadCinMetadataStream(rawBytes, 2, new UnicodeEncoding(true, true, true), sourcePath, out parsed);
+                }
+                catch (DecoderFallbackException)
+                {
+                    error = "Invalid UTF-16BE encoding.";
+                    return false;
+                }
+            }
+            else
+            {
+                if (HasNulByte(rawBytes, 0))
+                {
+                    error = "Binary NUL byte detected; file is not a valid text .cin table.";
+                    return false;
+                }
+                bool decodedUtf8 = false;
+                try
+                {
+                    TryReadCinMetadataStream(rawBytes, 0, new UTF8Encoding(false, true), sourcePath, out parsed);
+                    decodedUtf8 = true;
+                }
+                catch (DecoderFallbackException)
+                {
+                }
+                if (!decodedUtf8)
+                {
+                    try
+                    {
+                        Encoding cp950 = Encoding.GetEncoding(950, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+                        TryReadCinMetadataStream(rawBytes, 0, cp950, sourcePath, out parsed);
+                    }
+                    catch (Exception)
+                    {
+                        error = "Unsupported or corrupt text encoding (expected UTF-8, UTF-16, or Big5/CP950).";
+                        return false;
+                    }
+                }
+            }
+
+            if (parsed == null || parsed.EntryCount <= 0)
+            {
+                error = "No valid %chardef entries found in .cin table.";
+                return false;
+            }
+
+            info = parsed;
+            return true;
+        }
+
         public static bool TryParseAndNormalize(string sourcePath, out CinTableInfo info, out string normalizedUtf8, out string error)
         {
             info = null;
@@ -222,118 +477,14 @@ namespace KeyKeyPreferences
             }
 
             string normalized = decoded.Replace("\r\n", "\n").Replace('\r', '\n');
-            string fileName = Path.GetFileName(sourcePath);
-            var parsed = new CinTableInfo
-            {
-                FilePath = sourcePath,
-                FileName = fileName,
-                ModuleId = ModuleIdFromFileName(fileName),
-                EName = string.Empty,
-                CName = string.Empty,
-                TCName = string.Empty,
-                SCName = string.Empty,
-                KeynameCount = 0,
-                EntryCount = 0
-            };
+            CinTableInfo parsed = CreateEmptyCinInfo(sourcePath);
 
             var keynameKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int section = 0; // 0 = Header, 1 = Keyname, 2 = Chardef
             string[] lines = normalized.Split('\n');
             for (int i = 0; i < lines.Length; ++i)
             {
-                string rawLine = lines[i];
-                if (rawLine.Length > 0 && rawLine[0] == '\uFEFF')
-                {
-                    rawLine = rawLine.Substring(1);
-                }
-
-                if (section == 0)
-                {
-                    string line = rawLine.Trim();
-                    if (line.Length == 0 || line[0] == '#') continue;
-
-                    string first;
-                    string rest;
-                    SplitKeyValue(line, out first, out rest);
-                    if (string.Equals(first, "%keyname", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (string.Equals(rest, "begin", StringComparison.OrdinalIgnoreCase)) section = 1;
-                        else if (string.Equals(rest, "end", StringComparison.OrdinalIgnoreCase)) section = 0;
-                        continue;
-                    }
-                    if (string.Equals(first, "%chardef", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (string.Equals(rest, "begin", StringComparison.OrdinalIgnoreCase)) section = 2;
-                        else if (string.Equals(rest, "end", StringComparison.OrdinalIgnoreCase)) section = 0;
-                        continue;
-                    }
-                    if (first.Length > 1 && first[0] == '%')
-                    {
-                        string val = rest.Trim('"');
-                        if (string.Equals(first, "%ename", StringComparison.OrdinalIgnoreCase)) parsed.EName = val;
-                        else if (string.Equals(first, "%cname", StringComparison.OrdinalIgnoreCase)) parsed.CName = val;
-                        else if (string.Equals(first, "%tcname", StringComparison.OrdinalIgnoreCase)) parsed.TCName = val;
-                        else if (string.Equals(first, "%scname", StringComparison.OrdinalIgnoreCase)) parsed.SCName = val;
-                        else if (string.Equals(first, "%auto_compose", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (string.Equals(val, "true", StringComparison.OrdinalIgnoreCase) ||
-                                val == "1" ||
-                                string.Equals(val, "yes", StringComparison.OrdinalIgnoreCase))
-                            {
-                                parsed.AutoCompose = true;
-                            }
-                            else if (string.Equals(val, "false", StringComparison.OrdinalIgnoreCase) ||
-                                     val == "0" ||
-                                     string.Equals(val, "no", StringComparison.OrdinalIgnoreCase))
-                            {
-                                parsed.AutoCompose = false;
-                            }
-                        }
-                        else if (string.Equals(first, "%max_keystroke", StringComparison.OrdinalIgnoreCase))
-                        {
-                            int mk;
-                            if (int.TryParse(val, out mk) && mk >= 1 && mk <= 100)
-                            {
-                                parsed.MaxKeystroke = mk;
-                            }
-                        }
-                    }
-                    continue;
-                }
-
-                string bodyLine = rawLine.TrimStart(' ', '\t');
-                if (bodyLine.Length == 0) continue;
-
-                string bFirst;
-                string bRest;
-                SplitKeyValue(bodyLine, out bFirst, out bRest);
-                if (section == 1 &&
-                    string.Equals(bFirst, "%keyname", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(bRest, "end", StringComparison.OrdinalIgnoreCase))
-                {
-                    section = 0;
-                    continue;
-                }
-                if (section == 2 &&
-                    string.Equals(bFirst, "%chardef", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(bRest, "end", StringComparison.OrdinalIgnoreCase))
-                {
-                    section = 0;
-                    continue;
-                }
-
-                if (bRest.Length == 0 || (bFirst.Length > 1 && bFirst[0] == '#')) continue;
-                if (section == 2 && bFirst == "#" && keynameKeys.Count > 0 && !keynameKeys.Contains("#")) continue;
-
-                if (section == 1)
-                {
-                    keynameKeys.Add(bFirst);
-                    parsed.KeynameCount++;
-                }
-                else if (section == 2)
-                {
-                    parsed.EntryCount++;
-                }
+                ProcessCinLine(lines[i], ref section, keynameKeys, parsed);
             }
 
             if (parsed.EntryCount <= 0)
@@ -360,9 +511,8 @@ namespace KeyKeyPreferences
             for (int i = 0; i < files.Length; ++i)
             {
                 CinTableInfo info;
-                string norm;
                 string err;
-                if (TryParseAndNormalize(files[i], out info, out norm, out err) && info != null)
+                if (TryInspectCinMetadata(files[i], out info, out err) && info != null)
                 {
                     result.Add(info);
                 }

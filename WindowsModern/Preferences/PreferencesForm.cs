@@ -181,6 +181,10 @@ namespace KeyKeyPreferences
         private Button _btnSnippetDnItem;
         private bool _loadingSnippetPane;
         private bool _userCannedDirty;
+        private bool _phraseGridLoaded;
+        private bool _builtInSnippetsLoaded;
+        private bool _snippetsListPopulated;
+        private List<Control> _activeLayoutBatch;
 
         private string _lang;
         private readonly float? _testDpiScale;
@@ -243,32 +247,51 @@ namespace KeyKeyPreferences
                 ? forceLanguage
                 : _generalDoc.GetString("UiLanguage", "zh-HK"));
 
-            InitializeUi();
-            PopulateControls();
-            WireDirtyHandlers();
-            ClearDirty();
-            RefreshPhraseGrid();
+            _activeLayoutBatch = new List<Control>();
+            SuspendBox(this);
+            try
+            {
+                InitializeUi();
+                PopulateControls();
+                WireDirtyHandlers();
+                ClearDirty();
 
-            if (openUpdateTab && _tabAbout != null)
-            {
-                SelectPage(_tabAbout);
+                if (openUpdateTab && _tabAbout != null)
+                {
+                    SelectPage(_tabAbout);
+                }
+                else if (openSnippetsTab && _tabSnippets != null)
+                {
+                    SelectPage(_tabSnippets);
+                }
+                else if (openGenericTab && _tabGeneric != null)
+                {
+                    SelectPage(_tabGeneric);
+                }
+                else if (openPhrasesTab && _tabPhrases != null)
+                {
+                    SelectPage(_tabPhrases);
+                }
+                else
+                {
+                    SelectPage(_tabGeneral);
+                }
             }
-            else if (openSnippetsTab && _tabSnippets != null)
+            finally
             {
-                SelectPage(_tabSnippets);
+                WinFormsDpiHelper.ResumeSuspendedContainers(_activeLayoutBatch, false);
+                _activeLayoutBatch = null;
             }
-            else if (openGenericTab && _tabGeneric != null)
+        }
+
+        private T SuspendBox<T>(T ctrl) where T : Control
+        {
+            if (ctrl != null && _activeLayoutBatch != null && !ctrl.IsDisposed)
             {
-                SelectPage(_tabGeneric);
+                ctrl.SuspendLayout();
+                _activeLayoutBatch.Add(ctrl);
             }
-            else if (openPhrasesTab && _tabPhrases != null)
-            {
-                SelectPage(_tabPhrases);
-            }
-            else
-            {
-                SelectPage(_tabGeneral);
-            }
+            return ctrl;
         }
 
         private int S(int px96) { return WinFormsDpiHelper.Scale(px96, _dpiScale); }
@@ -276,6 +299,15 @@ namespace KeyKeyPreferences
         private Padding SPad(int l, int t, int r, int b) { return WinFormsDpiHelper.ScalePadding(l, t, r, b, _dpiScale); }
         private Padding SPad(int all) { return WinFormsDpiHelper.ScalePadding(all, _dpiScale); }
         private Font F(float sizePt, FontStyle style = FontStyle.Regular) { return _fonts.Create("Microsoft JhengHei UI", sizePt, _dpiScale, style); }
+
+        private void EnsureAboutEmblemLoaded()
+        {
+            if (_picAboutEmblem != null && !_picAboutEmblem.IsDisposed && _aboutEmblem == null)
+            {
+                _aboutEmblem = RenderKeyKeyEmblemBitmap(Math.Max(48, S(64)));
+                _picAboutEmblem.Image = _aboutEmblem;
+            }
+        }
 
         private void RefreshDpiBitmaps()
         {
@@ -291,12 +323,15 @@ namespace KeyKeyPreferences
             }
             if (_picAboutEmblem != null && !_picAboutEmblem.IsDisposed)
             {
-                Bitmap nextEmblem = RenderKeyKeyEmblemBitmap(Math.Max(48, S(64)));
-                Bitmap prevEmblem = _aboutEmblem;
-                _aboutEmblem = nextEmblem;
                 _picAboutEmblem.Size = SSize(64, 64);
-                _picAboutEmblem.Image = nextEmblem;
-                if (prevEmblem != null) prevEmblem.Dispose();
+                if (_aboutEmblem != null || ReferenceEquals(_activePage, _tabAbout))
+                {
+                    Bitmap nextEmblem = RenderKeyKeyEmblemBitmap(Math.Max(48, S(64)));
+                    Bitmap prevEmblem = _aboutEmblem;
+                    _aboutEmblem = nextEmblem;
+                    _picAboutEmblem.Image = nextEmblem;
+                    if (prevEmblem != null) prevEmblem.Dispose();
+                }
             }
         }
 
@@ -311,6 +346,38 @@ namespace KeyKeyPreferences
                 FitModuleListExactRows();
                 if (_previewPanel != null) _previewPanel.Invalidate();
             });
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (value && !Visible && !IsDisposed && !Disposing && _activeLayoutBatch == null)
+            {
+                var showBatch = new List<Control>(32);
+                WinFormsDpiHelper.SuspendContainerTree(this, showBatch, c =>
+                {
+                    Panel asPanel = c as Panel;
+                    return asPanel != null && _pages.Contains(asPanel) && !ReferenceEquals(asPanel, _activePage);
+                });
+                try
+                {
+                    base.SetVisibleCore(value);
+                }
+                finally
+                {
+                    WinFormsDpiHelper.ResumeSuspendedContainers(showBatch, false);
+                }
+                PerformLayout();
+                if (_activePage != null && !_activePage.IsDisposed)
+                {
+                    _activePage.PerformLayout();
+                }
+                if (ReferenceEquals(_activePage, _tabPhrases) && _phraseGrid != null && !_phraseGrid.IsDisposed)
+                {
+                    _phraseGrid.PerformLayout();
+                }
+                return;
+            }
+            base.SetVisibleCore(value);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -365,8 +432,12 @@ namespace KeyKeyPreferences
             if (string.IsNullOrEmpty(cmd)) return;
             if (string.Equals(cmd, "OPEN:PHRASES", StringComparison.Ordinal))
             {
+                bool alreadyLoaded = _phraseGridLoaded;
                 SelectPage(_tabPhrases);
-                RefreshPhraseGrid();
+                if (alreadyLoaded)
+                {
+                    RefreshPhraseGrid();
+                }
             }
             else if (string.Equals(cmd, "OPEN:GENERIC", StringComparison.Ordinal))
             {
@@ -1216,7 +1287,19 @@ namespace KeyKeyPreferences
             for (int i = 0; i < _pages.Count; ++i)
             {
                 bool isTarget = (_pages[i] == page);
-                _pages[i].Visible = isTarget;
+                if (isTarget)
+                {
+                    bool wasHidden = !_pages[i].Visible;
+                    _pages[i].Visible = true;
+                    if (_activeLayoutBatch == null && wasHidden)
+                    {
+                        _pages[i].PerformLayout();
+                    }
+                }
+                else if (_pages[i].Visible)
+                {
+                    _pages[i].Visible = false;
+                }
                 if (i < _toolbarButtons.Count)
                 {
                     _toolbarButtons[i].Selected = isTarget;
@@ -1230,9 +1313,25 @@ namespace KeyKeyPreferences
             {
                 LoadCangjieSimplexControlsFromDocs();
             }
+            else if (page == _tabPhrases)
+            {
+                EnsurePhraseGridLoaded();
+                if (_activeLayoutBatch == null && _phraseGrid != null && !_phraseGrid.IsDisposed)
+                {
+                    _phraseGrid.PerformLayout();
+                }
+            }
+            else if (page == _tabSnippets)
+            {
+                EnsureSnippetsPopulated();
+            }
             else if (page == _tabAppearance && _previewPanel != null)
             {
                 _previewPanel.Invalidate();
+            }
+            else if (page == _tabAbout)
+            {
+                EnsureAboutEmblemLoaded();
             }
         }
 
@@ -1317,14 +1416,14 @@ namespace KeyKeyPreferences
                 Size = new Size(Math.Max(Width, MinimumSize.Width), Math.Max(Height, MinimumSize.Height));
             }
 
-            var root = new TableLayoutPanel
+            var root = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 3,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
-            };
+            });
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
@@ -1333,14 +1432,14 @@ namespace KeyKeyPreferences
             // Authentic KeyKey top icon-toolbar strip (Per-Monitor DPI scaled)
             int iconPx = Math.Max(32, Math.Min(64, S(32)));
             int stripH = S(76);
-            _toolbarStrip = new KeyKeyToolbarPanel
+            _toolbarStrip = SuspendBox(new KeyKeyToolbarPanel
             {
                 Dock = DockStyle.Top,
                 Height = stripH,
                 Padding = SPad(6, 0, 6, 0)
-            };
+            });
 
-            var toolbarGrid = new TableLayoutPanel
+            var toolbarGrid = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 9,
@@ -1348,7 +1447,7 @@ namespace KeyKeyPreferences
                 BackColor = Color.Transparent,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
-            };
+            });
 
             _tabGeneral = BuildGeneralTab();
             _tabCantonese = BuildCantoneseTab();
@@ -1383,12 +1482,12 @@ namespace KeyKeyPreferences
             }
             toolbarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            _pageHost = new Panel
+            _pageHost = SuspendBox(new Panel
             {
                 Dock = DockStyle.Fill,
                 BackColor = Color.FromArgb(248, 250, 252),
                 Padding = SPad(10, 8, 10, 4)
-            };
+            });
 
             for (int i = 0; i < navSpecs.Length; ++i)
             {
@@ -1418,26 +1517,26 @@ namespace KeyKeyPreferences
             root.Controls.Add(_toolbarStrip, 0, 0);
             root.Controls.Add(_pageHost, 0, 1);
 
-            var footerBorder = new Panel
+            var footerBorder = SuspendBox(new Panel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 BackColor = Color.FromArgb(242, 245, 249),
                 Padding = SPad(14, 8, 14, 10)
-            };
+            });
             footerBorder.Paint += (s, e) =>
             {
                 using (var pen = new Pen(Color.FromArgb(216, 222, 232)))
                     e.Graphics.DrawLine(pen, 0, 0, footerBorder.Width, 0);
             };
 
-            var btnRow = new FlowLayoutPanel
+            var btnRow = SuspendBox(new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.RightToLeft,
                 AutoSize = true,
                 WrapContents = false
-            };
+            });
 
             _btnApply = new Button { Text = T("套用(&A)", "应用(&A)", "&Apply"), AutoSize = true, MinimumSize = SSize(92, 32), Padding = SPad(10, 2, 10, 2), Margin = SPad(6, 0, 0, 0), Enabled = false };
             _btnCancel = new Button { Text = T("取消(&C)", "取消(&C)", "&Cancel"), AutoSize = true, MinimumSize = SSize(92, 32), Padding = SPad(10, 2, 10, 2), Margin = SPad(6, 0, 0, 0), DialogResult = DialogResult.Cancel };
@@ -1466,29 +1565,41 @@ namespace KeyKeyPreferences
             _chkModules.Height = itemH * 5 + borderH;
         }
 
-        private void FitAllComboBoxes()
+        private void FitAllComboBoxes(Graphics measureGraphics = null)
         {
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbPrimaryIm, _dpiScale, 260, 440, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbInitialMode, _dpiScale, 200, 360, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbOneKeyTrigger, _dpiScale, 240, 440, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbSimpToggleKey, _dpiScale, 200, 360, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbRepeatCommitKey, _dpiScale, 200, 360, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbReverseLookup, _dpiScale, 260, 440, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbUiLang, _dpiScale, 200, 360, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoScheme, _dpiScale, 260, 420, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoSelKeys, _dpiScale, 200, 340, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoSpaceMode, _dpiScale, 240, 440, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbBpmfLayout, _dpiScale, 220, 380, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbTradBpmfLayout, _dpiScale, 220, 380, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbSelKeys, _dpiScale, 200, 340, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCjGeneration, _dpiScale, 260, 460, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCjPunctStyle, _dpiScale, 260, 440, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCandOrientation, _dpiScale, 240, 420, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbTheme, _dpiScale, 240, 420, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbHighlightColor, _dpiScale, 130, 220, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCandBgColor, _dpiScale, 130, 220, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbCandTextColor, _dpiScale, 130, 220, Font);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbPhraseReadingMode, _dpiScale, 96, 220, Font);
+            Graphics ownedGraphics = measureGraphics == null ? Graphics.FromHwnd(IntPtr.Zero) : null;
+            try
+            {
+                Graphics g = measureGraphics ?? ownedGraphics;
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbPrimaryIm, _dpiScale, 260, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbInitialMode, _dpiScale, 200, 360, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbOneKeyTrigger, _dpiScale, 240, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbSimpToggleKey, _dpiScale, 200, 360, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbRepeatCommitKey, _dpiScale, 200, 360, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbReverseLookup, _dpiScale, 260, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbUiLang, _dpiScale, 200, 360, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoScheme, _dpiScale, 260, 420, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoSelKeys, _dpiScale, 200, 340, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoSpaceMode, _dpiScale, 240, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbBpmfLayout, _dpiScale, 220, 380, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbTradBpmfLayout, _dpiScale, 220, 380, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbSelKeys, _dpiScale, 200, 340, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCjGeneration, _dpiScale, 260, 460, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCjPunctStyle, _dpiScale, 260, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCandOrientation, _dpiScale, 240, 420, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbTheme, _dpiScale, 240, 420, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbHighlightColor, _dpiScale, 130, 220, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCandBgColor, _dpiScale, 130, 220, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCandTextColor, _dpiScale, 130, 220, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbPhraseReadingMode, _dpiScale, 96, 220, Font, g);
+            }
+            finally
+            {
+                if (ownedGraphics != null)
+                {
+                    ownedGraphics.Dispose();
+                }
+            }
         }
 
         private void OnFormDragEnter(object sender, DragEventArgs e)
@@ -1565,14 +1676,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildGeneralTab()
         {
-            var page = new Panel { AutoScroll = true, Padding = SPad(8, 2, 8, 6) };
-            var stack = new TableLayoutPanel
+            var page = SuspendBox(new Panel { AutoScroll = true, Padding = SPad(8, 2, 8, 6) });
+            var stack = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 3
-            };
+            });
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1588,15 +1699,15 @@ namespace KeyKeyPreferences
                 Margin = SPad(4, 1, 4, 4)
             }, 0, 0);
 
-            var grpBasic = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpBasic = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("基本設定", "基本设置", "Basic"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 4, 10, 6),
                 Margin = SPad(2, 0, 2, 6)
-            };
-            var basicGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var basicGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             basicGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             basicGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -1625,14 +1736,14 @@ namespace KeyKeyPreferences
             _cmbInitialMode.DisplayMember = "Value";
             AddRow(basicGrid, T("啟動時初始模式：", "启动时初始模式：", "Initial Input Mode:"), _cmbInitialMode);
 
-            var toggleGrid = new TableLayoutPanel
+            var toggleGrid = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 2,
                 RowCount = 3,
                 Margin = SPad(0, 2, 0, 0)
-            };
+            });
             toggleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             toggleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             toggleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1673,15 +1784,15 @@ namespace KeyKeyPreferences
             grpBasic.Controls.Add(basicGrid);
             stack.Controls.Add(grpBasic, 0, 1);
 
-            var grpKeys = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpKeys = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("快速鍵與反查", "快捷键与反查", "Shortcut Keys && Lookup"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 4, 10, 6),
                 Margin = SPad(2, 0, 2, 4)
-            };
-            var keyGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var keyGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             keyGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             keyGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -1770,14 +1881,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildCantoneseTab()
         {
-            var page = new Panel { AutoScroll = true, Padding = SPad(8, 4, 8, 8) };
-            var stack = new TableLayoutPanel
+            var page = SuspendBox(new Panel { AutoScroll = true, Padding = SPad(8, 4, 8, 8) });
+            var stack = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 3
-            };
+            });
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1793,15 +1904,15 @@ namespace KeyKeyPreferences
                 Margin = SPad(4, 2, 4, 8)
             }, 0, 0);
 
-            var grpScheme = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpScheme = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("拼音方案", "拼音方案", "Romanization"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(2, 0, 2, 10)
-            };
-            var schemeGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var schemeGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             schemeGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             schemeGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -1841,15 +1952,15 @@ namespace KeyKeyPreferences
             grpScheme.Controls.Add(schemeGrid);
             stack.Controls.Add(grpScheme, 0, 1);
 
-            var grpTyping = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpTyping = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("輸入行為", "输入行为", "Typing"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(2, 0, 2, 6)
-            };
-            var typingGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var typingGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             typingGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             typingGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -1901,14 +2012,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildPhoneticTab()
         {
-            var page = new Panel { AutoScroll = true, Padding = SPad(8, 4, 8, 8) };
-            var stack = new TableLayoutPanel
+            var page = SuspendBox(new Panel { AutoScroll = true, Padding = SPad(8, 4, 8, 8) });
+            var stack = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 3
-            };
+            });
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1924,15 +2035,15 @@ namespace KeyKeyPreferences
                 Margin = SPad(4, 2, 4, 8)
             }, 0, 0);
 
-            var grpLayout = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpLayout = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("鍵盤與選字", "键盘与选字", "Keyboard && Selection"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(2, 0, 2, 10)
-            };
-            var layoutGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var layoutGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             layoutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layoutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -1970,15 +2081,15 @@ namespace KeyKeyPreferences
             grpLayout.Controls.Add(layoutGrid);
             stack.Controls.Add(grpLayout, 0, 1);
 
-            var grpTyping = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpTyping = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("輸入行為", "输入行为", "Typing"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(2, 0, 2, 6)
-            };
-            var typingGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var typingGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             typingGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             typingGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -2009,14 +2120,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildCangjieSimplexTab()
         {
-            var page = new Panel { AutoScroll = true, Padding = SPad(8, 4, 8, 8) };
-            var stack = new TableLayoutPanel
+            var page = SuspendBox(new Panel { AutoScroll = true, Padding = SPad(8, 4, 8, 8) });
+            var stack = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 5
-            };
+            });
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2034,14 +2145,14 @@ namespace KeyKeyPreferences
                 Margin = SPad(4, 2, 4, 8)
             }, 0, 0);
 
-            var genBar = new TableLayoutPanel
+            var genBar = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 2,
                 RowCount = 1,
                 Margin = SPad(4, 0, 4, 8)
-            };
+            });
             genBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             genBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             genBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2060,15 +2171,15 @@ namespace KeyKeyPreferences
             AddRow(genBar, T("設定目標版本：", "设置目标版本：", "Configure Generation:"), _cmbCjGeneration);
             stack.Controls.Add(genBar, 0, 1);
 
-            _grpCj = new WinFormsDpiHelper.WidthAwareGroupBox
+            _grpCj = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("倉頡五代（香港）", "仓颉五代（香港）", "Cangjie 5 (HK)"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(2, 0, 2, 10)
-            };
-            var cjGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var cjGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             cjGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             cjGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -2150,15 +2261,15 @@ namespace KeyKeyPreferences
             _grpCj.Controls.Add(cjGrid);
             stack.Controls.Add(_grpCj, 0, 2);
 
-            _grpSimplex = new WinFormsDpiHelper.WidthAwareGroupBox
+            _grpSimplex = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("速成五代（香港）", "速成五代（香港）", "Quick 5 (HK)"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(2, 0, 2, 10)
-            };
-            var simGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var simGrid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             simGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             simGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -2233,15 +2344,15 @@ namespace KeyKeyPreferences
 
         private Panel BuildGenericTab()
         {
-            var page = new Panel();
+            var page = SuspendBox(new Panel());
 
-            var outer = new TableLayoutPanel
+            var outer = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
                 RowCount = 2,
                 Padding = SPad(12)
-            };
+            });
             outer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, WinFormsDpiHelper.ScaleF(248f, _dpiScale)));
             outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2260,13 +2371,13 @@ namespace KeyKeyPreferences
             outer.Controls.Add(header, 0, 0);
 
             // Left pane: module list + Import / Remove buttons
-            var leftPanel = new TableLayoutPanel
+            var leftPanel = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 2,
                 Margin = SPad(0, 0, 12, 0)
-            };
+            });
             leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2279,14 +2390,14 @@ namespace KeyKeyPreferences
             _lstGenericModules.SelectedIndexChanged += OnGenericModuleSelectedIndexChanged;
             leftPanel.Controls.Add(_lstGenericModules, 0, 0);
 
-            var leftButtons = new FlowLayoutPanel
+            var leftButtons = SuspendBox(new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 Margin = new Padding(0),
                 Padding = SPad(0, 6, 0, 0),
                 WrapContents = false
-            };
+            });
             _btnGenericImport = new Button
             {
                 Text = T("匯入 .cin...", "导入 .cin...", "Import .cin..."),
@@ -2311,19 +2422,19 @@ namespace KeyKeyPreferences
             outer.Controls.Add(leftPanel, 0, 1);
 
             // Right pane: per-module Generic settings matching Screenshot 2
-            var rightScroll = new Panel
+            var rightScroll = SuspendBox(new Panel
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
                 Margin = new Padding(0)
-            };
-            var rightPanel = new TableLayoutPanel
+            });
+            var rightPanel = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 5
-            };
+            });
             rightPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2354,20 +2465,20 @@ namespace KeyKeyPreferences
             rightPanel.Controls.Add(_lblGenericSubtitle, 0, 1);
 
             // Group 1: Basic
-            _grpGenBasic = new WinFormsDpiHelper.WidthAwareGroupBox
+            _grpGenBasic = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("一般設定", "基本设置", "Basic"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(0, 0, 0, 8)
-            };
-            var basicFlow = new FlowLayoutPanel
+            });
+            var basicFlow = SuspendBox(new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 WrapContents = false
-            };
+            });
             basicFlow.Controls.Add(new Label
             {
                 Text = T("字根組合最大長度：", "字根组合最大长度：", "Maximum radical length:"),
@@ -2388,21 +2499,21 @@ namespace KeyKeyPreferences
             rightPanel.Controls.Add(_grpGenBasic, 0, 2);
 
             // Group 2: When Typing
-            _grpGenTyping = new WinFormsDpiHelper.WidthAwareGroupBox
+            _grpGenTyping = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("打字功能", "打字功能", "When Typing"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(0, 0, 0, 8)
-            };
-            var typingLayout = new TableLayoutPanel
+            });
+            var typingLayout = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 6
-            };
+            });
             typingLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             typingLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             typingLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2481,20 +2592,20 @@ namespace KeyKeyPreferences
             rightPanel.Controls.Add(_grpGenTyping, 0, 3);
 
             // Group 3: Wildcard
-            _grpGenWildcard = new WinFormsDpiHelper.WidthAwareGroupBox
+            _grpGenWildcard = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("萬用字元", "万用字元", "Wildcard"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10)
-            };
-            var wcGrid = new TableLayoutPanel
+            });
+            var wcGrid = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 2,
                 RowCount = 2
-            };
+            });
             wcGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             wcGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -2556,14 +2667,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildAppearanceTab()
         {
-            var page = new Panel { AutoScroll = true, Padding = SPad(8, 2, 8, 4) };
-            var stack = new TableLayoutPanel
+            var page = SuspendBox(new Panel { AutoScroll = true, Padding = SPad(8, 2, 8, 4) });
+            var stack = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 3
-            };
+            });
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2579,15 +2690,15 @@ namespace KeyKeyPreferences
                 Margin = SPad(4, 1, 4, 4)
             }, 0, 0);
 
-            var grpStyle = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpStyle = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("候選字視窗與提示音", "候选字窗口与提示音", "Candidate Window && Alert Sound"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 4, 10, 6),
                 Margin = SPad(2, 0, 2, 6)
-            };
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 };
+            });
+            var grid = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2 });
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
@@ -2661,14 +2772,14 @@ namespace KeyKeyPreferences
             grpStyle.Controls.Add(grid);
             stack.Controls.Add(grpStyle, 0, 1);
 
-            var grpPreview = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpPreview = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("即時候選字視窗預覽", "实时候选字窗口预览", "Live Candidate Window Preview"),
                 Dock = DockStyle.Top,
                 Height = S(162),
                 Padding = SPad(10, 4, 10, 6),
                 Margin = SPad(2, 0, 2, 4)
-            };
+            });
             _previewPanel = new CandidatePreviewPanel
             {
                 Dock = DockStyle.Fill,
@@ -2695,14 +2806,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildPhrasesTab()
         {
-            var page = new Panel { Padding = SPad(8, 4, 8, 8) };
-            var layout = new TableLayoutPanel
+            var page = SuspendBox(new Panel { Padding = SPad(8, 4, 8, 8) });
+            var layout = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 5,
                 Padding = SPad(4)
-            };
+            });
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2720,25 +2831,25 @@ namespace KeyKeyPreferences
                 Margin = SPad(2, 2, 2, 8)
             }, 0, 0);
 
-            var topBar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = SPad(0, 0, 0, 6) };
+            var topBar = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = SPad(0, 0, 0, 6) });
             topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             topBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             topBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = SPad(0, 0, 0, 4) };
+            var searchRow = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = SPad(0, 0, 0, 4) });
             searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             searchRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             searchRow.Controls.Add(new Label { Text = T("搜尋：", "搜索：", "Filter:"), AutoSize = true, UseMnemonic = false, Anchor = AnchorStyles.Left, Margin = SPad(2, 4, 6, 2) }, 0, 0);
             _txtPhraseFilter = new TextBox { Dock = DockStyle.Fill, Margin = SPad(0, 2, 8, 2) };
-            _txtPhraseFilter.TextChanged += (s, e) => RefreshPhraseGrid();
+            _txtPhraseFilter.TextChanged += (s, e) => { if (_activeLayoutBatch != null) return; RefreshPhraseGrid(); };
             searchRow.Controls.Add(_txtPhraseFilter, 1, 0);
             _lblPhraseCount = new Label { AutoSize = true, UseMnemonic = false, Anchor = AnchorStyles.Left, ForeColor = Color.FromArgb(100, 116, 139), Margin = SPad(2, 4, 4, 2) };
             searchRow.Controls.Add(_lblPhraseCount, 2, 0);
             topBar.Controls.Add(searchRow, 0, 0);
 
-            var toolsFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0) };
+            var toolsFlow = SuspendBox(new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0) });
             var btnEdit = new Button { Text = T("編輯...", "编辑...", "Edit..."), AutoSize = true, MinimumSize = SSize(66, 28), Padding = SPad(5, 2, 5, 2) };
             var btnImport = new Button { Text = T("匯入...", "导入...", "Import..."), AutoSize = true, MinimumSize = SSize(68, 28), Padding = SPad(5, 2, 5, 2) };
             var btnExport = new Button { Text = T("匯出...", "导出...", "Export..."), AutoSize = true, MinimumSize = SSize(68, 28), Padding = SPad(5, 2, 5, 2) };
@@ -2835,22 +2946,22 @@ namespace KeyKeyPreferences
             EnableDoubleBuffering(_phraseGrid);
             layout.Controls.Add(_phraseGrid, 0, 3);
 
-            var grpAdd = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpAdd = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("新增詞彙", "新增词汇", "Add Phrase"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(8, 4, 8, 8),
                 Margin = SPad(0, 8, 0, 0)
-            };
-            var addBar = new TableLayoutPanel
+            });
+            var addBar = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 7,
                 RowCount = 1,
                 Margin = new Padding(0)
-            };
+            });
             addBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             addBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38f));
             addBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -2930,14 +3041,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildSnippetsTab()
         {
-            var page = new Panel { Padding = SPad(8, 4, 8, 8) };
-            var outer = new TableLayoutPanel
+            var page = SuspendBox(new Panel { Padding = SPad(8, 4, 8, 8) });
+            var outer = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
                 RowCount = 2,
                 Padding = SPad(4)
-            };
+            });
             outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
             outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
             outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2955,14 +3066,14 @@ namespace KeyKeyPreferences
             outer.SetColumnSpan(header, 2);
             outer.Controls.Add(header, 0, 0);
 
-            var grpCat = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpCat = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("分類", "分类", "Categories"),
                 Dock = DockStyle.Fill,
                 Padding = SPad(8, 6, 8, 8),
                 Margin = SPad(2, 0, 6, 2)
-            };
-            var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            });
+            var left = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 });
             left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2990,19 +3101,19 @@ namespace KeyKeyPreferences
             };
             left.Controls.Add(_chkSnippetButtonGrid, 0, 1);
 
-            var catBar = new TableLayoutPanel
+            var catBar = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 2,
                 Margin = new Padding(0)
-            };
+            });
             catBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             catBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             catBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             _txtNewSnippetCategory = new TextBox { Dock = DockStyle.Fill, Margin = SPad(0, 2, 0, 4) };
-            var catBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0) };
+            var catBtns = SuspendBox(new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0) });
             var btnAddCat = new Button { Text = T("新增", "新增", "Add"), AutoSize = true, MinimumSize = SSize(60, 28), Padding = SPad(6, 2, 6, 2), Margin = SPad(0, 0, 6, 0) };
             _btnSnippetRemCat = new Button { Text = T("刪除", "删除", "Remove"), AutoSize = true, MinimumSize = SSize(68, 28), Padding = SPad(6, 2, 6, 2), Margin = new Padding(0) };
             btnAddCat.Click += (s, e) => AddSnippetCategory();
@@ -3015,14 +3126,14 @@ namespace KeyKeyPreferences
             grpCat.Controls.Add(left);
             outer.Controls.Add(grpCat, 0, 1);
 
-            var grpItems = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpItems = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("項目", "项目", "Items"),
                 Dock = DockStyle.Fill,
                 Padding = SPad(8, 6, 8, 8),
                 Margin = SPad(6, 0, 2, 2)
-            };
-            var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            });
+            var right = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 });
             right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -3030,19 +3141,19 @@ namespace KeyKeyPreferences
             _lstSnippetItems = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false };
             right.Controls.Add(_lstSnippetItems, 0, 0);
 
-            var itemBar = new TableLayoutPanel
+            var itemBar = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 2,
                 Margin = new Padding(0)
-            };
+            });
             itemBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             itemBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             itemBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             _txtNewSnippetItem = new TextBox { Dock = DockStyle.Fill, Margin = SPad(0, 2, 0, 4) };
-            var itemBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0) };
+            var itemBtns = SuspendBox(new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0) });
             _btnSnippetAddItem = new Button { Text = T("新增", "新增", "Add"), AutoSize = true, MinimumSize = SSize(60, 28), Padding = SPad(6, 2, 6, 2), Margin = SPad(0, 0, 6, 0) };
             _btnSnippetDelItem = new Button { Text = T("刪除", "删除", "Delete"), AutoSize = true, MinimumSize = SSize(64, 28), Padding = SPad(6, 2, 6, 2), Margin = SPad(0, 0, 6, 0) };
             _btnSnippetUpItem = new Button { Text = T("上移", "上移", "Up"), AutoSize = true, MinimumSize = SSize(56, 28), Padding = SPad(6, 2, 6, 2), Margin = SPad(0, 0, 6, 0) };
@@ -3132,8 +3243,27 @@ namespace KeyKeyPreferences
             }
         }
 
+        private void EnsureBuiltInSnippetsLoaded()
+        {
+            if (!_builtInSnippetsLoaded)
+            {
+                _builtInSnippetsLoaded = true;
+                LoadBuiltInCannedCategories();
+            }
+        }
+
+        private void EnsureSnippetsPopulated()
+        {
+            if (!_builtInSnippetsLoaded || !_snippetsListPopulated)
+            {
+                PopulateSnippetsList(null);
+            }
+        }
+
         private void PopulateSnippetsList(string selectCategoryName = null)
         {
+            EnsureBuiltInSnippetsLoaded();
+            _snippetsListPopulated = true;
             _loadingSnippetPane = true;
             try
             {
@@ -3208,6 +3338,7 @@ namespace KeyKeyPreferences
 
         private void AddSnippetCategory()
         {
+            EnsureSnippetsPopulated();
             string name = (_txtNewSnippetCategory.Text ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(name))
                 name = T("自訂罐頭訊息", "自定义罐头讯息", "Custom Snippets");
@@ -3228,6 +3359,7 @@ namespace KeyKeyPreferences
 
         private void RemoveSelectedSnippetCategory()
         {
+            EnsureSnippetsPopulated();
             var cat = _lstSnippetCategories.SelectedItem as CannedCategoryEntry;
             if (cat == null || cat.IsBuiltIn) return;
             int idx = _userCannedCategories.IndexOf(cat);
@@ -3240,6 +3372,7 @@ namespace KeyKeyPreferences
 
         private void AddSnippetItem()
         {
+            EnsureSnippetsPopulated();
             string val = (_txtNewSnippetItem.Text ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(val)) return;
             var cat = _lstSnippetCategories.SelectedItem as CannedCategoryEntry;
@@ -3262,6 +3395,7 @@ namespace KeyKeyPreferences
 
         private void RemoveSelectedSnippetItem()
         {
+            EnsureSnippetsPopulated();
             var cat = _lstSnippetCategories.SelectedItem as CannedCategoryEntry;
             int idx = _lstSnippetItems.SelectedIndex;
             if (cat == null || cat.IsBuiltIn || idx < 0 || idx >= cat.Items.Count) return;
@@ -3273,6 +3407,7 @@ namespace KeyKeyPreferences
 
         private void MoveSelectedSnippetItem(int delta)
         {
+            EnsureSnippetsPopulated();
             var cat = _lstSnippetCategories.SelectedItem as CannedCategoryEntry;
             int idx = _lstSnippetItems.SelectedIndex;
             if (cat == null || cat.IsBuiltIn || idx < 0 || idx >= cat.Items.Count) return;
@@ -3740,14 +3875,14 @@ namespace KeyKeyPreferences
 
         private Panel BuildAboutTab()
         {
-            var page = new Panel { AutoScroll = true, Padding = SPad(12, 8, 12, 12) };
-            var stack = new TableLayoutPanel
+            var page = SuspendBox(new Panel { AutoScroll = true, Padding = SPad(12, 8, 12, 12) });
+            var stack = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
                 RowCount = 6
-            };
+            });
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -3756,20 +3891,20 @@ namespace KeyKeyPreferences
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var hero = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = SPad(0, 0, 0, 10) };
+            var hero = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = SPad(0, 0, 0, 10) });
             hero.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             hero.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             hero.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            _aboutEmblem = RenderKeyKeyEmblemBitmap(Math.Max(48, S(64)));
-            _picAboutEmblem = new PictureBox { Image = _aboutEmblem, Size = SSize(64, 64), SizeMode = PictureBoxSizeMode.Zoom, Margin = SPad(0, 0, 14, 0) };
-            var heroText = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
+            _aboutEmblem = null;
+            _picAboutEmblem = new PictureBox { Size = SSize(64, 64), SizeMode = PictureBoxSizeMode.Zoom, Margin = SPad(0, 0, 14, 0) };
+            var heroText = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) });
             heroText.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.6",
+                Text = "KeyKey  1.0.7",
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -3827,15 +3962,15 @@ namespace KeyKeyPreferences
             hero.Controls.Add(heroText, 1, 0);
             stack.Controls.Add(hero, 0, 0);
 
-            _grpUpdate = new WinFormsDpiHelper.WidthAwareGroupBox
+            _grpUpdate = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("版本更新", "版本更新", "Software Update"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 8),
                 Margin = SPad(0, 0, 0, 10)
-            };
-            var updLayout = new TableLayoutPanel
+            });
+            var updLayout = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
@@ -3843,7 +3978,7 @@ namespace KeyKeyPreferences
                 RowCount = 3,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
-            };
+            });
             updLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             updLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             updLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -3865,14 +4000,14 @@ namespace KeyKeyPreferences
                 Visible = false,
                 Margin = SPad(0, 0, 0, 6)
             };
-            var updBtnRow = new FlowLayoutPanel
+            var updBtnRow = SuspendBox(new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 WrapContents = true,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
-            };
+            });
             _btnCheckUpdate = new Button
             {
                 Text = T("檢查更新", "检查更新", "Check for Updates"),
@@ -3950,14 +4085,14 @@ namespace KeyKeyPreferences
                 Margin = SPad(0, 0, 0, 10)
             }, 0, 2);
 
-            var grpSandbox = new WinFormsDpiHelper.WidthAwareGroupBox
+            var grpSandbox = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
                 Text = T("即時試打測試區（按 Win + Space 切換至 KeyKey）", "实时试打测试区（按 Win + Space 切换至 KeyKey）", "Live Typing Sandbox (Press Win + Space to switch to KeyKey)"),
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(0, 0, 0, 10)
-            };
+            });
             _txtLiveSandbox = new TextBox
             {
                 Dock = DockStyle.Top,
@@ -3971,7 +4106,7 @@ namespace KeyKeyPreferences
             grpSandbox.Controls.Add(_txtLiveSandbox);
             stack.Controls.Add(grpSandbox, 0, 3);
 
-            var metaStack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3, Margin = SPad(0, 0, 0, 8) };
+            var metaStack = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3, Margin = SPad(0, 0, 0, 8) });
             metaStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             metaStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             metaStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -4010,7 +4145,7 @@ namespace KeyKeyPreferences
             metaStack.Controls.Add(lnkRelease, 0, 2);
             stack.Controls.Add(metaStack, 0, 4);
 
-            var actionRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false };
+            var actionRow = SuspendBox(new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false });
             var btnOpenDir = new Button { Text = T("開啟設定資料夾", "打开设置文件夹", "Open User Data Folder"), AutoSize = true, MinimumSize = SSize(140, 32), Padding = SPad(8, 2, 8, 2) };
             btnOpenDir.Click += (s, e) =>
             {
@@ -4656,10 +4791,13 @@ namespace KeyKeyPreferences
             {
                 SelectComboByKey(_cmbPrimaryIm, firstEnabledId);
             }
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbPrimaryIm, _dpiScale, 260, 440, Font);
+            if (_activeLayoutBatch == null)
+            {
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbPrimaryIm, _dpiScale, 260, 440, Font);
+            }
         }
 
-        private void PopulateReverseLookupItems(string desiredSelection)
+        private void PopulateReverseLookupItems(string desiredSelection, Graphics measureGraphics = null)
         {
             _cmbReverseLookup.Items.Clear();
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("", T("停用字根反查", "停用字根反查", "Disabled")));
@@ -4680,7 +4818,7 @@ namespace KeyKeyPreferences
                 _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>(revKey, revLabel));
             }
             SelectComboByKey(_cmbReverseLookup, desiredSelection ?? string.Empty);
-            WinFormsDpiHelper.FitComboBoxWidth(_cmbReverseLookup, _dpiScale, 260, 440, Font);
+            WinFormsDpiHelper.FitComboBoxWidth(_cmbReverseLookup, _dpiScale, 260, 440, Font, measureGraphics);
         }
 
         private void PopulateGenericTabList(string selectModuleId)
@@ -5005,8 +5143,16 @@ namespace KeyKeyPreferences
 
         private void PopulateControls()
         {
+            List<Control> localBatch = null;
+            if (_activeLayoutBatch == null)
+            {
+                localBatch = new List<Control>();
+                WinFormsDpiHelper.SuspendContainerTree(this, localBatch);
+            }
             _suppressDirty = true;
             try
+            {
+            using (Graphics measureG = Graphics.FromHwnd(IntPtr.Zero))
             {
             PopulateModuleManagementList();
             SelectComboByKey(_cmbPrimaryIm, _generalDoc.GetString("PrimaryInputMethod", PlistStore.DefaultPrimaryInputMethod));
@@ -5039,7 +5185,7 @@ namespace KeyKeyPreferences
                     break;
                 }
             }
-            PopulateReverseLookupItems(activeRev);
+            PopulateReverseLookupItems(activeRev, measureG);
             SelectComboByKey(_cmbUiLang, NormalizeUiLanguage(_generalDoc.GetString("UiLanguage", "zh-HK")));
             _chkAssociatedPhrase.Checked = aroundFilters.Contains("AssociatedPhrase");
             _chkBopomofoCorrection.Checked = aroundFilters.Contains("BopomofoCorrection");
@@ -5122,14 +5268,28 @@ namespace KeyKeyPreferences
             _chkPlayErrorSound.Checked = _generalDoc.GetBool("ShouldPlaySoundOnTypingError", true);
             if (_previewPanel != null) _previewPanel.Invalidate();
 
-            // Symbols & Snippets
-            LoadBuiltInCannedCategories();
-            PopulateSnippetsList(null);
-            FitAllComboBoxes();
+            // Symbols & Snippets (deferred until Snippets tab or snippet helper is accessed)
+            if (_builtInSnippetsLoaded)
+            {
+                LoadBuiltInCannedCategories();
+                PopulateSnippetsList(null);
+            }
+            FitAllComboBoxes(measureG);
+            }
             }
             finally
             {
                 _suppressDirty = false;
+                if (localBatch != null)
+                {
+                    WinFormsDpiHelper.ResumeSuspendedContainers(localBatch, false);
+                    PerformLayout();
+                    if (_activePage != null && !_activePage.IsDisposed) _activePage.PerformLayout();
+                    if (ReferenceEquals(_activePage, _tabPhrases) && _phraseGrid != null && !_phraseGrid.IsDisposed)
+                    {
+                        _phraseGrid.PerformLayout();
+                    }
+                }
             }
         }
 
@@ -5298,7 +5458,9 @@ namespace KeyKeyPreferences
                 : null;
             AbortAndDetachUpdateOperation();
 
-            SuspendLayout();
+            List<Control> prevBatch = _activeLayoutBatch;
+            _activeLayoutBatch = new List<Control>();
+            SuspendBox(this);
             try
             {
                 AcceptButton = null;
@@ -5337,6 +5499,10 @@ namespace KeyKeyPreferences
                 ResetFont();
                 WinFormsDpiHelper.DisposeFontList(retiredFonts);
                 _lang = newLang;
+                _phraseGridLoaded = false;
+                _builtInSnippetsLoaded = false;
+                _snippetsListPopulated = false;
+                _builtInCannedCategories.Clear();
                 InitializeUi(true);
                 PopulateControls();
                 if (_cmbCjGeneration != null && !string.IsNullOrEmpty(savedCjGen))
@@ -5372,7 +5538,6 @@ namespace KeyKeyPreferences
                 }
                 if (_txtNewSnippetCategory != null) _txtNewSnippetCategory.Text = savedNewSnipCat;
                 if (_txtNewSnippetItem != null) _txtNewSnippetItem.Text = savedNewSnipItem;
-                RefreshPhraseGrid();
                 if (!string.IsNullOrEmpty(savedGenericId))
                 {
                     PopulateGenericTabList(savedGenericId);
@@ -5385,7 +5550,17 @@ namespace KeyKeyPreferences
             }
             finally
             {
-                ResumeLayout(true);
+                WinFormsDpiHelper.ResumeSuspendedContainers(_activeLayoutBatch, false);
+                _activeLayoutBatch = prevBatch;
+            }
+            PerformLayout();
+            if (_activePage != null && !_activePage.IsDisposed)
+            {
+                _activePage.PerformLayout();
+            }
+            if (ReferenceEquals(_activePage, _tabPhrases) && _phraseGrid != null && !_phraseGrid.IsDisposed)
+            {
+                _phraseGrid.PerformLayout();
             }
         }
 
@@ -5571,35 +5746,46 @@ namespace KeyKeyPreferences
             return s.Replace(",", " ");
         }
 
+        private void EnsurePhraseGridLoaded()
+        {
+            if (!_phraseGridLoaded)
+            {
+                RefreshPhraseGrid();
+            }
+        }
+
         private void RefreshPhraseGrid()
         {
-            _phraseGrid.Rows.Clear();
-            if (_lblPhraseStatus != null)
-            {
-                _lblPhraseStatus.Visible = false;
-                _lblPhraseStatus.Text = string.Empty;
-            }
-            string filter = _txtPhraseFilter != null ? (_txtPhraseFilter.Text ?? string.Empty).Trim() : string.Empty;
-            int total = 0;
-            int shown = 0;
+            _phraseGridLoaded = true;
+            _phraseGrid.SuspendLayout();
             try
             {
-                int count = PhraseNative.KeyKeyPhrase_GetCount(_userPhraseDbPath);
-                if (count < 0)
+                _phraseGrid.Rows.Clear();
+                if (_lblPhraseStatus != null)
                 {
-                    throw new IOException("Unable to open user phrase database: " + _userPhraseDbPath);
+                    _lblPhraseStatus.Visible = false;
+                    _lblPhraseStatus.Text = string.Empty;
                 }
-                total = count;
-                var pBuf = new StringBuilder(256);
-                var rBuf = new StringBuilder(512);
-                for (int i = 0; i < count; ++i)
+                string filter = _txtPhraseFilter != null ? (_txtPhraseFilter.Text ?? string.Empty).Trim() : string.Empty;
+                int total = 0;
+                int shown = 0;
+                try
                 {
-                    pBuf.Clear();
-                    rBuf.Clear();
-                    if (PhraseNative.KeyKeyPhrase_GetRow(_userPhraseDbPath, i, pBuf, pBuf.Capacity, rBuf, rBuf.Capacity) != 0)
+                    KeyValuePair<string, string>[] allRows;
+                    int count = PhraseNative.TryGetAllPhrases(_userPhraseDbPath, out allRows);
+                    if (count < 0 || allRows == null)
                     {
-                        string phraseVal = pBuf.ToString();
-                        string readingVal = rBuf.ToString();
+                        throw new IOException("Unable to open user phrase database: " + _userPhraseDbPath);
+                    }
+                    total = count;
+                    int templateHeight = _phraseGrid.RowTemplate != null
+                        ? _phraseGrid.RowTemplate.Height
+                        : Math.Max(24, S(28));
+                    var builtRows = new List<DataGridViewRow>(allRows.Length);
+                    for (int i = 0; i < allRows.Length; ++i)
+                    {
+                        string phraseVal = allRows[i].Key ?? string.Empty;
+                        string readingVal = allRows[i].Value ?? string.Empty;
                         string displayReading = FormatHumanReading(readingVal);
                         if (!string.IsNullOrEmpty(filter) &&
                             phraseVal.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0 &&
@@ -5608,27 +5794,46 @@ namespace KeyKeyPreferences
                         {
                             continue;
                         }
-                        int rowIdx = _phraseGrid.Rows.Add(phraseVal, displayReading);
-                        _phraseGrid.Rows[rowIdx].Tag = new PhraseRowKey(phraseVal, readingVal);
-                        ++shown;
+                        DataGridViewRow row = _phraseGrid.RowTemplate != null
+                            ? (DataGridViewRow)_phraseGrid.RowTemplate.Clone()
+                            : new DataGridViewRow();
+                        row.CreateCells(_phraseGrid, phraseVal, displayReading);
+                        row.Height = templateHeight;
+                        row.Tag = new PhraseRowKey(phraseVal, readingVal);
+                        builtRows.Add(row);
+                    }
+                    if (builtRows.Count > 0)
+                    {
+                        _phraseGrid.Rows.AddRange(builtRows.ToArray());
+                    }
+                    shown = builtRows.Count;
+                }
+                catch (Exception ex)
+                {
+                    string errMsg = T("無法載入使用者詞庫：", "无法加载用户词库：", "Failed to load user phrase database: ") + ex.Message;
+                    Console.Error.WriteLine("[KeyKeyPreferences] " + errMsg);
+                    if (_lblPhraseStatus != null)
+                    {
+                        _lblPhraseStatus.Text = errMsg;
+                        _lblPhraseStatus.Visible = true;
                     }
                 }
-            }
-            catch (Exception ex)
-            {
-                string errMsg = T("無法載入使用者詞庫：", "无法加载用户词库：", "Failed to load user phrase database: ") + ex.Message;
-                Console.Error.WriteLine("[KeyKeyPreferences] " + errMsg);
-                if (_lblPhraseStatus != null)
+                if (_lblPhraseCount != null)
                 {
-                    _lblPhraseStatus.Text = errMsg;
-                    _lblPhraseStatus.Visible = true;
+                    _lblPhraseCount.Text = string.IsNullOrEmpty(filter)
+                        ? T("共 " + total + " 筆", "共 " + total + " 条", total + " phrases")
+                        : T(shown + " / " + total + " 筆", shown + " / " + total + " 条", shown + " / " + total);
                 }
             }
-            if (_lblPhraseCount != null)
+            finally
             {
-                _lblPhraseCount.Text = string.IsNullOrEmpty(filter)
-                    ? T("共 " + total + " 筆", "共 " + total + " 条", total + " phrases")
-                    : T(shown + " / " + total + " 筆", shown + " / " + total + " 条", shown + " / " + total);
+                bool layoutNow = (_activeLayoutBatch == null);
+                _phraseGrid.ResumeLayout(layoutNow);
+                if (layoutNow)
+                {
+                    _phraseGrid.PerformLayout();
+                    _phraseGrid.Invalidate();
+                }
             }
         }
 
@@ -6000,6 +6205,7 @@ namespace KeyKeyPreferences
             }
             AddUserPhrase();
             if (_phraseGrid.Rows.Count < 1) return false;
+            if (_phraseGrid.RowTemplate != null && _phraseGrid.Rows[0].Height != _phraseGrid.RowTemplate.Height) return false;
             int filteredMatch = SetPhraseFilterForTest("\u5514\u8A72");
             int filteredMiss = SetPhraseFilterForTest("no_such_phrase_xyz");
             SetPhraseFilterForTest(string.Empty);
@@ -6142,9 +6348,9 @@ namespace KeyKeyPreferences
                         bmp.Save(Path.Combine(outDir, names[i]), System.Drawing.Imaging.ImageFormat.Png);
                     }
                 }
-                // Also capture Tab 8 in Update Available state (v1.0.6) for visual audit of all 3 update buttons
+                // Also capture Tab 8 in Update Available state (v1.0.7) for visual audit of all 3 update buttons
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.7", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.7");
                 PerformLayout();
                 Application.DoEvents();
                 using (var bmp = new Bitmap(Width, Height))
@@ -6302,8 +6508,19 @@ namespace KeyKeyPreferences
             SelectComboByKey(_cmbReverseLookup, reverseLookupId ?? string.Empty);
         }
 
+        public bool IsPhraseGridLoadedForTest()
+        {
+            return _phraseGridLoaded;
+        }
+
+        public bool AreBuiltInSnippetsLoadedForTest()
+        {
+            return _builtInSnippetsLoaded;
+        }
+
         public void AddUserCannedSnippetForTest(string categoryName, bool isButtonList, string snippetText)
         {
+            EnsureBuiltInSnippetsLoaded();
             CannedCategoryEntry cat = null;
             for (int i = 0; i < _userCannedCategories.Count; ++i)
             {
@@ -6874,7 +7091,7 @@ namespace KeyKeyPreferences
             {
                 WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.7", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.7");
 
                 _updateDownloadOverrideForTest = (info, prog, ct) =>
                 {
@@ -6912,7 +7129,7 @@ namespace KeyKeyPreferences
                        tokenRegisteredAfterCancelCheck &&
                        !_updateBusy &&
                        _pendingUpdate != null &&
-                       string.Equals(_pendingUpdate.LatestVersion, "1.0.6", StringComparison.Ordinal) &&
+                       string.Equals(_pendingUpdate.LatestVersion, "1.0.7", StringComparison.Ordinal) &&
                        _btnInstallUpdate != null && _btnInstallUpdate.Visible && _btnInstallUpdate.Enabled &&
                        _btnCheckUpdate != null && _btnCheckUpdate.Enabled &&
                        _prgUpdate != null && !_prgUpdate.Visible;
@@ -6932,7 +7149,7 @@ namespace KeyKeyPreferences
             {
                 WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.7", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.7");
                 string missingExe = Path.Combine(Path.GetTempPath(), "keykey-missing-" + Guid.NewGuid().ToString("N") + ".exe");
 
                 _updateDownloadOverrideForTest = (info, prog, ct) => Task.FromResult(new VerifiedInstallerResult
@@ -7025,11 +7242,26 @@ namespace KeyKeyPreferences
                         this,
                         "PreferencesForm[" + _lang + "," + variantTag + ",tab=" + p + ",scale=" + scaleStr + "]",
                         _dpiScale);
+                    if (p == 5 && _phraseGrid != null && _phraseGrid.RowTemplate != null)
+                    {
+                        int expectedRowH = Math.Max(24, S(28));
+                        if (_phraseGrid.RowTemplate.Height != expectedRowH)
+                        {
+                            throw new Exception("Phrase grid RowTemplate.Height mismatch at Preferences[" + _lang + "," + variantTag + ",scale=" + scaleStr + "]: got " + _phraseGrid.RowTemplate.Height + ", expected " + expectedRowH);
+                        }
+                        for (int r = 0; r < _phraseGrid.Rows.Count; ++r)
+                        {
+                            if (!_phraseGrid.Rows[r].IsNewRow && _phraseGrid.Rows[r].Height != expectedRowH)
+                            {
+                                throw new Exception("Phrase grid row[" + r + "].Height mismatch at Preferences[" + _lang + "," + variantTag + ",scale=" + scaleStr + "]: got " + _phraseGrid.Rows[r].Height + ", expected " + expectedRowH);
+                            }
+                        }
+                    }
                 }
 
                 // Also verify Tab 8 (About) zero-clip layout when Update Available buttons + longer status text are active
                 SelectPage(_tabAbout);
-                SetSimulatedUpdateAvailableForTest("1.0.6", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.6");
+                SetSimulatedUpdateAvailableForTest("1.0.7", "https://github.com/keithligh/KeyKeyWin/releases/tag/v1.0.7");
                 PerformLayout();
                 Application.DoEvents();
                 WinFormsDpiHelper.VerifyNoClippedControls(
@@ -7039,8 +7271,20 @@ namespace KeyKeyPreferences
                 ResetUpdateUiForTest();
             };
 
+            bool seededLayoutPhrase = false;
+            const string layoutProbePhrase = "\u5514\u8A72\u6652";
+            const string layoutProbeReading = "\u7CB5:m,goi,saai";
             try
             {
+                if (PhraseNative.KeyKeyPhrase_GetCount(_userPhraseDbPath) == 0 &&
+                    PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, layoutProbePhrase, layoutProbeReading) != 0)
+                {
+                    seededLayoutPhrase = true;
+                    if (_phraseGridLoaded)
+                    {
+                        RefreshPhraseGrid();
+                    }
+                }
                 WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
                 string curVer = UpdateChecker.GetCurrentVersion();
                 if (string.IsNullOrEmpty(Text) || Text.IndexOf(curVer, StringComparison.Ordinal) < 0)
@@ -7093,6 +7337,15 @@ namespace KeyKeyPreferences
                         using (var gridBmp = new Bitmap(Math.Max(1, _phraseGrid.Width), Math.Max(1, _phraseGrid.Height)))
                         {
                             _phraseGrid.DrawToBitmap(gridBmp, new Rectangle(0, 0, gridBmp.Width, gridBmp.Height));
+                            int usedH = _phraseGrid.ColumnHeadersHeight + (_phraseGrid.Rows.Count * Math.Max(24, S(28)));
+                            if (gridBmp.Width > 16 && gridBmp.Height > usedH + 24)
+                            {
+                                Color bottomPx = gridBmp.GetPixel(gridBmp.Width / 2, gridBmp.Height - 6);
+                                if (bottomPx.R < 250 || bottomPx.G < 250 || bottomPx.B < 250)
+                                {
+                                    throw new Exception("Phrase grid bottom viewport unpainted after DPI rescale (RGB=" + bottomPx.R + "," + bottomPx.G + "," + bottomPx.B + ").");
+                                }
+                            }
                         }
                     }
 
@@ -7126,6 +7379,15 @@ namespace KeyKeyPreferences
                         using (var gridBmp = new Bitmap(Math.Max(1, _phraseGrid.Width), Math.Max(1, _phraseGrid.Height)))
                         {
                             _phraseGrid.DrawToBitmap(gridBmp, new Rectangle(0, 0, gridBmp.Width, gridBmp.Height));
+                            int usedH = _phraseGrid.ColumnHeadersHeight + (_phraseGrid.Rows.Count * Math.Max(24, S(28)));
+                            if (gridBmp.Width > 16 && gridBmp.Height > usedH + 24)
+                            {
+                                Color bottomPx = gridBmp.GetPixel(gridBmp.Width / 2, gridBmp.Height - 6);
+                                if (bottomPx.R < 250 || bottomPx.G < 250 || bottomPx.B < 250)
+                                {
+                                    throw new Exception("Phrase grid bottom viewport unpainted after DPI rescale (RGB=" + bottomPx.R + "," + bottomPx.G + "," + bottomPx.B + ").");
+                                }
+                            }
                         }
                     }
                 }
@@ -7205,6 +7467,14 @@ namespace KeyKeyPreferences
             }
             finally
             {
+                if (seededLayoutPhrase)
+                {
+                    PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, layoutProbePhrase, layoutProbeReading);
+                    if (_phraseGridLoaded)
+                    {
+                        RefreshPhraseGrid();
+                    }
+                }
                 Hide();
             }
         }

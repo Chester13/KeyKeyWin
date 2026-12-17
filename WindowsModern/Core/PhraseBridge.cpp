@@ -8,9 +8,11 @@
 #include "KeyKeyEngine.h"
 #include "KeyKeyRustFfi.h"
 
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <objbase.h>
 #include <string>
 
 using namespace KeyKeyWin;
@@ -85,6 +87,57 @@ int __stdcall KeyKeyPhrase_GetRow(const wchar_t* userDbPath,
     CopyWideString(KeyKeyEngineRuntime::Utf8ToWide(phraseUtf8), phraseOut, phraseCap);
     CopyWideString(KeyKeyEngineRuntime::Utf8ToWide(readingUtf8), readingOut, readingCap);
     return 1;
+}
+
+int __stdcall KeyKeyPhrase_GetAll(const wchar_t* userDbPath,
+                                  unsigned char** packedUtf8Out,
+                                  int* packedByteLenOut) {
+    if (packedUtf8Out) {
+        *packedUtf8Out = nullptr;
+    }
+    if (packedByteLenOut) {
+        *packedByteLenOut = 0;
+    }
+    if (!userDbPath || !*userDbPath || !packedUtf8Out || !packedByteLenOut) {
+        return -1;
+    }
+    std::string dbUtf8 = KeyKeyEngineRuntime::WideToUtf8(userDbPath);
+    KkBytes raw = kk_phrase_get_all(reinterpret_cast<const uint8_t*>(dbUtf8.data()), dbUtf8.size());
+    if (!raw.ptr || raw.len < 4) {
+        kk_bytes_free(raw);
+        return -1;
+    }
+    uint32_t count = 0;
+    std::memcpy(&count, raw.ptr, 4);
+    if (count > static_cast<uint32_t>(INT_MAX)) {
+        kk_bytes_free(raw);
+        return -1;
+    }
+    if (count == 0) {
+        kk_bytes_free(raw);
+        return 0;
+    }
+    const size_t payloadLen = raw.len - 4;
+    if (payloadLen == 0 || payloadLen > static_cast<size_t>(INT_MAX)) {
+        kk_bytes_free(raw);
+        return -1;
+    }
+    void* buf = CoTaskMemAlloc(payloadLen);
+    if (!buf) {
+        kk_bytes_free(raw);
+        return -1;
+    }
+    std::memcpy(buf, raw.ptr + 4, payloadLen);
+    kk_bytes_free(raw);
+    *packedUtf8Out = static_cast<unsigned char*>(buf);
+    *packedByteLenOut = static_cast<int>(payloadLen);
+    return static_cast<int>(count);
+}
+
+void __stdcall KeyKeyPhrase_FreeBuffer(void* buffer) {
+    if (buffer) {
+        CoTaskMemFree(buffer);
+    }
 }
 
 int __stdcall KeyKeyPhrase_GetReadingsForChar(const wchar_t* systemDbPath,

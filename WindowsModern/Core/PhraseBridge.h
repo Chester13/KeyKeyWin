@@ -23,6 +23,18 @@ int __stdcall KeyKeyPhrase_GetRow(const wchar_t* userDbPath,
                                   wchar_t* readingOut,
                                   int readingCap);
 
+// Fetches all user_unigrams rows in a single SQLite pass.
+// Returns row count (>= 0) on success, or -1 on error.
+// When count > 0, *packedUtf8Out receives a CoTaskMemAlloc buffer of *packedByteLenOut bytes
+// containing `count` pairs of little-endian [uint32_t phraseByteLen][phraseUtf8][uint32_t readingByteLen][readingUtf8],
+// which the caller must free with KeyKeyPhrase_FreeBuffer (or CoTaskMemFree).
+int __stdcall KeyKeyPhrase_GetAll(const wchar_t* userDbPath,
+                                  unsigned char** packedUtf8Out,
+                                  int* packedByteLenOut);
+
+// Frees a buffer allocated by KeyKeyPhrase_GetAll.
+void __stdcall KeyKeyPhrase_FreeBuffer(void* buffer);
+
 // Looks up candidate Bopomofo readings for a single Chinese character from KeyKey.db.
 // Writes pipe-separated readings (e.g. L"ㄏㄠˇ|ㄏㄠˋ") into readingsOut.
 int __stdcall KeyKeyPhrase_GetReadingsForChar(const wchar_t* systemDbPath,

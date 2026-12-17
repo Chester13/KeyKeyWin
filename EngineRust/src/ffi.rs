@@ -746,6 +746,25 @@ pub extern "C" fn kk_phrase_get_row(
 }
 
 #[no_mangle]
+pub extern "C" fn kk_phrase_get_all(db_ptr: *const u8, db_len: usize) -> KkBytes {
+    catch_unwind(AssertUnwindSafe(|| {
+        let p = PathBuf::from(unsafe { slice_to_str(db_ptr, db_len) });
+        if let Some(rows) = user_db::phrase_get_all(&p) {
+            let mut b = Vec::with_capacity(4 + rows.len().saturating_mul(32));
+            push_u32(&mut b, rows.len() as u32);
+            for (phrase, reading) in &rows {
+                push_str(&mut b, phrase);
+                push_str(&mut b, reading);
+            }
+            KkBytes::from_vec(b)
+        } else {
+            KkBytes::empty()
+        }
+    }))
+    .unwrap_or_else(|_| KkBytes::empty())
+}
+
+#[no_mangle]
 pub extern "C" fn kk_phrase_get_readings_for_char(
     sys_db_ptr: *const u8,
     sys_db_len: usize,

@@ -14,7 +14,6 @@
 
 #include <inputscope.h>
 #include <oleauto.h>
-#include <shellapi.h>
 
 #include <algorithm>
 #include <new>
@@ -84,25 +83,6 @@ std::wstring GetSiblingExePath(HINSTANCE hInst, const wchar_t* exeName) {
         return exeName;
     }
     return path.substr(0, pos + 1) + exeName;
-}
-
-HRESULT ShellExecuteStatusToHresult(INT_PTR code, DWORD lastError) {
-    if (code > 32) {
-        return S_OK;
-    }
-    if (lastError != ERROR_SUCCESS) {
-        return HRESULT_FROM_WIN32(lastError);
-    }
-    switch (code) {
-        case 0:
-        case SE_ERR_OOM:          return E_OUTOFMEMORY;
-        case ERROR_FILE_NOT_FOUND:return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-        case ERROR_PATH_NOT_FOUND:return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
-        case ERROR_BAD_FORMAT:    return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
-        case SE_ERR_ACCESSDENIED: return E_ACCESSDENIED;
-        case SE_ERR_SHARE:        return HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
-        default:                  return E_FAIL;
-    }
 }
 
 } // namespace
@@ -4424,6 +4404,10 @@ HRESULT KeyKeyTextService::launchPreferencesApp(const std::wstring& arguments) {
         }
     }
     std::wstring exePath = GetSiblingExePath(g_hInstance, L"KeyKeyPreferences.exe");
+    if (exePath.empty() || GetFileAttributesW(exePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        return HRESULT_FROM_WIN32(err != ERROR_SUCCESS ? err : ERROR_FILE_NOT_FOUND);
+    }
     std::wstring exeDir;
     size_t slashPos = exePath.find_last_of(L"\\/");
     if (slashPos != std::wstring::npos && slashPos > 0) {
@@ -4431,12 +4415,11 @@ HRESULT KeyKeyTextService::launchPreferencesApp(const std::wstring& arguments) {
             ? exePath.substr(0, 3)
             : exePath.substr(0, slashPos);
     }
-    SetLastError(ERROR_SUCCESS);
-    HINSTANCE hInst = ShellExecuteW(nullptr, L"open", exePath.c_str(),
-                                    arguments.empty() ? nullptr : arguments.c_str(),
-                                    exeDir.empty() ? nullptr : exeDir.c_str(),
-                                    SW_SHOWNORMAL);
-    return ShellExecuteStatusToHresult(reinterpret_cast<INT_PTR>(hInst), GetLastError());
+    DWORD launchErr = ERROR_SUCCESS;
+    if (LaunchOrActivateKeyKeyPreferences(exePath, arguments, exeDir, &launchErr)) {
+        return S_OK;
+    }
+    return HRESULT_FROM_WIN32(launchErr != ERROR_SUCCESS ? launchErr : ERROR_GEN_FAILURE);
 }
 
 } // namespace KeyKeyWin

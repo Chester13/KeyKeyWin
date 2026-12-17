@@ -885,7 +885,53 @@ namespace KeyKeyPreferences
             return Convert.ToString(item, CultureInfo.InvariantCulture) ?? string.Empty;
         }
 
-        public static void FitComboBoxWidth(ComboBox cmb, float scale, int minWidth96 = 120, int maxWidth96 = 440, Font referenceFont = null)
+        public static void SuspendContainerTree(Control root, List<Control> suspendedOut, Func<Control, bool> shouldSkipSubtree = null)
+        {
+            if (root == null || suspendedOut == null || root.IsDisposed)
+            {
+                return;
+            }
+            if (shouldSkipSubtree != null && shouldSkipSubtree(root))
+            {
+                return;
+            }
+            if (root is ContainerControl || root is Panel || root is GroupBox)
+            {
+                root.SuspendLayout();
+                suspendedOut.Add(root);
+            }
+            if (root.HasChildren)
+            {
+                for (int i = 0; i < root.Controls.Count; ++i)
+                {
+                    SuspendContainerTree(root.Controls[i], suspendedOut, shouldSkipSubtree);
+                }
+            }
+        }
+
+        public static void ResumeSuspendedContainers(List<Control> suspended, bool performLayoutOnRoot = false)
+        {
+            if (suspended == null || suspended.Count == 0)
+            {
+                return;
+            }
+            Control root = suspended[0];
+            for (int i = suspended.Count - 1; i >= 0; --i)
+            {
+                Control ctrl = suspended[i];
+                if (ctrl != null && !ctrl.IsDisposed)
+                {
+                    ctrl.ResumeLayout(false);
+                }
+            }
+            suspended.Clear();
+            if (performLayoutOnRoot && root != null && !root.IsDisposed)
+            {
+                root.PerformLayout();
+            }
+        }
+
+        public static void FitComboBoxWidth(ComboBox cmb, float scale, int minWidth96 = 120, int maxWidth96 = 440, Font referenceFont = null, Graphics measureGraphics = null)
         {
             if (cmb == null)
             {
@@ -893,8 +939,10 @@ namespace KeyKeyPreferences
             }
             Font f = referenceFont ?? cmb.Font ?? SystemFonts.MessageBoxFont;
             int maxTextW = 0;
-            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+            Graphics ownedGraphics = measureGraphics == null ? Graphics.FromHwnd(IntPtr.Zero) : null;
+            try
             {
+                Graphics g = measureGraphics ?? ownedGraphics;
                 for (int i = 0; i < cmb.Items.Count; ++i)
                 {
                     string text = GetComboItemDisplayText(cmb, cmb.Items[i]);
@@ -909,12 +957,27 @@ namespace KeyKeyPreferences
                     }
                 }
             }
+            finally
+            {
+                if (ownedGraphics != null)
+                {
+                    ownedGraphics.Dispose();
+                }
+            }
             int chromePad = Math.Max(SystemInformation.VerticalScrollBarWidth + Scale(16, scale), Scale(36, scale));
             int needed = maxTextW + chromePad;
             int minPx = Scale(minWidth96, scale);
             int maxPx = Math.Max(minPx, Scale(maxWidth96, scale));
-            cmb.DropDownWidth = Math.Max(minPx, needed);
-            cmb.Width = Math.Max(minPx, Math.Min(maxPx, needed));
+            int targetDropDownW = Math.Max(minPx, needed);
+            int targetW = Math.Max(minPx, Math.Min(maxPx, needed));
+            if (cmb.DropDownWidth != targetDropDownW)
+            {
+                cmb.DropDownWidth = targetDropDownW;
+            }
+            if (cmb.Width != targetW)
+            {
+                cmb.Width = targetW;
+            }
         }
 
         public static int MeasureWrappedCheckBoxHeight(string text, Font font, int totalControlWidth, float scale)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -19,6 +20,15 @@ namespace KeyKeyPreferences
             int phraseCap,
             StringBuilder readingOut,
             int readingCap);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)]
+        public static extern int KeyKeyPhrase_GetAll(
+            string userDbPath,
+            out IntPtr packedUtf8Out,
+            out int packedByteLenOut);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.StdCall)]
+        public static extern void KeyKeyPhrase_FreeBuffer(IntPtr buffer);
 
         [DllImport(DllName, CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Unicode)]
         public static extern int KeyKeyPhrase_GetReadingsForChar(
@@ -77,6 +87,69 @@ namespace KeyKeyPreferences
             string userDbPath,
             string phrase,
             string bpmfReading);
+
+        public static int TryGetAllPhrases(string userDbPath, out KeyValuePair<string, string>[] rows)
+        {
+            rows = null;
+            if (string.IsNullOrEmpty(userDbPath))
+            {
+                return -1;
+            }
+            IntPtr ptr = IntPtr.Zero;
+            int byteLen = 0;
+            try
+            {
+                int count = KeyKeyPhrase_GetAll(userDbPath, out ptr, out byteLen);
+                if (count < 0)
+                {
+                    return -1;
+                }
+                if (count == 0)
+                {
+                    rows = new KeyValuePair<string, string>[0];
+                    return 0;
+                }
+                if (ptr == IntPtr.Zero || byteLen <= 0)
+                {
+                    return -1;
+                }
+                byte[] buf = new byte[byteLen];
+                Marshal.Copy(ptr, buf, 0, byteLen);
+                var result = new KeyValuePair<string, string>[count];
+                int pos = 0;
+                for (int i = 0; i < count; ++i)
+                {
+                    if (buf.Length - pos < 4) return -1;
+                    uint pLen = (uint)(buf[pos] | (buf[pos + 1] << 8) | (buf[pos + 2] << 16) | (buf[pos + 3] << 24));
+                    pos += 4;
+                    if (pLen > (uint)(buf.Length - pos)) return -1;
+                    string phrase = pLen > 0 ? Encoding.UTF8.GetString(buf, pos, (int)pLen) : string.Empty;
+                    pos += (int)pLen;
+
+                    if (buf.Length - pos < 4) return -1;
+                    uint rLen = (uint)(buf[pos] | (buf[pos + 1] << 8) | (buf[pos + 2] << 16) | (buf[pos + 3] << 24));
+                    pos += 4;
+                    if (rLen > (uint)(buf.Length - pos)) return -1;
+                    string reading = rLen > 0 ? Encoding.UTF8.GetString(buf, pos, (int)rLen) : string.Empty;
+                    pos += (int)rLen;
+
+                    result[i] = new KeyValuePair<string, string>(phrase, reading);
+                }
+                if (pos != buf.Length)
+                {
+                    return -1;
+                }
+                rows = result;
+                return count;
+            }
+            finally
+            {
+                if (ptr != IntPtr.Zero)
+                {
+                    KeyKeyPhrase_FreeBuffer(ptr);
+                }
+            }
+        }
 
         public static string[] LookupReadingsForChar(string systemDbPath, string singleChar)
         {

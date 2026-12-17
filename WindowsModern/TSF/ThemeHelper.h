@@ -12,6 +12,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <algorithm>
+#include <cwchar>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -1119,5 +1120,248 @@ private:
     int m_dibW = 0;
     int m_dibH = 0;
 };
+
+constexpr const wchar_t* kPreferencesWindowPropTag = L"KeyKeyWin.Preferences.WindowTag";
+constexpr ULONG_PTR kPreferencesIpcMagic = 0x4B4B5052;
+constexpr ULONGLONG kPreferencesLaunchDebounceMs = 3500;
+
+inline std::string MapPreferencesArgsToIpcCommand(const std::wstring& arguments) {
+    if (arguments.empty()) {
+        return "OPEN:GENERAL";
+    }
+    if (_wcsicmp(arguments.c_str(), L"/phrases") == 0) {
+        return "OPEN:PHRASES";
+    }
+    if (_wcsicmp(arguments.c_str(), L"/generic") == 0) {
+        return "OPEN:GENERIC";
+    }
+    if (_wcsicmp(arguments.c_str(), L"/snippets") == 0) {
+        return "OPEN:SNIPPETS";
+    }
+    if (_wcsicmp(arguments.c_str(), L"/update") == 0) {
+        return "OPEN:UPDATE";
+    }
+    return std::string();
+}
+
+inline bool TryActivateExistingKeyKeyPreferences(const std::string& ipcCommand) {
+    if (ipcCommand.empty()) {
+        return false;
+    }
+    DWORD selfSessionId = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &selfSessionId)) {
+        return false;
+    }
+    struct EnumCtx {
+        DWORD selfSessionId;
+        HWND found;
+        DWORD foundPid;
+    };
+    EnumCtx ctx = { selfSessionId, nullptr, 0 };
+    EnumWindows(
+        [](HWND hwnd, LPARAM lParam) -> BOOL {
+            if (GetPropW(hwnd, kPreferencesWindowPropTag) != reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(1))) {
+                return TRUE;
+            }
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid == 0) {
+                return TRUE;
+            }
+            DWORD targetSessionId = 0;
+            auto* c = reinterpret_cast<EnumCtx*>(lParam);
+            if (!ProcessIdToSessionId(pid, &targetSessionId) || targetSessionId != c->selfSessionId) {
+                return TRUE;
+            }
+            c->found = hwnd;
+            c->foundPid = pid;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&ctx));
+    if (!ctx.found) {
+        return false;
+    }
+
+    AllowSetForegroundWindow(ctx.foundPid);
+    COPYDATASTRUCT cds = {};
+    cds.dwData = kPreferencesIpcMagic;
+    cds.cbData = static_cast<DWORD>(ipcCommand.size());
+    cds.lpData = const_cast<char*>(ipcCommand.data());
+    DWORD_PTR ack = 0;
+    LRESULT sent = SendMessageTimeoutW(
+        ctx.found,
+        WM_COPYDATA,
+        0,
+        reinterpret_cast<LPARAM>(&cds),
+        SMTO_ABORTIFHUNG,
+        1000,
+        &ack);
+    if (sent == 0 || ack == 0) {
+        return false;
+    }
+    if (IsIconic(ctx.found)) {
+        ShowWindow(ctx.found, SW_RESTORE);
+    }
+    SetForegroundWindow(ctx.found);
+    return true;
+}
+
+// Trivial POD debounce state + SRWLOCK_INIT: zero leaked HANDLEs and zero
+// C++ heap destructors during COM DLL unload (DLL_PROCESS_DETACH).
+struct PendingPrefLaunchState {
+    SRWLOCK lock;
+    DWORD pid;
+    FILETIME creationTime;
+    ULONGLONG tickMs;
+    wchar_t args[64];
+};
+
+inline PendingPrefLaunchState& GetPendingPrefLaunchState() {
+    static PendingPrefLaunchState s_state = { SRWLOCK_INIT, 0, { 0, 0 }, 0, {} };
+    return s_state;
+}
+
+inline void ResetPendingPreferencesLaunchForTest() {
+    PendingPrefLaunchState& st = GetPendingPrefLaunchState();
+    AcquireSRWLockExclusive(&st.lock);
+    st.pid = 0;
+    st.creationTime.dwLowDateTime = 0;
+    st.creationTime.dwHighDateTime = 0;
+    st.tickMs = 0;
+    st.args[0] = L'\0';
+    ReleaseSRWLockExclusive(&st.lock);
+}
+
+inline void RecordPendingPreferencesLaunch(DWORD pid,
+                                           FILETIME creationTime,
+                                           ULONGLONG tickMs,
+                                           const std::wstring& arguments) {
+    if (pid == 0 || arguments.size() >= 64) {
+        return;
+    }
+    PendingPrefLaunchState& st = GetPendingPrefLaunchState();
+    AcquireSRWLockExclusive(&st.lock);
+    st.pid = pid;
+    st.creationTime = creationTime;
+    st.tickMs = tickMs;
+    std::wmemcpy(st.args, arguments.c_str(), arguments.size() + 1);
+    ReleaseSRWLockExclusive(&st.lock);
+}
+
+inline bool ShouldDebouncePendingPreferencesLaunch(const std::wstring& arguments,
+                                                   ULONGLONG nowMs,
+                                                   DWORD* outAlivePid = nullptr) {
+    if (outAlivePid) {
+        *outAlivePid = 0;
+    }
+    if (arguments.size() >= 64) {
+        return false;
+    }
+    PendingPrefLaunchState& st = GetPendingPrefLaunchState();
+    DWORD candidatePid = 0;
+    FILETIME candidateCreateFt = {};
+    AcquireSRWLockExclusive(&st.lock);
+    if (st.pid != 0 &&
+        nowMs >= st.tickMs &&
+        (nowMs - st.tickMs) < kPreferencesLaunchDebounceMs &&
+        _wcsicmp(st.args, arguments.c_str()) == 0) {
+        candidatePid = st.pid;
+        candidateCreateFt = st.creationTime;
+    }
+    ReleaseSRWLockExclusive(&st.lock);
+    if (candidatePid == 0) {
+        return false;
+    }
+
+    HANDLE hProc = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, candidatePid);
+    bool stillStarting = false;
+    if (hProc) {
+        FILETIME cFt = {}, eFt = {}, kFt = {}, uFt = {};
+        if (GetProcessTimes(hProc, &cFt, &eFt, &kFt, &uFt) &&
+            cFt.dwLowDateTime == candidateCreateFt.dwLowDateTime &&
+            cFt.dwHighDateTime == candidateCreateFt.dwHighDateTime &&
+            WaitForSingleObject(hProc, 0) == WAIT_TIMEOUT) {
+            stillStarting = true;
+        }
+        CloseHandle(hProc);
+    }
+    if (stillStarting) {
+        if (outAlivePid) {
+            *outAlivePid = candidatePid;
+        }
+        return true;
+    }
+    AcquireSRWLockExclusive(&st.lock);
+    if (st.pid == candidatePid &&
+        st.creationTime.dwLowDateTime == candidateCreateFt.dwLowDateTime &&
+        st.creationTime.dwHighDateTime == candidateCreateFt.dwHighDateTime) {
+        st.pid = 0;
+    }
+    ReleaseSRWLockExclusive(&st.lock);
+    return false;
+}
+
+inline bool LaunchOrActivateKeyKeyPreferences(const std::wstring& exePath,
+                                              const std::wstring& arguments,
+                                              const std::wstring& workDir,
+                                              DWORD* outLastError = nullptr) {
+    if (outLastError) {
+        *outLastError = ERROR_SUCCESS;
+    }
+    const std::string ipcCmd = MapPreferencesArgsToIpcCommand(arguments);
+    if (!ipcCmd.empty() && TryActivateExistingKeyKeyPreferences(ipcCmd)) {
+        return true;
+    }
+
+    DWORD alivePid = 0;
+    if (ShouldDebouncePendingPreferencesLaunch(arguments, GetTickCount64(), &alivePid)) {
+        if (alivePid != 0) {
+            AllowSetForegroundWindow(alivePid);
+        }
+        return true;
+    }
+
+    std::wstring cmdLine = L"\"" + exePath + L"\"";
+    if (!arguments.empty()) {
+        cmdLine.push_back(L' ');
+        cmdLine += arguments;
+    }
+    std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
+    cmdBuf.push_back(L'\0');
+
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_FORCEONFEEDBACK | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_SHOWNORMAL;
+    PROCESS_INFORMATION pi = {};
+
+    SetLastError(ERROR_SUCCESS);
+    BOOL ok = CreateProcessW(
+        exePath.c_str(),
+        cmdBuf.data(),
+        nullptr,
+        nullptr,
+        FALSE,
+        0,
+        nullptr,
+        workDir.empty() ? nullptr : workDir.c_str(),
+        &si,
+        &pi);
+    if (!ok) {
+        if (outLastError) {
+            *outLastError = GetLastError();
+        }
+        return false;
+    }
+
+    AllowSetForegroundWindow(pi.dwProcessId);
+    FILETIME createFt = {}, exitFt = {}, kernelFt = {}, userFt = {};
+    if (GetProcessTimes(pi.hProcess, &createFt, &exitFt, &kernelFt, &userFt)) {
+        RecordPendingPreferencesLaunch(pi.dwProcessId, createFt, GetTickCount64(), arguments);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
 
 } // namespace KeyKeyWin

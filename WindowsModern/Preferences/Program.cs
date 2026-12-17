@@ -14,9 +14,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.6.0")]
-[assembly: AssemblyFileVersion("1.0.6.0")]
-[assembly: AssemblyInformationalVersion("1.0.6-win11-2026")]
+[assembly: AssemblyVersion("1.0.7.0")]
+[assembly: AssemblyFileVersion("1.0.7.0")]
+[assembly: AssemblyInformationalVersion("1.0.7-win11-2026")]
 
 namespace KeyKeyPreferences
 {
@@ -319,6 +319,34 @@ namespace KeyKeyPreferences
 
                 string systemDb = PlistStore.ResolveSystemDbPath();
                 string userDb = Path.Combine(isolatedDir, "OVIMMandarinPackage", "SmartMandarinUserData.db");
+
+                // 0. Measure cold PreferencesForm construction + handle creation and verify lazy Tab 5/6 loading.
+                var coldSw = Stopwatch.StartNew();
+                using (var coldForm = new PreferencesForm(isolatedDir, systemDb, false))
+                {
+                    try
+                    {
+                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(coldForm);
+                        coldSw.Stop();
+                        Console.WriteLine("[SelfTest] PreferencesForm cold construction: " + coldSw.ElapsedMilliseconds + " ms");
+                        if (coldSw.ElapsedMilliseconds >= 4000)
+                            throw new Exception("PreferencesForm cold construction exceeded 4000 ms CI ceiling: " + coldSw.ElapsedMilliseconds + " ms");
+                        if (coldForm.IsPhraseGridLoadedForTest())
+                            throw new Exception("Phrases tab should remain lazy (unloaded) on initial General tab open.");
+                        if (coldForm.AreBuiltInSnippetsLoadedForTest())
+                            throw new Exception("Snippets built-in categories should remain lazy (unloaded) on initial General tab open.");
+                        if (!coldForm.SelectPageByIndexForTest(5) || !coldForm.IsPhraseGridLoadedForTest())
+                            throw new Exception("Selecting Phrases tab did not lazily load the user phrase grid.");
+                        if (coldForm.AreBuiltInSnippetsLoadedForTest())
+                            throw new Exception("Selecting Phrases tab should not eagerly load Snippets built-in categories.");
+                        if (!coldForm.SelectPageByIndexForTest(6) || !coldForm.AreBuiltInSnippetsLoadedForTest())
+                            throw new Exception("Selecting Snippets tab did not lazily load built-in categories.");
+                    }
+                    finally
+                    {
+                        coldForm.Hide();
+                    }
+                }
 
                 // 1. Verify Hong Kong primary, legacy zh-TW normalization, zh-CN, and en locales round-trip cleanly.
                 string[] locales = new[] { "zh-HK", "zh-TW", "zh-CN", "en" };

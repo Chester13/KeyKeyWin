@@ -13,6 +13,8 @@
 #include <sddl.h>
 
 #include <atomic>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -3348,6 +3350,81 @@ int main(int argc, char* argv[]) {
             Expect(KeyKeyPhrase_GetRow(b22Db.c_str(), 0, fullBuf, 4, readBuf, 64) != 0 &&
                        std::wstring(fullBuf) == plane2Phrase,
                    "Section 29f: CopyWideString(cap=4) preserves complete Plane-2 surrogate pair 搭𨋢");
+
+            // Section 29g: Bulk O(N) KeyKeyPhrase_GetAll / KeyKeyPhrase_FreeBuffer parity & error handling
+            unsigned char* bulkPtr = nullptr;
+            int bulkLen = 0;
+            Expect(KeyKeyPhrase_GetAll(nullptr, &bulkPtr, &bulkLen) == -1 && bulkPtr == nullptr && bulkLen == 0,
+                   "Section 29g: KeyKeyPhrase_GetAll rejects null path with -1");
+            Expect(KeyKeyPhrase_GetAll(L"", &bulkPtr, &bulkLen) == -1 && bulkPtr == nullptr && bulkLen == 0,
+                   "Section 29g: KeyKeyPhrase_GetAll rejects empty path with -1");
+
+            std::filesystem::path missingBulkDb = tempUser / "bulk_missing.db";
+            Expect(KeyKeyPhrase_GetAll(missingBulkDb.c_str(), &bulkPtr, &bulkLen) == 0 && bulkPtr == nullptr && bulkLen == 0,
+                   "Section 29g: KeyKeyPhrase_GetAll returns 0 for missing DB");
+
+            std::filesystem::path emptyBulkDb = tempUser / "bulk_empty.db";
+            {
+                sqlite3* rawDb = nullptr;
+                int rc = sqlite3_open_v2(KeyKeyEngineRuntime::WideToUtf8(emptyBulkDb.wstring()).c_str(),
+                                         &rawDb, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+                Expect(rc == SQLITE_OK && rawDb != nullptr, "Section 29g: Created empty SQLite DB fixture");
+                if (rawDb) sqlite3_close(rawDb);
+            }
+            Expect(KeyKeyPhrase_GetAll(emptyBulkDb.c_str(), &bulkPtr, &bulkLen) == 0 && bulkPtr == nullptr && bulkLen == 0,
+                   "Section 29g: KeyKeyPhrase_GetAll returns 0 for empty DB without user_unigrams table");
+
+            std::filesystem::path bulkDb = tempUser / "bulk_multi.db";
+            Expect(KeyKeyPhrase_AddOrUpdate(bulkDb.c_str(), L"\u771F\u4FC2", L"\u7CB5:zan,hai") != 0 &&
+                       KeyKeyPhrase_AddOrUpdate(bulkDb.c_str(), L"\u4F60\u597D", L"\u310B\u3127\u02C7,\u310F\u3120\u02C7") != 0 &&
+                       KeyKeyPhrase_AddOrUpdate(bulkDb.c_str(), plane2Phrase.c_str(), L"\u7CB5:daap,lip") != 0,
+                   "Section 29g: Seeded Cantonese, Bopomofo, and Plane-2 HKSCS rows");
+            int expectedCount = KeyKeyPhrase_GetCount(bulkDb.c_str());
+            int bulkCount = KeyKeyPhrase_GetAll(bulkDb.c_str(), &bulkPtr, &bulkLen);
+            bool bulkMatched = (bulkCount == expectedCount && bulkCount == 3 && bulkPtr != nullptr && bulkLen > 0);
+            if (bulkMatched) {
+                size_t pos = 0;
+                const size_t totalBytes = static_cast<size_t>(bulkLen);
+                for (int i = 0; i < bulkCount; ++i) {
+                    if (totalBytes - pos < 4) { bulkMatched = false; break; }
+                    uint32_t pLen = 0;
+                    std::memcpy(&pLen, bulkPtr + pos, 4);
+                    pos += 4;
+                    if (pLen > totalBytes - pos) { bulkMatched = false; break; }
+                    std::wstring gotPhrase = KeyKeyEngineRuntime::Utf8ToWide(
+                        std::string(reinterpret_cast<const char*>(bulkPtr + pos), pLen));
+                    pos += pLen;
+                    if (totalBytes - pos < 4) { bulkMatched = false; break; }
+                    uint32_t rLen = 0;
+                    std::memcpy(&rLen, bulkPtr + pos, 4);
+                    pos += 4;
+                    if (rLen > totalBytes - pos) { bulkMatched = false; break; }
+                    std::wstring gotReading = KeyKeyEngineRuntime::Utf8ToWide(
+                        std::string(reinterpret_cast<const char*>(bulkPtr + pos), rLen));
+                    pos += rLen;
+
+                    wchar_t expP[64] = {};
+                    wchar_t expR[128] = {};
+                    if (KeyKeyPhrase_GetRow(bulkDb.c_str(), i, expP, 64, expR, 128) != 1 ||
+                        gotPhrase != expP || gotReading != expR) {
+                        bulkMatched = false;
+                        break;
+                    }
+                }
+                if (pos != totalBytes) bulkMatched = false;
+            }
+            KeyKeyPhrase_FreeBuffer(bulkPtr);
+            bulkPtr = nullptr;
+            Expect(bulkMatched,
+                   "Section 29g: KeyKeyPhrase_GetAll matches KeyKeyPhrase_GetCount/GetRow 1-to-1 including Plane-2 surrogate pair");
+
+            std::filesystem::path corruptBulkDb = tempUser / "bulk_corrupt.db";
+            {
+                std::ofstream cf(corruptBulkDb, std::ios::binary);
+                cf << "not a sqlite file at all";
+            }
+            Expect(KeyKeyPhrase_GetAll(corruptBulkDb.c_str(), &bulkPtr, &bulkLen) == -1 && bulkPtr == nullptr && bulkLen == 0,
+                   "Section 29g: KeyKeyPhrase_GetAll returns -1 for corrupt DB");
         }
 
         SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", nullptr);

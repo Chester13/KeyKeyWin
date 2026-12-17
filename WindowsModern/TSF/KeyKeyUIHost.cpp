@@ -492,7 +492,7 @@ private:
     }
 
     bool launchWhitelistedPreferences(UiHostPrefTarget target) {
-        // Never allow ShellExecuteW from High-IL or above (prevents UIPI escalation via WM_COPYDATA).
+        // Never allow launching Preferences from High-IL or above (prevents UIPI escalation via WM_COPYDATA).
         if (IsCurrentProcessHighOrAboveIntegrity()) {
             return false;
         }
@@ -519,14 +519,8 @@ private:
         if (slash != std::wstring::npos && slash > 0) {
             workDir = prefPath.substr(0, slash);
         }
-        HINSTANCE res = ShellExecuteW(
-            nullptr,
-            L"open",
-            prefPath.c_str(),
-            (args && *args) ? args : nullptr,
-            workDir.empty() ? nullptr : workDir.c_str(),
-            SW_SHOWNORMAL);
-        return reinterpret_cast<INT_PTR>(res) > 32;
+        std::wstring argStr = (args && *args) ? std::wstring(args) : std::wstring();
+        return LaunchOrActivateKeyKeyPreferences(prefPath, argStr, workDir);
     }
 
     void bindActiveClient(HWND senderHwnd, DWORD senderPid) {
