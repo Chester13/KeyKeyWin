@@ -782,6 +782,125 @@ namespace KeyKeyInstaller
             return null;
         }
 
+        internal static List<string> DetectAppsHoldingStaleKeyKeyRuntime(string installDir)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string activeRt = null;
+            try
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey k = baseKey.OpenSubKey(UninstallRegPath, false))
+                {
+                    if (k != null)
+                    {
+                        activeRt = k.GetValue("ActiveRuntimeDir") as string;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            string normActive = "";
+            if (!string.IsNullOrWhiteSpace(activeRt))
+            {
+                try { normActive = Path.GetFullPath(activeRt).TrimEnd('\\', '/') + "\\"; }
+                catch { normActive = ""; }
+            }
+            if (string.IsNullOrEmpty(normActive))
+            {
+                return new List<string>();
+            }
+            string normInstall = "";
+            if (!string.IsNullOrWhiteSpace(installDir))
+            {
+                try { normInstall = Path.GetFullPath(installDir).TrimEnd('\\', '/') + "\\"; }
+                catch { normInstall = ""; }
+            }
+
+            int selfPid = 0;
+            try { selfPid = Process.GetCurrentProcess().Id; } catch { }
+            var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "KeyKeySetup", "KeyKeyUninstall", "KeyKeyUIHost", "KeyKeyPreferences", "Idle", "System"
+            };
+
+            Process[] procs = null;
+            try { procs = Process.GetProcesses(); } catch { return new List<string>(); }
+            foreach (Process proc in procs)
+            {
+                try
+                {
+                    using (proc)
+                    {
+                        if (proc.Id == selfPid) continue;
+                        string pname = proc.ProcessName;
+                        if (string.IsNullOrWhiteSpace(pname) || ignored.Contains(pname) || found.Contains(pname))
+                        {
+                            continue;
+                        }
+                        ProcessModuleCollection mods = proc.Modules;
+                        foreach (ProcessModule mod in mods)
+                        {
+                            try
+                            {
+                                string modPath = mod.FileName;
+                                if (string.IsNullOrEmpty(modPath)) continue;
+                                string leaf = Path.GetFileName(modPath);
+                                bool isTsfDll = string.Equals(leaf, "KeyKeyTSF64.dll", StringComparison.OrdinalIgnoreCase) ||
+                                                string.Equals(leaf, "KeyKeyTSF32.dll", StringComparison.OrdinalIgnoreCase) ||
+                                                (!string.IsNullOrEmpty(normInstall) &&
+                                                 modPath.StartsWith(normInstall, StringComparison.OrdinalIgnoreCase) &&
+                                                 leaf.IndexOf("KeyKeyTSF", StringComparison.OrdinalIgnoreCase) >= 0);
+                                if (!isTsfDll) continue;
+                                string fullMod = Path.GetFullPath(modPath);
+                                if (string.IsNullOrEmpty(normActive) ||
+                                    !fullMod.StartsWith(normActive, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    found.Add(pname);
+                                    break;
+                                }
+                            }
+                            catch
+                            {
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            var list = new List<string>(found);
+            list.Sort(StringComparer.OrdinalIgnoreCase);
+            return list;
+        }
+
+        internal static string FormatStaleAppsSummary(IList<string> apps, string lang)
+        {
+            if (apps == null || apps.Count == 0)
+            {
+                return "";
+            }
+            int showCount = Math.Min(5, apps.Count);
+            var shown = new string[showCount];
+            for (int i = 0; i < showCount; ++i)
+            {
+                shown[i] = apps[i];
+            }
+            string summary = string.Join(", ", shown);
+            if (apps.Count > 5)
+            {
+                if (lang == "en")
+                    summary += " (+" + (apps.Count - 5) + " more)";
+                else if (lang == "zh-CN")
+                    summary += " 等共 " + apps.Count + " 个程序";
+                else
+                    summary += " 等共 " + apps.Count + " 個程式";
+            }
+            return summary;
+        }
+
         internal static void StartInstalledUiHostIfNonAdmin(string fallbackInstallDir)
         {
             if (IsAdministrator())
@@ -1857,6 +1976,7 @@ namespace KeyKeyInstaller
             private string _preservedPrimaryIm;
             private string _preservedCantoScheme;
             private string _preservedThemeMode;
+            private List<string> _staleLoadedApps;
 
             private Icon _appIcon;
             private Bitmap _heroEmblem;
@@ -2695,9 +2815,9 @@ namespace KeyKeyInstaller
 
                 _lblProgressMsg.Text = (_isExistingInstall || _wasUpgrade)
                     ? T(
-                        "正在升級 KeyKey 並熱更新輸入法引擎，請於系統提示按「是」...",
-                        "正在升级 KeyKey 并热更新输入法引擎，请在系统提示按“是”...",
-                        "Upgrading KeyKey and hot-swapping the IME engine (please approve the Windows prompt)...")
+                        "正在升級 KeyKey 輸入法引擎，請於系統提示按「是」...",
+                        "正在升级 KeyKey 输入法引擎，请在系统提示按“是”...",
+                        "Upgrading KeyKey IME engine (please approve the Windows prompt)...")
                     : T(
                         "正在安裝 KeyKey，請於系統提示按「是」...",
                         "正在安装 KeyKey，请在系统提示按“是”...",
@@ -2710,6 +2830,14 @@ namespace KeyKeyInstaller
                     "重要提示：本版本安裝／升級後需要重新啟動 Windows，以確保所有系統視窗與應用程式載入新版 KeyKeyWin 引擎並正常運作。",
                     "重要提示：本版本安装／升级后需要重新启动 Windows，以确保所有系统窗口与应用程序加载新版 KeyKeyWin 引擎并正常运作。",
                     "Important: Please reboot Windows after installing or upgrading so every app loads the new KeyKeyWin engine and operates properly.");
+                if (_staleLoadedApps != null && _staleLoadedApps.Count > 0)
+                {
+                    string appList = FormatStaleAppsSummary(_staleLoadedApps, _lang);
+                    _lblRebootNotice.Text += T(
+                        "\n目前仍載入舊版 KeyKey DLL 的開啟中程式：" + appList + "（請關閉重開上述程式或重新啟動 Windows 才會套用新版；新開啟的程式如記事本可立即使用新版）。",
+                        "\n当前仍加载旧版 KeyKey DLL 的已打开程序：" + appList + "（请关闭重开上述程序或重新启动 Windows 才会应用新版；新打开的程序如记事本可立即使用新版）。",
+                        "\nStill holding the previous KeyKey DLL: " + appList + " (close and reopen those apps or reboot Windows to load the new engine; newly launched apps such as a fresh Notepad use it immediately).");
+                }
                 _lblFinishGuide.Text = T(
                     "快速上手：\n" +
                     "• 重新啟動電腦後按 Win + Space 切換至「KeyKey」，工作列會顯示輸入模式圖示（粵／鬆／速／倉／筆／注）\n" +
@@ -2942,6 +3070,32 @@ namespace KeyKeyInstaller
                             "SetupWizardForm[" + _lang + "," + tag + ",step=" + upgStep + "-upgrade,scale=" + scaleStr + "]",
                             _scale);
                     }
+                    // Verify Step 3 Finish Upgrade with 10 stale-DLL apps (5 shown + overflow suffix, no clipping at 1.0x..2.0x)
+                    if (!string.IsNullOrEmpty(FormatStaleAppsSummary(null, _lang)) ||
+                        FormatStaleAppsSummary(new[] { "a", "b", "c", "d", "e" }, _lang).IndexOf("+", StringComparison.Ordinal) >= 0)
+                    {
+                        throw new Exception("FormatStaleAppsSummary formatting regression at lang=" + _lang);
+                    }
+                    _staleLoadedApps = new List<string>
+                    {
+                        "Antigravity", "ChatGPT", "chrome", "conhost", "Docker Desktop",
+                        "explorer", "FilmoraTray", "msedgewebview2", "msrdc", "ProtonVPN.Client"
+                    };
+                    ApplyLocalization();
+                    string expectedOverflow = T("等共 10 個程式", "等共 10 个程序", "(+5 more)");
+                    if (_lblRebootNotice.Text.IndexOf(expectedOverflow, StringComparison.Ordinal) < 0)
+                    {
+                        throw new Exception("SetupWizardForm stale-apps notice missing overflow marker '" + expectedOverflow + "' at lang=" + _lang);
+                    }
+                    ShowStep(3);
+                    PerformLayout();
+                    Application.DoEvents();
+                    WinFormsDpiHelper.VerifyNoClippedControls(
+                        this,
+                        "SetupWizardForm[" + _lang + "," + tag + ",step=3-stale-apps,scale=" + scaleStr + "]",
+                        _scale);
+                    _staleLoadedApps = null;
+
                     // Verify Same-version Reinstall mode on Step 0 and Step 1 (Customize Settings -> Reinstall Now)
                     _installedVersion = ReleaseVersion;
                     ApplyLocalization();
@@ -2969,6 +3123,11 @@ namespace KeyKeyInstaller
 
                 try
                 {
+                    var probeEmpty = DetectAppsHoldingStaleKeyKeyRuntime("");
+                    if (probeEmpty == null)
+                    {
+                        throw new Exception("DetectAppsHoldingStaleKeyKeyRuntime returned null.");
+                    }
                     WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
                     verifySteps("init");
 
@@ -3003,6 +3162,7 @@ namespace KeyKeyInstaller
                 }
                 finally
                 {
+                    _staleLoadedApps = null;
                     Hide();
                 }
             }
@@ -3096,6 +3256,7 @@ namespace KeyKeyInstaller
                 string userCfgDir = !string.IsNullOrWhiteSpace(_callerAppData) ? Path.Combine(_callerAppData, "KeyKey") : null;
 
                 string errDetail = "";
+                List<string> detectedStaleApps = null;
                 int rc = await Task.Run(() =>
                 {
                     string procSid = "";
@@ -3152,6 +3313,7 @@ namespace KeyKeyInstaller
                         }
                         StartInstalledUiHostIfNonAdmin(_installDir);
                     }
+                    detectedStaleApps = DetectAppsHoldingStaleKeyKeyRuntime(_installDir);
                     return 0;
                 });
 
@@ -3173,6 +3335,7 @@ namespace KeyKeyInstaller
                     return;
                 }
 
+                _staleLoadedApps = detectedStaleApps;
                 CompletedSuccessfully = true;
                 ApplyLocalization();
                 ShowStep(3);

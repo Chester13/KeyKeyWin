@@ -7812,6 +7812,50 @@ int main(int argc, char* argv[]) {
                wireOut.candidates == wireIn.candidates && wireOut.highlightedIndex == 1,
                "Section 22: UiHostProtocol v2 round-trips CandidateWindowData.headerText cleanly");
 
+        // Backward compatibility: legacy v1 UpdateCandidate payload (no trailing headerText, followed by
+        // RECT caretRect + bool useInputBufAnchor as parsed at KeyKeyUIHost.cpp:577) succeeds with empty
+        // headerText; unsupported versions 0 and 3 are rejected.
+        CandidateWindowData wireV1In = wireIn;
+        wireV1In.headerText.clear();
+        UiHostWireWriter writerV1Base(UiHostCommand::UpdateCandidate);
+        writerV1Base.writeCandidateData(wireV1In);
+        const size_t candEndV2 = writerV1Base.bytes().size();
+        const RECT rcV1In = {100, 200, 120, 224};
+        writerV1Base.writeRect(rcV1In);
+        writerV1Base.writeBool(true);
+        std::vector<uint8_t> v1Bytes = writerV1Base.bytes();
+        Expect(candEndV2 > 16 && v1Bytes.size() == candEndV2 + sizeof(RECT) + 1,
+               "Section 22: v1 base payload has expected length");
+        if (candEndV2 > 16 && v1Bytes.size() == candEndV2 + sizeof(RECT) + 1) {
+            uint32_t v1Ver = 1u;
+            std::memcpy(v1Bytes.data() + 4, &v1Ver, sizeof(v1Ver));
+            // Strip v2 trailing empty headerText length right before RECT + bool tail
+            v1Bytes.erase(v1Bytes.begin() + static_cast<std::ptrdiff_t>(candEndV2 - sizeof(uint32_t)),
+                          v1Bytes.begin() + static_cast<std::ptrdiff_t>(candEndV2));
+            UiHostWireReader readerV1(v1Bytes.data(), v1Bytes.size());
+            UiHostCommand cmdV1 = UiHostCommand::HideAll;
+            CandidateWindowData wireV1Out;
+            wireV1Out.headerText = L"stale";
+            RECT rcV1Out = {};
+            bool useBufV1Out = false;
+            Expect(readerV1.readHeader(cmdV1) && cmdV1 == UiHostCommand::UpdateCandidate &&
+                   readerV1.readCandidateData(wireV1Out) && wireV1Out.headerText.empty() &&
+                   wireV1Out.candidates == wireV1In.candidates && wireV1Out.highlightedIndex == 1 &&
+                   readerV1.readRect(rcV1Out) && rcV1Out.left == 100 && rcV1Out.top == 200 &&
+                   rcV1Out.right == 120 && rcV1Out.bottom == 224 &&
+                   readerV1.readBool(useBufV1Out) && useBufV1Out,
+                   "Section 22: UiHostProtocol v1 UpdateCandidate payload (with trailing RECT+bool) accepted with headerText cleared");
+
+            for (uint32_t badVer : {0u, 3u}) {
+                std::vector<uint8_t> badBytes = v1Bytes;
+                std::memcpy(badBytes.data() + 4, &badVer, sizeof(badVer));
+                UiHostWireReader badReader(badBytes.data(), badBytes.size());
+                UiHostCommand badCmd = UiHostCommand::HideAll;
+                Expect(!badReader.readHeader(badCmd),
+                       "Section 22: UiHostProtocol rejects unsupported version " + std::to_string(badVer));
+            }
+        }
+
         IWICImagingFactory* wic = nullptr;
         ID2D1Factory* d2d = nullptr;
         HRESULT hrWic = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,

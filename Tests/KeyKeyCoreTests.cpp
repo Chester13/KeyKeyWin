@@ -3816,6 +3816,77 @@ int main(int argc, char* argv[]) {
             Expect(rNoh.composingText != L"\u5357\u6FB3\u9109" &&
                    (rNoh.candidates.empty() || rNoh.candidates[0] != L"\u5357\u6FB3\u9109"),
                    "Section 32: Phonetic `noh` is not hijacked by @CA: 南澳鄉");
+
+            // Default Yale scheme (fuzzy=true, abbrev=true) parity for all quoted cross-habit/abbrev/prefix cases
+            writeCantoScheme("Yale", true, true);
+            grRt.checkAndReloadConfigIfNeeded(true);
+            for (const std::string& syl : {"cong", "caang"}) {
+                KeyKeyStepResult r = typeKeys(syl);
+                Expect(countCodePoints(r.composingText) == 1 && r.composingText != L"\u932F\u8AA4",
+                       "Section 32: Yale fuzzy+abbrev `" + syl + "` stays 1-character");
+            }
+            KeyKeyStepResult rYaleCoNg = typeKeys("co'ng");
+            Expect(rYaleCoNg.composingText == L"\u932F\u8AA4" || hasInTop(rYaleCoNg.candidates, L"\u932F\u8AA4", 5),
+                   "Section 32: Yale explicit `co'ng` surfaces 錯誤");
+            for (const std::string& abbr : {"jhy", "zhj"}) {
+                KeyKeyStepResult rAb = typeKeys(abbr);
+                Expect(rAb.composingText == L"\u5F35\u5B78\u53CB",
+                       "Section 32: Yale abbrev `" + abbr + "` decodes to 張學友");
+            }
+            for (const std::string& hk : {"hoengg", "heungg"}) {
+                KeyKeyStepResult rHk = typeKeys(hk);
+                Expect(rHk.composingText == L"\u9999\u6E2F" || hasInTop(rHk.candidates, L"\u9999\u6E2F", 10),
+                       "Section 32: Yale trailing-prefix `" + hk + "` surfaces 香港 on Page 1");
+            }
+            KeyKeyStepResult rYaleNeih = typeKeys("neih");
+            Expect(rYaleNeih.composingText == L"\u4F60" &&
+                   !rYaleNeih.candidates.empty() && rYaleNeih.candidates[0] == L"\u4F60" &&
+                   hasInTop(rYaleNeih.candidates, L"\u4F60\u597D", 10),
+                   "Section 32: Yale `neih` keeps #1 你 and surfaces 你好 on Page 1");
+
+            // Progressive end-of-buffer pin + continue typing (`keiheunggong` -> pick 奇 -> type `yan` -> `奇香港人`)
+            KeyKeyStepResult rKhg = typeKeys("keiheunggong");
+            int keiKhgPos = -1;
+            for (size_t i = 0; i < rKhg.candidates.size(); ++i) {
+                if (rKhg.candidates[i] == L"\u5947") { keiKhgPos = static_cast<int>(i); break; }
+            }
+            Expect(keiKhgPos >= 0, "Section 32: `奇` appears on Page 1 for `keiheunggong`");
+            if (keiKhgPos >= 0) {
+                s32->handleOVKey(static_cast<uint32_t>('1' + keiKhgPos), 0);
+                KeyKeyStepResult rCont;
+                for (char ch : std::string("yan")) {
+                    rCont = s32->handleOVKey(static_cast<uint32_t>(ch), 0);
+                }
+                Expect(rCont.composingText == L"\u5947\u9999\u6E2F\u4EBA",
+                       "Section 32: Typing `yan` after end-of-buffer pin of `奇` appends to `奇香港人`");
+            }
+            // Verify Keith's saved plist (MoveCursorAfterSelection=false + UseSpaceAsFirstCandidateSelectionKey=false) on keimo
+            {
+                std::ofstream ofs(grUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+                ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    << "<plist version=\"1.0\"><dict>\n"
+                    << "  <key>RomanizationScheme</key><string>Yale</string>\n"
+                    << "  <key>FuzzyLazySounds</key><string>true</string>\n"
+                    << "  <key>EnableInitialAbbreviations</key><string>true</string>\n"
+                    << "  <key>MoveCursorAfterSelection</key><string>false</string>\n"
+                    << "  <key>UseSpaceAsFirstCandidateSelectionKey</key><string>false</string>\n"
+                    << "</dict></plist>\n";
+            }
+            grRt.checkAndReloadConfigIfNeeded(true);
+            KeyKeyStepResult rKm = typeKeys("keimo");
+            int kmKeiPos = -1;
+            for (size_t i = 0; i < rKm.candidates.size(); ++i) {
+                if (rKm.candidates[i] == L"\u5947") { kmKeiPos = static_cast<int>(i); break; }
+            }
+            Expect(kmKeiPos >= 0, "Section 32: Keith plist `keimo` shows `奇` on Page 1");
+            if (kmKeiPos >= 0) {
+                KeyKeyStepResult rKmPin = s32->handleOVKey(static_cast<uint32_t>('1' + kmKeiPos), 0);
+                Expect(rKmPin.candidateHeader == L"\u5947 mo" && hasInTop(rKmPin.candidates, L"\u9EBC", 10),
+                       "Section 32: Keith plist `MoveCursorAfterSelection=false` advances to `奇 mo` with `麼` on Page 1");
+                KeyKeyStepResult rKmSp = s32->handleOVKey(OVKeyCode::Space, 0);
+                Expect(rKmSp.committedText.empty() && rKmSp.candidateVisible && rKmSp.currentPage == 1,
+                       "Section 32: Keith plist `UseSpaceAsFirstCandidateSelectionKey=false` pages on Space");
+            }
         }
 
         // FFI candidateHeader (`kei mo` -> `奇 mo`) and default Space commit

@@ -644,6 +644,12 @@ namespace KeyKeyWinNative
                         {
                             try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0C04, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
                             try { profMgr.DeactivateProfile(TfProfileTypeInputProcessor, 0x0404, ref clsid, ref guidProfile, IntPtr.Zero, TfIppmfForSession); } catch { }
+                        }
+                        DismissAllKeyKeyPopupWindows(0);
+                        WakeSessionGuiThreadsForHotSwap();
+                        Thread.Sleep(80);
+                        lock (s_tipMutationGate)
+                        {
                             try { profMgr.ReleaseInputProcessor(ref clsid, TfRipFlagFreeUnusedLibraries); } catch { }
                         }
                         try { CoFreeUnusedLibrariesEx(0, 0); } catch { }
@@ -773,6 +779,8 @@ namespace KeyKeyWinNative
                         }
 
                         DismissAllKeyKeyPopupWindows(0);
+                        WakeSessionGuiThreadsForHotSwap();
+                        Thread.Sleep(80);
                         WakeSessionGuiThreadsForHotSwap();
 
                         if (profMgr != null)

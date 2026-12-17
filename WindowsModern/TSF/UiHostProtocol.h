@@ -267,9 +267,10 @@ public:
         if (!readU32(magic) || !readU32(version) || !readU32(rawCmd)) {
             return false;
         }
-        if (magic != kUiHostProtocolMagic || version != kUiHostProtocolVersion) {
+        if (magic != kUiHostProtocolMagic || (version != 1u && version != kUiHostProtocolVersion)) {
             return false;
         }
+        m_version = version;
         outCmd = static_cast<UiHostCommand>(rawCmd);
         return true;
     }
@@ -350,8 +351,15 @@ public:
             !readBool(out.horizontal) || !readI32(fontPt) || !readI32(maxWork) ||
             !readString(out.themeMode) || !readBool(out.inControl) ||
             !readString(out.highlightColor) || !readString(out.backgroundColor) ||
-            !readString(out.textColor) || !readWString(out.headerText)) {
+            !readString(out.textColor)) {
             return false;
+        }
+        if (m_version >= 2u) {
+            if (!readWString(out.headerText)) {
+                return false;
+            }
+        } else {
+            out.headerText.clear();
         }
         out.highlightedIndex = hi;
         out.currentPage = curPage;
@@ -459,6 +467,7 @@ private:
     const uint8_t* m_ptr = nullptr;
     size_t m_len = 0;
     size_t m_pos = 0;
+    uint32_t m_version = kUiHostProtocolVersion;
 };
 
 } // namespace KeyKeyWin
