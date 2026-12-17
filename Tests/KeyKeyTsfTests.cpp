@@ -23,6 +23,7 @@
 #include "../WindowsModern/TSF/UiHostClient.h"
 
 #include <aclapi.h>
+#include <dwmapi.h>
 #include <msctf.h>
 #include <ctffunc.h>
 #include <inputscope.h>
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1771,6 +1773,41 @@ bool CaptureWindowOpaqueRatio(HWND hwnd, COLORREF forbiddenBg, double& outNonZer
     return true;
 }
 
+bool CaptureWindowOpaqueRatioSettled(HWND hwnd,
+                                     COLORREF forbiddenBg,
+                                     double minNonZero,
+                                     double minNonBg,
+                                     DWORD timeoutMs,
+                                     double& outNonZeroRatio,
+                                     double& outNonBgRatio,
+                                     int& outAttempts) {
+    outNonZeroRatio = 0.0;
+    outNonBgRatio = 0.0;
+    outAttempts = 0;
+    const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(timeoutMs);
+    for (;;) {
+        MSG msg = {};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        (void)DwmFlush();
+        double nonZero = 0.0;
+        double nonBg = 0.0;
+        const bool ok = CaptureWindowOpaqueRatio(hwnd, forbiddenBg, nonZero, nonBg);
+        outNonZeroRatio = nonZero;
+        outNonBgRatio = nonBg;
+        ++outAttempts;
+        if (ok && nonZero >= minNonZero && nonBg >= minNonBg) {
+            return true;
+        }
+        if (GetTickCount64() >= deadline) {
+            return false;
+        }
+        Sleep(50);
+    }
+}
+
 bool CaptureWindowPrintClientOpaque(HWND hwnd,
                                     COLORREF sentinelBg,
                                     double& outNonZeroRatio,
@@ -1892,8 +1929,9 @@ int RunLpacD2DChild(int anchorX, int anchorY) {
             if (cloaked == 0) {
                 double pwNonZero = 0.0;
                 double pwNonBg = 0.0;
-                if (!CaptureWindowOpaqueRatio(cw.hwnd(), RGB(0, 103, 192), pwNonZero, pwNonBg) ||
-                    pwNonZero < 0.90 || pwNonBg < 0.90) {
+                int pwAttempts = 0;
+                if (!CaptureWindowOpaqueRatioSettled(cw.hwnd(), RGB(0, 103, 192), 0.90, 0.90, 2000,
+                                                     pwNonZero, pwNonBg, pwAttempts)) {
                     exitCode = 15;
                 }
             } else if (!IsPopupRestrictedOrSelfCloaked(cw.hwnd())) {
@@ -6378,11 +6416,20 @@ int main(int argc, char* argv[]) {
                                     const DWORD hostCloak = GetWindowCloakedStateSafe(hostCandHwnd);
                                     double hostNonZero = 0.0;
                                     double hostNonBg = 0.0;
-                                    bool capOk = CaptureWindowOpaqueRatio(hostCandHwnd, RGB(0, 103, 192), hostNonZero, hostNonBg);
+                                    int hostAttempts = 0;
+                                    bool capOk = CaptureWindowOpaqueRatioSettled(hostCandHwnd, RGB(0, 103, 192), 0.90, 0.90, 2000,
+                                                                                 hostNonZero, hostNonBg, hostAttempts);
+                                    char hostDiag[128] = {};
+                                    std::snprintf(hostDiag, sizeof(hostDiag),
+                                                  " [band=%lu cloak=%lu nonZero=%.3f nonBg=%.3f attempts=%d]",
+                                                  static_cast<unsigned long>(hostBand),
+                                                  static_cast<unsigned long>(hostCloak),
+                                                  hostNonZero, hostNonBg, hostAttempts);
                                     Expect((hostBand == 0 || hostBand == kZbidDesktop) &&
                                                hostCloak == 0 &&
                                                capOk && hostNonZero >= 0.90 && hostNonBg >= 0.90,
-                                           "Section 18e-2: KeyKeyUIHost CandidateWindow is Band=1 (ZBID_DESKTOP), uncloaked (DWMWA_CLOAKED=0), and renders >90% opaque non-blue pixels");
+                                           std::string("Section 18e-2: KeyKeyUIHost CandidateWindow is Band=1 (ZBID_DESKTOP), uncloaked (DWMWA_CLOAKED=0), and renders >90% opaque non-blue pixels") +
+                                               hostDiag);
 
                                     // Click center of row 1 ("李") on KeyKeyUIHost's CandidateWindow and verify callback reaches LPAC child
                                     RECT cRc = {};
