@@ -3,7 +3,7 @@
 //! Single Source of Truth for:
 //! - Cantonese romanization parsers: Cantonese Yale (default, with native low-register `-h`
 //!   and optional numeric tones `1–6`), LSHK Jyutping, Sidney Lau / HK Habitual, and EduHK / ILE.
-//! - Hong Kong lazy-sound fuzzy mergers (`n/l`, `ng/∅`, `gw/g`, `kw/k`, `-n/-ng`, `-t/-k`).
+//! - Hong Kong lazy-sound fuzzy mergers (`n/l`, `ng/∅`, `m/ng`, `gw/g`, `kw/k`, `-n/-ng`, `-t/-k`).
 //! - 2–4 syllable initial abbreviations ("簡拼", e.g., `mgs -> 唔該晒`, `gdw -> 廣東話`,
 //!   `jhy` / `zhj -> 張學友`).
 //! - Yale diacritic & ASCII formatters for offline reverse lookup and `OneKey` `` `y ``.
@@ -33,6 +33,10 @@ const PHRASE_LENGTH_BONUS_PER_EXTRA_SLOT: f32 = 0.35;
 const ABBREV_SCORE_OFFSET: f32 = -1.20;
 const FUZZY_SINGLE_PENALTY: f32 = -0.20;
 const FUZZY_DOUBLE_PENALTY: f32 = -0.35;
+const FUZZY_NASAL_PENALTY: f32 = -0.25;
+const CROSS_HABIT_FALLBACK_PENALTY: f32 = -0.35;
+const UNSEPARATED_SYLLABLE_SPLIT_PENALTY: f32 = -4.50;
+const TRAILING_PREFIX_PHRASE_PENALTY: f32 = -0.85;
 const USER_OVERRIDE_BONUS: f32 = 6.5;
 const PINNED_BONUS: f32 = 25.0;
 
@@ -720,11 +724,19 @@ pub fn split_jyutping_init_final(base: &str) -> (&str, &str) {
 }
 
 /// Expands a canonical Jyutping base with Hong Kong lazy-sound fuzzy mergers:
-/// `n/l`, `ng/∅`, `gw/g`, `kw/k`, `-n/-ng`, `-t/-k`.
+/// `n/l`, `ng/∅`, `m/ng`, `gw/g`, `kw/k`, `-n/-ng`, `-t/-k`.
 /// Exact base always carries penalty `0.0`; fuzzy variants carry negative penalties so exact wins.
 pub fn expand_fuzzy_jyutping_bases(base: &str, fuzzy: bool) -> Vec<(String, f32)> {
     let mut out = vec![(base.to_string(), 0.0f32)];
-    if !fuzzy || base == "m" || base == "ng" {
+    if !fuzzy {
+        return out;
+    }
+    if base == "m" {
+        out.push(("ng".to_string(), FUZZY_NASAL_PENALTY));
+        return out;
+    }
+    if base == "ng" {
+        out.push(("m".to_string(), FUZZY_NASAL_PENALTY));
         return out;
     }
     let (init, fin) = split_jyutping_init_final(base);
@@ -1413,6 +1425,9 @@ struct SylEdge {
     base: String,
     tone: ToneFilter,
     fuzzy_penalty: f32,
+    /// `true` only when produced by `expand_fuzzy_jyutping_bases` lazy-sound mutation;
+    /// `false` for exact scheme parses and colloquial/cross-habit romanization fallbacks.
+    is_fuzzy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1543,6 +1558,150 @@ impl SmartCantoneseComposer {
             match entry {
                 CantoneseEntry::Phonetic(run) => out.push_str(run),
                 CantoneseEntry::Literal { raw_text, .. } => out.push_str(raw_text),
+            }
+        }
+        out
+    }
+
+    /// Returns `true` when `self.cursor` sits at the exact progressive-selection frontier
+    /// immediately after a contiguous pinned/literal prefix (ending on a real pinned non-literal
+    /// segment, with no straddling segment and no pinned non-literal segment at/after `cursor`).
+    pub fn is_at_progressive_pin_frontier(&self) -> bool {
+        self.cursor > 0
+            && self.cursor < self.total_slots
+            && self
+                .segments
+                .iter()
+                .any(|s| s.end_slot == self.cursor && !s.is_literal && self.is_segment_pinned(s))
+            && self
+                .segments
+                .iter()
+                .filter(|s| s.start_slot < self.cursor)
+                .all(|s| s.end_slot <= self.cursor && (s.is_literal || self.is_segment_pinned(s)))
+            && self
+                .segments
+                .iter()
+                .filter(|s| s.start_slot >= self.cursor)
+                .all(|s| s.is_literal || !self.is_segment_pinned(s))
+    }
+
+    /// Formats a Google Cantonese Input / Rime Weasel-style segmented romanization preedit
+    /// header (pinned Chinese segments + space-segmented raw romanization for unpinned slots,
+    /// preserving explicit apostrophes and marking an interior cursor with `|`).
+    pub fn formatted_preedit(&self) -> String {
+        if self.is_empty() || self.segments.is_empty() {
+            return String::new();
+        }
+        let mut out = String::new();
+        let show_cursor = self.is_cursor_before_end() && !self.is_at_progressive_pin_frontier();
+        let mut cursor_inserted = false;
+        let mut prev_was_ascii = false;
+        let mut prev_was_pinned_cjk = false;
+        let mut prev_entry_raw_end: Option<(usize, usize)> = None;
+
+        let push_cursor_if = |slot: usize,
+                              out: &mut String,
+                              inserted: &mut bool,
+                              prev_ascii: &mut bool,
+                              prev_cjk: &mut bool| {
+            if show_cursor && !*inserted && slot == self.cursor {
+                if (*prev_ascii || *prev_cjk) && !out.ends_with(' ') && !out.ends_with('\'') {
+                    out.push(' ');
+                }
+                out.push('|');
+                *inserted = true;
+                *prev_ascii = false;
+                *prev_cjk = false;
+            }
+        };
+
+        for seg in &self.segments {
+            push_cursor_if(
+                seg.start_slot,
+                &mut out,
+                &mut cursor_inserted,
+                &mut prev_was_ascii,
+                &mut prev_was_pinned_cjk,
+            );
+            if seg.is_literal {
+                out.push_str(&seg.text);
+                prev_was_ascii = false;
+                prev_was_pinned_cjk = false;
+                prev_entry_raw_end = None;
+                continue;
+            }
+            if self.is_segment_pinned(seg) {
+                if prev_was_ascii && !out.ends_with(' ') && !out.ends_with('|') {
+                    out.push(' ');
+                }
+                out.push_str(&seg.text);
+                prev_was_ascii = false;
+                prev_was_pinned_cjk = true;
+                prev_entry_raw_end = Some((seg.entry_idx, seg.raw_end));
+                continue;
+            }
+            let Some(CantoneseEntry::Phonetic(run)) = self.entries.get(seg.entry_idx) else {
+                out.push_str(&seg.text);
+                prev_was_ascii = false;
+                prev_was_pinned_cjk = false;
+                prev_entry_raw_end = None;
+                continue;
+            };
+            let use_whole_slice = seg.qstring.starts_with(CANTONESE_ABBREV_PREFIX)
+                || seg.is_incomplete
+                || seg.slot_raw_spans.is_empty();
+            if use_whole_slice {
+                let rs = seg.raw_start.min(run.len());
+                let re = seg.raw_end.min(run.len());
+                if re > rs {
+                    let has_apos = prev_entry_raw_end
+                        .filter(|&(pe, pre)| pe == seg.entry_idx && pre < rs)
+                        .map(|(_, pre)| run[pre..rs].contains('\''))
+                        .unwrap_or(false);
+                    if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('|') {
+                        if has_apos {
+                            out.push('\'');
+                        } else if prev_was_ascii || prev_was_pinned_cjk {
+                            out.push(' ');
+                        }
+                    }
+                    out.push_str(&run[rs..re]);
+                    prev_was_ascii = true;
+                    prev_was_pinned_cjk = false;
+                    prev_entry_raw_end = Some((seg.entry_idx, re));
+                }
+            } else {
+                for (si, &(rs_raw, re_raw)) in seg.slot_raw_spans.iter().enumerate() {
+                    if si > 0 {
+                        push_cursor_if(
+                            seg.start_slot + si,
+                            &mut out,
+                            &mut cursor_inserted,
+                            &mut prev_was_ascii,
+                            &mut prev_was_pinned_cjk,
+                        );
+                    }
+                    let rs = rs_raw.min(run.len());
+                    let re = re_raw.min(run.len());
+                    if re <= rs {
+                        continue;
+                    }
+                    let has_apos = prev_entry_raw_end
+                        .filter(|&(pe, pre)| pe == seg.entry_idx && pre < rs)
+                        .map(|(_, pre)| run[pre..rs].contains('\''))
+                        .unwrap_or(false);
+                    if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('|') {
+                        if has_apos {
+                            out.push('\'');
+                        } else if prev_was_ascii || prev_was_pinned_cjk {
+                            out.push(' ');
+                        }
+                    }
+                    out.push_str(&run[rs..re]);
+                    prev_was_ascii = true;
+                    prev_was_pinned_cjk = false;
+                    prev_entry_raw_end = Some((seg.entry_idx, re));
+                }
             }
         }
         out
@@ -2272,14 +2431,21 @@ impl SmartCantoneseComposer {
                 let slice = &run[i..j];
                 let mut parsed = parse_cantonese_syllable(self.scheme, slice);
                 let mut base_penalty = 0.0f32;
+                let ends_with_digit = slice
+                    .as_bytes()
+                    .last()
+                    .map(|b| b.is_ascii_digit())
+                    .unwrap_or(false);
                 if parsed.is_empty()
                     && matches!(self.scheme, CantoneseScheme::Jyutping | CantoneseScheme::EduHK)
                 {
-                    let (stem, tone_digit) = match slice.as_bytes().last().copied() {
-                        Some(b) if self.allow_numeric_tone_input && b.is_ascii_digit() => {
-                            (&slice[..slice.len() - 1], Some(b as char))
-                        }
-                        _ => (slice, None),
+                    let (stem, tone_digit) = if self.allow_numeric_tone_input && ends_with_digit {
+                        (
+                            &slice[..slice.len() - 1],
+                            slice.as_bytes().last().map(|&b| b as char),
+                        )
+                    } else {
+                        (slice, None)
                     };
                     if stem.len() >= 3
                         && stem.ends_with("oh")
@@ -2297,17 +2463,37 @@ impl SmartCantoneseComposer {
                         }
                     }
                 }
+                // Forgiving Google Cantonese Input / HK-habitual fallback (e.g. `cheung`, `heung`,
+                // `yuen`, `keui`, `shing`, `tsim`, `moon`, `foo`) strictly when exact scheme parsing
+                // returns empty. Keeps `parse_cantonese_syllable` pure for 4-scheme bijection and
+                // never matches `mh`/`ngh`/`jhy`.
+                if parsed.is_empty()
+                    && slice.len() >= 2
+                    && (!ends_with_digit || self.allow_numeric_tone_input)
+                    && matches!(
+                        self.scheme,
+                        CantoneseScheme::Jyutping | CantoneseScheme::EduHK | CantoneseScheme::Yale
+                    )
+                {
+                    let alt = parse_sidney_lau(slice);
+                    if !alt.is_empty() {
+                        parsed = alt;
+                        base_penalty = CROSS_HABIT_FALLBACK_PENALTY;
+                    }
+                }
                 for p in parsed {
                     let expanded =
                         expand_fuzzy_jyutping_bases(&p.jyutping_base, self.fuzzy_lazy_sounds);
                     for (fb, expand_pen) in expanded {
                         let pen = base_penalty + expand_pen;
+                        let is_fuzzy = expand_pen < 0.0;
                         if let Some(existing) = edges[i]
                             .iter_mut()
                             .find(|e: &&mut SylEdge| e.end == j && e.base == fb && e.tone == p.tone)
                         {
-                            if pen > existing.fuzzy_penalty {
-                                existing.fuzzy_penalty = pen;
+                            if pen > existing.fuzzy_penalty || (!is_fuzzy && existing.is_fuzzy) {
+                                existing.fuzzy_penalty = pen.max(existing.fuzzy_penalty);
+                                existing.is_fuzzy = existing.is_fuzzy && is_fuzzy;
                             }
                         } else {
                             edges[i].push(SylEdge {
@@ -2316,6 +2502,7 @@ impl SmartCantoneseComposer {
                                 base: fb,
                                 tone: p.tone,
                                 fuzzy_penalty: pen,
+                                is_fuzzy,
                             });
                         }
                     }
@@ -2323,6 +2510,97 @@ impl SmartCantoneseComposer {
             }
         }
         edges
+    }
+
+    /// Returns `true` iff `run[start..end]` contains no apostrophe or interior forced break
+    /// and matches at least one non-fuzzy (exact or colloquial cross-habit) single-syllable
+    /// edge in `syl_edges` backed by an unexcluded lexicon or user-cache unigram.
+    #[allow(clippy::too_many_arguments)]
+    fn has_attested_single_syllable(
+        &self,
+        eidx: usize,
+        run: &str,
+        start: usize,
+        end: usize,
+        syl_edges: &[Vec<SylEdge>],
+        lexicon: &LexiconStore,
+        user_cache: &UserLearningCache,
+    ) -> bool {
+        if end <= start || end > run.len() || run[start..end].contains('\'') {
+            return false;
+        }
+        if ((start + 1)..end).any(|b| self.forced_breaks.contains(&(eidx, b))) {
+            return false;
+        }
+        for e in &syl_edges[start] {
+            if e.end != end || e.is_fuzzy {
+                continue;
+            }
+            let qk = format!("{CANTONESE_KEY_PREFIX}{}", e.base);
+            if !self
+                .query_cantonese_span(
+                    &qk,
+                    &[(e.base.as_str(), e.tone)],
+                    1,
+                    None,
+                    lexicon,
+                    user_cache,
+                    1,
+                )
+                .is_empty()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns `true` when splitting `prev` + `next` directly (with no apostrophe, tone marker,
+    /// or `Tab` forced break) steals a syllabic-nasal onset/coda (`m`/`ng`) or vowel-initial
+    /// hiatus (`a/e/i/o/u`) from an attested single-syllable word spanning `prev.start..next.end`.
+    #[allow(clippy::too_many_arguments)]
+    fn is_unseparated_ambiguous_split(
+        &self,
+        eidx: usize,
+        run: &str,
+        prev: &SylEdge,
+        next: &SylEdge,
+        syl_edges: &[Vec<SylEdge>],
+        lexicon: &LexiconStore,
+        user_cache: &UserLearningCache,
+    ) -> bool {
+        if prev.end != next.start || self.forced_breaks.contains(&(eidx, prev.end)) {
+            return false;
+        }
+        let prev_last = run.as_bytes().get(prev.end.saturating_sub(1)).copied();
+        if prev_last.map(|b| b.is_ascii_digit()).unwrap_or(false) {
+            return false;
+        }
+        if matches!(prev.tone, ToneFilter::Exact(_))
+            && matches!(prev_last, Some(b'v' | b'x' | b'q'))
+        {
+            return false;
+        }
+        let boundary_ambiguous = prev.base == "m"
+            || prev.base == "ng"
+            || next.base == "m"
+            || next.base == "ng"
+            || matches!(
+                run.as_bytes().get(next.start),
+                Some(b'a' | b'e' | b'i' | b'o' | b'u')
+            );
+        if !boundary_ambiguous {
+            return false;
+        }
+        self.has_attested_single_syllable(
+            eidx,
+            run,
+            prev.start,
+            next.end,
+            syl_edges,
+            lexicon,
+            user_cache,
+        )
     }
 
     fn decode_phonetic_run(
@@ -2340,6 +2618,7 @@ impl SmartCantoneseComposer {
         }
         let bytes = run.as_bytes();
         let syl_edges = self.build_syllable_dag(eidx, run);
+        let mut prefix_cache: HashMap<usize, Vec<String>> = HashMap::new();
 
         #[derive(Clone)]
         struct DagNode {
@@ -2353,6 +2632,8 @@ impl SmartCantoneseComposer {
             is_incomplete: bool,
             slot_bases: Vec<String>,
             slot_raw_spans: Vec<(usize, usize)>,
+            first_edge: Option<SylEdge>,
+            last_edge: Option<SylEdge>,
         }
 
         let mut nodes_by_end: Vec<Vec<DagNode>> = vec![Vec::new(); n + 1];
@@ -2371,6 +2652,8 @@ impl SmartCantoneseComposer {
                     is_incomplete: false,
                     slot_bases: Vec::new(),
                     slot_raw_spans: Vec::new(),
+                    first_edge: None,
+                    last_edge: None,
                 });
             }
         }
@@ -2451,8 +2734,25 @@ impl SmartCantoneseComposer {
                     None
                 };
 
+                let mut split_penalty = 0.0f32;
+                for w in path.windows(2) {
+                    if self.is_unseparated_ambiguous_split(
+                        eidx,
+                        run,
+                        &w[0],
+                        &w[1],
+                        &syl_edges,
+                        lexicon,
+                        user_cache,
+                    ) {
+                        split_penalty += UNSEPARATED_SYLLABLE_SPLIT_PENALTY;
+                    }
+                }
+                let first_edge = path.first().cloned();
+                let last_edge = path.last().cloned();
+
                 for (text, log_prob, backoff, _) in cands {
-                    let mut bonus = fuzzy_sum + SYLLABLE_STEP_COST;
+                    let mut bonus = fuzzy_sum + split_penalty + SYLLABLE_STEP_COST;
                     if span > 1 {
                         bonus += PHRASE_LENGTH_BONUS_PER_EXTRA_SLOT * ((span - 1) as f32);
                     }
@@ -2499,7 +2799,97 @@ impl SmartCantoneseComposer {
                         is_incomplete: false,
                         slot_bases: slot_bases.clone(),
                         slot_raw_spans: slot_raw_spans.clone(),
+                        first_edge: first_edge.clone(),
+                        last_edge: last_edge.clone(),
                     });
+                }
+
+                // Trailing partial-syllable phrase prediction (Gboard / Rime style: e.g.
+                // `neih -> 你好`, `heungg`/`hoengg -> 香港`, `mgois -> 唔該晒`, `gwongdungw -> 廣東話`).
+                if (1..MAX_PHRASE_LEN).contains(&span)
+                    && span <= 4
+                    && split_penalty == 0.0
+                    && fuzzy_sum >= CROSS_HABIT_FALLBACK_PENALTY - 0.01
+                    && cur_end < n
+                    && !self.forced_breaks.contains(&(eidx, cur_end))
+                {
+                    let last_syl_start = path.last().map(|e| e.start).unwrap_or(0);
+                    let splits_attested_single = bytes[cur_end] != b'\''
+                        && self.has_attested_single_syllable(
+                            eidx,
+                            run,
+                            last_syl_start,
+                            n,
+                            &syl_edges,
+                            lexicon,
+                            user_cache,
+                        );
+                    let mut tail_start = cur_end;
+                    if bytes[tail_start] == b'\'' {
+                        tail_start += 1;
+                    }
+                    if !splits_attested_single
+                        && tail_start < n
+                        && (n - tail_start) <= 5
+                        && !self.forced_breaks.contains(&(eidx, tail_start))
+                        && !((tail_start + 1)..n).any(|b| self.forced_breaks.contains(&(eidx, b)))
+                        && bytes[tail_start..n].iter().all(|b| b.is_ascii_lowercase())
+                        && syl_edges[tail_start].iter().all(|e| e.end != n)
+                    {
+                        let tail = &run[tail_start..n];
+                        let bases = prefix_cache.entry(tail_start).or_insert_with(|| {
+                            self.complete_scheme_prefix_to_jyutping_bases(tail, lexicon, 128)
+                        });
+                        for b_last in bases.iter() {
+                            let mut q_ext = String::with_capacity(qstring.len() + 1 + b_last.len());
+                            q_ext.push_str(&qstring);
+                            q_ext.push('-');
+                            q_ext.push_str(b_last);
+                            if !lexicon.has_unigrams(&q_ext)
+                                && !user_cache.unigrams.contains_key(&q_ext)
+                            {
+                                continue;
+                            }
+                            let mut specs_ext = specs.clone();
+                            specs_ext.push((b_last.as_str(), ToneFilter::Any));
+                            let ext_cands = self.query_cantonese_span(
+                                &q_ext,
+                                &specs_ext,
+                                span + 1,
+                                None,
+                                lexicon,
+                                user_cache,
+                                4,
+                            );
+                            if ext_cands.is_empty() {
+                                continue;
+                            }
+                            let mut ext_bases = slot_bases.clone();
+                            ext_bases.push(b_last.clone());
+                            let mut ext_spans = slot_raw_spans.clone();
+                            ext_spans.push((tail_start, n));
+                            for (text, log_prob, backoff, _) in ext_cands {
+                                let bonus = fuzzy_sum
+                                    + SYLLABLE_STEP_COST
+                                    + TRAILING_PREFIX_PHRASE_PENALTY
+                                    + PHRASE_LENGTH_BONUS_PER_EXTRA_SLOT * (span as f32);
+                                nodes_by_end[n].push(DagNode {
+                                    start,
+                                    end: n,
+                                    qstring: q_ext.clone(),
+                                    text,
+                                    log_prob,
+                                    backoff,
+                                    bonus,
+                                    is_incomplete: false,
+                                    slot_bases: ext_bases.clone(),
+                                    slot_raw_spans: ext_spans.clone(),
+                                    first_edge: first_edge.clone(),
+                                    last_edge: None,
+                                });
+                            }
+                        }
+                    }
                 }
 
                 // Extend path to span + 1 if within bounds and not crossing a forced break.
@@ -2549,10 +2939,11 @@ impl SmartCantoneseComposer {
                     if !slice.bytes().all(|b| b.is_ascii_lowercase()) {
                         break;
                     }
-                    // Never hijack a real single syllable (e.g. `gam`, `ng`, `hai`, `yat`).
+                    // Never hijack a real single syllable (including colloquial/cross-habit
+                    // spellings like `moh`, `noh`, `goh`, `cheung`).
                     let is_real_single = syl_edges[start].iter().any(|e| {
                         e.end == end
-                            && e.fuzzy_penalty == 0.0
+                            && !e.is_fuzzy
                             && lexicon.has_unigrams(&format!("{CANTONESE_KEY_PREFIX}{}", e.base))
                     });
                     if is_real_single {
@@ -2612,6 +3003,8 @@ impl SmartCantoneseComposer {
                                 is_incomplete: false,
                                 slot_bases: vec![String::new(); ch_cnt],
                                 slot_raw_spans,
+                                first_edge: None,
+                                last_edge: None,
                             });
                         }
                     }
@@ -2635,6 +3028,8 @@ impl SmartCantoneseComposer {
                         is_incomplete: true,
                         slot_bases: vec![String::new()],
                         slot_raw_spans: vec![(start, n)],
+                        first_edge: None,
+                        last_edge: None,
                     });
                 }
             }
@@ -2651,6 +3046,8 @@ impl SmartCantoneseComposer {
                 is_incomplete: true,
                 slot_bases: vec![String::new()],
                 slot_raw_spans: vec![(start, start + 1)],
+                first_edge: None,
+                last_edge: None,
             });
         }
 
@@ -2685,6 +3082,8 @@ impl SmartCantoneseComposer {
                     is_incomplete: false,
                     slot_bases: vec![String::new(); ch_cnt],
                     slot_raw_spans,
+                    first_edge: None,
+                    last_edge: None,
                 });
             }
         }
@@ -2697,17 +3096,28 @@ impl SmartCantoneseComposer {
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then_with(|| a.text.cmp(&b.text))
             });
-            // Deduplicate identical (start, end, text) keeping best score.
-            let mut kept: Vec<DagNode> = Vec::with_capacity(end_nodes.len().min(28));
+            // Deduplicate identical (start, end, text) keeping best score, while preserving
+            // the top node per `(start, is_non_fuzzy_single)` so high-frequency short suffixes
+            // (e.g. `ng`/`m`) cannot evict an attested rare single syllable (e.g. `jaang`)
+            // before Viterbi DP applies `UNSEPARATED_SYLLABLE_SPLIT_PENALTY`.
+            let mut kept: Vec<DagNode> = Vec::with_capacity(end_nodes.len().min(32));
+            let mut seen_start_kinds: HashSet<(usize, bool)> = HashSet::new();
             for node in end_nodes.drain(..) {
-                if !kept
+                if kept
                     .iter()
                     .any(|k| k.start == node.start && k.end == node.end && k.text == node.text)
                 {
+                    continue;
+                }
+                let is_non_fuzzy_single = node
+                    .first_edge
+                    .as_ref()
+                    .map(|e| e.start == node.start && e.end == node.end && !e.is_fuzzy)
+                    .unwrap_or(false);
+                let is_first_for_kind = !seen_start_kinds.contains(&(node.start, is_non_fuzzy_single));
+                if kept.len() < 28 || (is_first_for_kind && !node.is_incomplete) {
+                    seen_start_kinds.insert((node.start, is_non_fuzzy_single));
                     kept.push(node);
-                    if kept.len() >= 28 {
-                        break;
-                    }
                 }
             }
             *end_nodes = kept;
@@ -2763,7 +3173,20 @@ impl SmartCantoneseComposer {
                                 user_cache,
                             )
                         };
-                        let cand = base + trans + node.bonus;
+                        let mut cand = base + trans + node.bonus;
+                        if let (Some(pe), Some(ne)) = (&pnode.last_edge, &node.first_edge) {
+                            if self.is_unseparated_ambiguous_split(
+                                eidx,
+                                run,
+                                pe,
+                                ne,
+                                &syl_edges,
+                                lexicon,
+                                user_cache,
+                            ) {
+                                cand += UNSEPARATED_SYLLABLE_SPLIT_PENALTY;
+                            }
+                        }
                         if cand > best_score {
                             best_score = cand;
                             best_prev_end = node.start;
@@ -3342,9 +3765,8 @@ impl SmartCantoneseComposer {
 
         let syl_edges = self.build_syllable_dag(eidx, run);
 
-        // First: if cursor is at end in progressive forward mode and >= 2 contiguous decoded
-        // complete segments remain unpinned starting at `anchor_seg`, prepend the full Viterbi
-        // sentence prediction at #1 (stopping before any intervening pin so pins are never erased).
+        // Tier 1: if cursor is at end in progressive forward mode and the remaining unpinned
+        // span is a multi-segment or multi-character complete decode, prepend it at #1.
         if !use_ending && self.cursor >= self.total_slots {
             let rem_segs: Vec<&DecodedCantoneseSegment> = self
                 .segments
@@ -3352,7 +3774,10 @@ impl SmartCantoneseComposer {
                 .skip_while(|s| s.start_slot < anchor_seg.start_slot)
                 .take_while(|s| s.entry_idx == eidx && !s.is_literal && !self.is_segment_pinned(s))
                 .collect();
-            if rem_segs.len() >= 2 && rem_segs.iter().all(|s| !s.is_incomplete) {
+            let all_complete = !rem_segs.is_empty() && rem_segs.iter().all(|s| !s.is_incomplete);
+            let is_multi = rem_segs.len() >= 2
+                || (rem_segs.len() == 1 && rem_segs[0].text.chars().count() >= 2);
+            if all_complete && is_multi {
                 let mut sent_text = String::new();
                 for s in &rem_segs {
                     sent_text.push_str(&s.text);
@@ -3361,6 +3786,14 @@ impl SmartCantoneseComposer {
                 let sent_raw_end = rem_segs.last().unwrap().raw_end;
                 let sent_span_len =
                     rem_segs.last().unwrap().end_slot - rem_segs.first().unwrap().start_slot;
+                let sent_qstring = if rem_segs.len() == 1
+                    && (rem_segs[0].qstring.starts_with(CANTONESE_KEY_PREFIX)
+                        || rem_segs[0].qstring.starts_with(CANTONESE_ABBREV_PREFIX))
+                {
+                    rem_segs[0].qstring.clone()
+                } else {
+                    String::new()
+                };
                 if !sent_text.is_empty() && seen_texts.insert(sent_text.clone()) {
                     out.push(CantoneseCandidateChoice {
                         text: sent_text,
@@ -3369,7 +3802,7 @@ impl SmartCantoneseComposer {
                         raw_end: sent_raw_end,
                         start_slot: anchor_seg.start_slot,
                         span_len: sent_span_len,
-                        qstring: String::new(),
+                        qstring: sent_qstring,
                         delete_qstring: None,
                         is_punctuation: false,
                         score: 100.0,
@@ -3378,8 +3811,7 @@ impl SmartCantoneseComposer {
             }
         }
 
-        // Second: if anchor segment is an `@CA:` abbreviation match (or a 2..=4 lowercase letter span
-        // with saved/system `@CA:` candidates), surface merged user + system abbreviation candidates.
+        // Determine `@CA:` abbreviation eligibility for the anchor slice.
         let abbrev_slice = if anchor_seg.raw_end > anchor_seg.raw_start
             && anchor_seg.raw_end <= run.len()
         {
@@ -3387,7 +3819,8 @@ impl SmartCantoneseComposer {
         } else {
             ""
         };
-        let is_eligible_abbrev_span = anchor_seg.qstring.starts_with(CANTONESE_ABBREV_PREFIX)
+        let viterbi_picked_abbrev = anchor_seg.qstring.starts_with(CANTONESE_ABBREV_PREFIX);
+        let is_eligible_abbrev_span = viterbi_picked_abbrev
             || (self.enable_initial_abbreviations
                 && (2..=4).contains(&abbrev_slice.len())
                 && abbrev_slice.bytes().all(|b| b.is_ascii_lowercase())
@@ -3395,10 +3828,14 @@ impl SmartCantoneseComposer {
                     .any(|b| self.forced_breaks.contains(&(eidx, b)))
                 && !syl_edges[anchor_seg.raw_start].iter().any(|e| {
                     e.end == anchor_seg.raw_end
-                        && e.fuzzy_penalty == 0.0
+                        && !e.is_fuzzy
                         && lexicon.has_unigrams(&format!("{CANTONESE_KEY_PREFIX}{}", e.base))
                 }));
-        if is_eligible_abbrev_span && !abbrev_slice.is_empty() {
+        let emit_abbrev = |out: &mut Vec<CantoneseCandidateChoice>,
+                           seen_texts: &mut HashSet<String>| {
+            if !is_eligible_abbrev_span || abbrev_slice.is_empty() {
+                return;
+            }
             let abbrev_keys =
                 scheme_abbrev_to_jyutping_keys(self.scheme, abbrev_slice, self.fuzzy_lazy_sounds);
             let mut local: Vec<(CantoneseCandidateChoice, i64, bool, i64)> = Vec::new();
@@ -3468,75 +3905,234 @@ impl SmartCantoneseComposer {
                     out.push(item);
                 }
             }
+        };
+
+        // Promote `@CA:` above phonetic candidates ONLY when Viterbi itself chose `@CA:`
+        // (e.g. pure abbreviations `mgs`, `gdw`, `jhy`, `mh`); otherwise emit in Tier 4 so
+        // phonetic single-syllable/phrase candidates (`noh`, `goh`, `mo`, `maam`) stay on Page 1.
+        if viterbi_picked_abbrev {
+            emit_abbrev(&mut out, &mut seen_texts);
         }
 
-        // Next: enumerate longest-first phonetic spans anchored at `anchor_pos_in_run`.
+        // Tiers 2 & 3: DAG-driven multi-length enumeration independent of winning Viterbi `run_slots`,
+        // matching Google Cantonese Input (Gboard) and Rime `script_translator` ordering:
+        //   Tier 2: clean attested multi-syllable phrases (`span = 6..=2`, longest first)
+        //   Tier 3: all valid 1-syllable candidates covering the active raw anchor (non-fuzzy &
+        //           longest raw syllable first — e.g. `mo` before `m`, `moh` before `mo`)
+        //   Deferred: multi-syllable phrases that cross an unseparated single-syllable boundary
+        //             (e.g. `下午` on `haang`, `錯誤` on `cong`, `午安` on `ngon`)
         if use_ending {
-            let end_idx = anchor_pos_in_run + 1;
-            let target_raw_end = run_slots[anchor_pos_in_run].2;
-            let max_span = MAX_PHRASE_LEN.min(end_idx);
-            for span in (1..=max_span).rev() {
-                let start_idx = end_idx - span;
-                let target_raw_start = run_slots[start_idx].1;
-                if span > 1
-                    && ((target_raw_start + 1)..target_raw_end)
-                        .any(|b| self.forced_breaks.contains(&(eidx, b)))
-                {
-                    continue;
+            let target_raw_end = run_slots[anchor_pos_in_run].2.min(run.len());
+            let anchor_pinned = self.is_segment_pinned(anchor_seg);
+            let min_bound = self
+                .pins
+                .iter()
+                .filter(|p| {
+                    p.entry_idx == eidx
+                        && p.raw_end
+                            <= if anchor_pinned {
+                                anchor_seg.raw_start
+                            } else {
+                                run_slots[anchor_pos_in_run].1
+                            }
+                })
+                .map(|p| p.raw_end)
+                .max()
+                .unwrap_or(0);
+
+            let (clean_phrases, deferred_phrases) = self.collect_multi_syllable_dag_phrases(
+                eidx,
+                run,
+                &syl_edges,
+                min_bound,
+                target_raw_end,
+                true,
+                lexicon,
+                user_cache,
+            );
+            for item in clean_phrases {
+                if seen_texts.insert(item.text.clone()) {
+                    out.push(item);
                 }
+            }
+
+            let mut single_starts: Vec<(usize, bool)> = Vec::new();
+            for rs in min_bound..target_raw_end {
+                let mut has_edge = false;
+                let mut has_non_fuzzy = false;
+                for e in &syl_edges[rs] {
+                    if e.end == target_raw_end {
+                        has_edge = true;
+                        if !e.is_fuzzy {
+                            has_non_fuzzy = true;
+                        }
+                    }
+                }
+                if has_edge {
+                    single_starts.push((rs, has_non_fuzzy));
+                }
+            }
+            let mut can_reach_prefix = vec![false; target_raw_end + 1];
+            if min_bound <= target_raw_end {
+                can_reach_prefix[min_bound] = true;
+                let run_bytes = run.as_bytes();
+                for pos in min_bound..target_raw_end {
+                    if !can_reach_prefix[pos] {
+                        continue;
+                    }
+                    if run_bytes[pos] == b'\'' {
+                        can_reach_prefix[pos + 1] = true;
+                    } else if pos < syl_edges.len() {
+                        for e in &syl_edges[pos] {
+                            if e.end <= target_raw_end {
+                                can_reach_prefix[e.end] = true;
+                            }
+                        }
+                    }
+                }
+            }
+            let anchor_slot_raw_start = run_slots[anchor_pos_in_run].1.max(min_bound);
+            single_starts.sort_by(|a, b| {
+                let a_anchor = !anchor_seg.is_incomplete && a.0 == anchor_slot_raw_start;
+                let b_anchor = !anchor_seg.is_incomplete && b.0 == anchor_slot_raw_start;
+                b.1.cmp(&a.1)
+                    .then_with(|| can_reach_prefix[b.0].cmp(&can_reach_prefix[a.0]))
+                    .then_with(|| b_anchor.cmp(&a_anchor))
+                    .then_with(|| (target_raw_end - b.0).cmp(&(target_raw_end - a.0)))
+            });
+            for (rs, _) in single_starts {
+                let st_slot = self.slot_at_entry_byte(eidx, rs);
                 self.push_cantonese_span_candidates(
                     eidx,
                     run,
                     &syl_edges,
-                    target_raw_start,
+                    rs,
                     target_raw_end,
-                    run_slots[start_idx].0,
-                    span,
+                    st_slot,
+                    1,
                     lexicon,
                     user_cache,
                     &mut seen_texts,
                     &mut out,
                 );
+            }
+            for item in deferred_phrases {
+                if seen_texts.insert(item.text.clone()) {
+                    out.push(item);
+                }
             }
         } else {
-            let start_idx = anchor_pos_in_run;
-            let target_raw_start = run_slots[start_idx].1;
-            let max_span = MAX_PHRASE_LEN.min(run_slots.len() - start_idx);
-            for span in (1..=max_span).rev() {
-                let end_idx = start_idx + span;
-                let target_raw_end = run_slots[end_idx - 1].2;
-                if span > 1
-                    && ((target_raw_start + 1)..target_raw_end)
-                        .any(|b| self.forced_breaks.contains(&(eidx, b)))
-                {
-                    continue;
+            let target_raw_start = run_slots[anchor_pos_in_run].1.min(run.len());
+            let anchor_pinned = self.is_segment_pinned(anchor_seg);
+            let limit_raw_end = self
+                .pins
+                .iter()
+                .filter(|p| {
+                    p.entry_idx == eidx
+                        && p.raw_start
+                            >= if anchor_pinned {
+                                anchor_seg.raw_end
+                            } else {
+                                target_raw_start + 1
+                            }
+                })
+                .map(|p| p.raw_start)
+                .min()
+                .unwrap_or(run.len())
+                .min(run.len());
+
+            let (clean_phrases, deferred_phrases) = self.collect_multi_syllable_dag_phrases(
+                eidx,
+                run,
+                &syl_edges,
+                target_raw_start,
+                limit_raw_end,
+                false,
+                lexicon,
+                user_cache,
+            );
+            for item in clean_phrases {
+                if seen_texts.insert(item.text.clone()) {
+                    out.push(item);
                 }
+            }
+
+            let mut single_ends_map: HashMap<usize, bool> = HashMap::new();
+            if target_raw_start < syl_edges.len() {
+                let run_bytes = run.as_bytes();
+                for e in &syl_edges[target_raw_start] {
+                    let valid_end = e.end == limit_raw_end
+                        || !matches!(run_bytes.get(e.end), Some(b'0'..=b'9' | b'v' | b'x' | b'q'));
+                    if e.end <= limit_raw_end && valid_end {
+                        single_ends_map
+                            .entry(e.end)
+                            .and_modify(|nf| *nf = *nf || !e.is_fuzzy)
+                            .or_insert(!e.is_fuzzy);
+                    }
+                }
+            }
+            let mut can_reach_rem = vec![false; limit_raw_end + 1];
+            can_reach_rem[limit_raw_end] = true;
+            if target_raw_start < limit_raw_end {
+                let run_bytes = run.as_bytes();
+                for pos in (target_raw_start..limit_raw_end).rev() {
+                    if run_bytes[pos] == b'\'' {
+                        can_reach_rem[pos] = can_reach_rem[pos + 1];
+                    } else if pos < syl_edges.len() {
+                        can_reach_rem[pos] = syl_edges[pos]
+                            .iter()
+                            .any(|e| e.end <= limit_raw_end && can_reach_rem[e.end]);
+                    }
+                }
+            }
+            let anchor_slot_raw_end = run_slots[anchor_pos_in_run].2.min(limit_raw_end);
+            let mut single_ends: Vec<(usize, bool)> = single_ends_map.into_iter().collect();
+            single_ends.sort_by(|a, b| {
+                let a_anchor = !anchor_seg.is_incomplete && a.0 == anchor_slot_raw_end;
+                let b_anchor = !anchor_seg.is_incomplete && b.0 == anchor_slot_raw_end;
+                b.1.cmp(&a.1)
+                    .then_with(|| can_reach_rem[b.0].cmp(&can_reach_rem[a.0]))
+                    .then_with(|| b_anchor.cmp(&a_anchor))
+                    .then_with(|| b.0.cmp(&a.0))
+            });
+            let st_slot = run_slots[anchor_pos_in_run].0;
+            for (re, _) in single_ends {
                 self.push_cantonese_span_candidates(
                     eidx,
                     run,
                     &syl_edges,
                     target_raw_start,
-                    target_raw_end,
-                    run_slots[start_idx].0,
-                    span,
+                    re,
+                    st_slot,
+                    1,
                     lexicon,
                     user_cache,
                     &mut seen_texts,
                     &mut out,
                 );
             }
+            for item in deferred_phrases {
+                if seen_texts.insert(item.text.clone()) {
+                    out.push(item);
+                }
+            }
         }
 
-        // Zero-flicker incomplete prefix completion: when typing a partial syllable like `"h"`,
-        // `"gw"`, or `"heun"`, surface top completion candidates from matching scheme syllables.
-        if out.is_empty()
+        // Tier 4a: `@CA:` initial abbreviations behind phonetic candidates when Viterbi picked `@C:`/`@CT:`.
+        if !viterbi_picked_abbrev {
+            emit_abbrev(&mut out, &mut seen_texts);
+        }
+
+        // Tier 4b: Zero-flicker incomplete prefix completion when typing a partial syllable like
+        // `"h"`, `"gw"`, or `"heun"`.
+        if out.len() < 18
             && anchor_seg.is_incomplete
             && anchor_seg.raw_end > anchor_seg.raw_start
             && anchor_seg.raw_end <= run.len()
         {
             let prefix = &run[anchor_seg.raw_start..anchor_seg.raw_end];
             let matching_bases =
-                self.complete_scheme_prefix_to_jyutping_bases(prefix, lexicon, 18);
+                self.complete_scheme_prefix_to_jyutping_bases(prefix, lexicon, 128);
             let mut pref_local: Vec<(CantoneseCandidateChoice, i64, i64)> = Vec::new();
             for base in matching_bases {
                 let qk = format!("{CANTONESE_KEY_PREFIX}{base}");
@@ -3596,6 +4192,299 @@ impl SmartCantoneseComposer {
         }
 
         out
+    }
+
+    /// Enumerates attested multi-syllable phrases (`span = 2..=MAX_PHRASE_LEN`, plus optional
+    /// trailing partial-syllable phrase completions in forward mode) directly over `syl_edges`,
+    /// returning `(clean_phrases, deferred_hiatus_phrases)`.
+    #[allow(clippy::too_many_arguments)]
+    fn collect_multi_syllable_dag_phrases(
+        &self,
+        eidx: usize,
+        run: &str,
+        syl_edges: &[Vec<SylEdge>],
+        bound_start: usize,
+        bound_end: usize,
+        anchor_at_end: bool,
+        lexicon: &LexiconStore,
+        user_cache: &UserLearningCache,
+    ) -> (Vec<CantoneseCandidateChoice>, Vec<CantoneseCandidateChoice>) {
+        if bound_end <= bound_start || bound_end > run.len() {
+            return (Vec::new(), Vec::new());
+        }
+        let bytes = run.as_bytes();
+        let n = run.len();
+        let mut clean_raw: Vec<(CantoneseCandidateChoice, i64, bool, i64)> = Vec::new();
+        let mut deferred_raw: Vec<(CantoneseCandidateChoice, i64, bool, i64)> = Vec::new();
+        let mut prefix_cache: HashMap<usize, Vec<String>> = HashMap::new();
+
+        let start_positions: Vec<usize> = if anchor_at_end {
+            (bound_start..bound_end).collect()
+        } else {
+            vec![bound_start]
+        };
+
+        for raw_start in start_positions {
+            if bytes[raw_start] == b'\'' {
+                continue;
+            }
+            let mut exact_queue: VecDeque<(usize, Vec<SylEdge>, f32)> = VecDeque::new();
+            let mut fuzzy_queue: VecDeque<(usize, Vec<SylEdge>, f32)> = VecDeque::new();
+            for e in &syl_edges[raw_start] {
+                if e.end <= bound_end {
+                    if !e.is_fuzzy && e.fuzzy_penalty == 0.0 {
+                        exact_queue.push_back((e.end, vec![e.clone()], 0.0));
+                    } else {
+                        fuzzy_queue.push_back((e.end, vec![e.clone()], e.fuzzy_penalty));
+                    }
+                }
+            }
+            let mut expanded = 0usize;
+            const MAX_DAG_PATHS: usize = 192;
+            while let Some((cur, path, fsum)) = exact_queue
+                .pop_front()
+                .or_else(|| fuzzy_queue.pop_front())
+            {
+                expanded += 1;
+                if expanded > MAX_DAG_PATHS {
+                    break;
+                }
+                let span = path.len();
+                let mut qstring = String::from(CANTONESE_KEY_PREFIX);
+                let mut specs: Vec<(&str, ToneFilter)> = Vec::with_capacity(span);
+                for (i, e) in path.iter().enumerate() {
+                    if i > 0 {
+                        qstring.push('-');
+                    }
+                    qstring.push_str(&e.base);
+                    specs.push((e.base.as_str(), e.tone));
+                }
+
+                let has_hiatus_split = path.windows(2).any(|w| {
+                    self.is_unseparated_ambiguous_split(
+                        eidx,
+                        run,
+                        &w[0],
+                        &w[1],
+                        syl_edges,
+                        lexicon,
+                        user_cache,
+                    )
+                });
+                let valid_phrase_end = if anchor_at_end {
+                    cur == bound_end
+                } else {
+                    cur == bound_end
+                        || !matches!(bytes.get(cur), Some(b'0'..=b'9' | b'v' | b'x' | b'q'))
+                };
+                let has_phrase_hit = if span >= 2 && valid_phrase_end {
+                    if lexicon.has_unigrams(&qstring) || user_cache.unigrams.contains_key(&qstring) {
+                        let hits = self.query_cantonese_span(
+                            &qstring,
+                            &specs,
+                            span,
+                            None,
+                            lexicon,
+                            user_cache,
+                            16,
+                        );
+                        let is_exact = fsum == 0.0;
+                        let top_freq = self.top_user_freq_candidate(user_cache, &qstring);
+                        let ov = if self.use_dynamic_frequency {
+                            top_freq
+                                .or_else(|| user_cache.overrides.get(&qstring).map(|s| s.as_str()))
+                        } else {
+                            None
+                        };
+                        let st_slot = self.slot_at_entry_byte(eidx, raw_start);
+                        let target = if has_hiatus_split {
+                            &mut deferred_raw
+                        } else {
+                            &mut clean_raw
+                        };
+                        let found = !hits.is_empty();
+                        for (text, log_prob, _, src_q) in hits {
+                            let (use_count, last_seq) =
+                                self.candidate_freq_stats(user_cache, &qstring, &text);
+                            let boost = if self.use_dynamic_frequency
+                                && ov.map(|s| s == text.as_str()).unwrap_or(false)
+                            {
+                                USER_OVERRIDE_BONUS
+                            } else {
+                                0.0
+                            };
+                            target.push((
+                                CantoneseCandidateChoice {
+                                    text,
+                                    entry_idx: eidx,
+                                    raw_start,
+                                    raw_end: cur,
+                                    start_slot: st_slot,
+                                    span_len: span,
+                                    qstring: qstring.clone(),
+                                    delete_qstring: src_q,
+                                    is_punctuation: false,
+                                    score: log_prob + fsum + boost,
+                                },
+                                use_count,
+                                is_exact,
+                                last_seq,
+                            ));
+                        }
+                        found
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+
+                // Trailing partial-syllable phrase completions in forward mode when touching `run.len()`.
+                if !anchor_at_end
+                    && bound_end == n
+                    && (1..MAX_PHRASE_LEN).contains(&span)
+                    && span <= 4
+                    && !has_hiatus_split
+                    && fsum >= CROSS_HABIT_FALLBACK_PENALTY - 0.01
+                    && cur < n
+                    && !self.forced_breaks.contains(&(eidx, cur))
+                {
+                    let last_syl_start = path.last().map(|e| e.start).unwrap_or(0);
+                    let splits_attested_single = bytes[cur] != b'\''
+                        && self.has_attested_single_syllable(
+                            eidx,
+                            run,
+                            last_syl_start,
+                            n,
+                            syl_edges,
+                            lexicon,
+                            user_cache,
+                        );
+                    let mut tail_start = cur;
+                    if bytes[tail_start] == b'\'' {
+                        tail_start += 1;
+                    }
+                    if !splits_attested_single
+                        && tail_start < n
+                        && (n - tail_start) <= 5
+                        && !self.forced_breaks.contains(&(eidx, tail_start))
+                        && !((tail_start + 1)..n).any(|b| self.forced_breaks.contains(&(eidx, b)))
+                        && bytes[tail_start..n].iter().all(|b| b.is_ascii_lowercase())
+                        && syl_edges[tail_start].iter().all(|e| e.end != n)
+                    {
+                        let tail = &run[tail_start..n];
+                        let bases = prefix_cache.entry(tail_start).or_insert_with(|| {
+                            self.complete_scheme_prefix_to_jyutping_bases(tail, lexicon, 128)
+                        });
+                        let st_slot = self.slot_at_entry_byte(eidx, raw_start);
+                        for b_last in bases.iter() {
+                            let mut q_ext = String::with_capacity(qstring.len() + 1 + b_last.len());
+                            q_ext.push_str(&qstring);
+                            q_ext.push('-');
+                            q_ext.push_str(b_last);
+                            if !lexicon.has_unigrams(&q_ext)
+                                && !user_cache.unigrams.contains_key(&q_ext)
+                            {
+                                continue;
+                            }
+                            let mut specs_ext = specs.clone();
+                            specs_ext.push((b_last.as_str(), ToneFilter::Any));
+                            for (text, log_prob, _, src_q) in self.query_cantonese_span(
+                                &q_ext,
+                                &specs_ext,
+                                span + 1,
+                                None,
+                                lexicon,
+                                user_cache,
+                                4,
+                            ) {
+                                let (use_count, last_seq) =
+                                    self.candidate_freq_stats(user_cache, &q_ext, &text);
+                                clean_raw.push((
+                                    CantoneseCandidateChoice {
+                                        text,
+                                        entry_idx: eidx,
+                                        raw_start,
+                                        raw_end: n,
+                                        start_slot: st_slot,
+                                        span_len: span + 1,
+                                        qstring: q_ext.clone(),
+                                        delete_qstring: src_q,
+                                        is_punctuation: false,
+                                        score: log_prob + fsum + TRAILING_PREFIX_PHRASE_PENALTY,
+                                    },
+                                    use_count,
+                                    false,
+                                    last_seq,
+                                ));
+                            }
+                        }
+                    }
+                }
+
+                if span < MAX_PHRASE_LEN && cur < bound_end {
+                    let mut next = cur;
+                    if bytes[next] == b'\'' {
+                        next += 1;
+                    }
+                    let blocked = self.forced_breaks.contains(&(eidx, cur))
+                        || self.forced_breaks.contains(&(eidx, next));
+                    let is_exact = fsum == 0.0;
+                    if !blocked && next < bound_end && (is_exact || span <= 3 || has_phrase_hit) {
+                        for ne in &syl_edges[next] {
+                            if ne.end <= bound_end {
+                                let next_fuzzy = fsum + ne.fuzzy_penalty;
+                                if next_fuzzy < -0.45 {
+                                    continue;
+                                }
+                                let mut np = path.clone();
+                                np.push(ne.clone());
+                                if next_fuzzy == 0.0 {
+                                    exact_queue.push_back((ne.end, np, 0.0));
+                                } else {
+                                    fuzzy_queue.push_back((ne.end, np, next_fuzzy));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let sort_bucket = |mut bucket: Vec<(CantoneseCandidateChoice, i64, bool, i64)>| {
+            if self.use_dynamic_frequency {
+                bucket.sort_by(|a, b| {
+                    b.0.span_len
+                        .cmp(&a.0.span_len)
+                        .then_with(|| (b.0.raw_end - b.0.raw_start).cmp(&(a.0.raw_end - a.0.raw_start)))
+                        .then_with(|| (b.1 > 0).cmp(&(a.1 > 0)))
+                        .then_with(|| b.1.cmp(&a.1))
+                        .then_with(|| b.2.cmp(&a.2))
+                        .then_with(|| b.3.cmp(&a.3))
+                        .then_with(|| {
+                            b.0.score
+                                .partial_cmp(&a.0.score)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .then_with(|| a.0.text.cmp(&b.0.text))
+                });
+            } else {
+                bucket.sort_by(|a, b| {
+                    b.0.span_len
+                        .cmp(&a.0.span_len)
+                        .then_with(|| (b.0.raw_end - b.0.raw_start).cmp(&(a.0.raw_end - a.0.raw_start)))
+                        .then_with(|| {
+                            b.0.score
+                                .partial_cmp(&a.0.score)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .then_with(|| a.0.text.cmp(&b.0.text))
+                });
+            }
+            bucket.into_iter().map(|(item, _, _, _)| item).collect()
+        };
+
+        (sort_bucket(clean_raw), sort_bucket(deferred_raw))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4847,6 +5736,263 @@ mod tests {
             "Exhaustive 4-scheme prefix failures ({}):\n{}",
             prefix_failures.len(),
             prefix_failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+        );
+    }
+
+    #[test]
+    fn test_gboard_rime_syllable_integrity_4tier_dag_prefix_and_preedit() {
+        let store = build_mini_cantonese_store();
+        let mut cache = UserLearningCache::default();
+        let mut comp = SmartCantoneseComposer::default();
+
+        // 1. Minimal-store `formatted_preedit()` segmentation, apostrophe preservation, and cursor bar `|`.
+        comp.set_config(CantoneseScheme::Yale, true, true, 20, false);
+        for ch in "ngohaiheunggongyan".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        assert_eq!(comp.formatted_preedit(), "ngo hai heung gong yan");
+        comp.move_left(false);
+        assert_eq!(comp.formatted_preedit(), "ngo hai heung gong |yan");
+        comp.clear();
+        for ch in "ngo'hai".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        assert_eq!(comp.formatted_preedit(), "ngo'hai");
+
+        // Interior cursor inside a leading multi-syllable segment (`heunggong` -> `香港` `0..2`, cursor=1)
+        // must still show `|` (no vacuous `.all()` suppression).
+        comp.clear();
+        for ch in "heunggong".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        assert_eq!(comp.full_text(), "香港");
+        assert_eq!(comp.formatted_preedit(), "heung gong");
+        comp.move_left(false);
+        assert_eq!(comp.formatted_preedit(), "heung |gong");
+
+        // Cursor right after a leading punctuation literal with no pinned segment must show `|`.
+        comp.clear();
+        comp.insert_literal_slot(
+            "_punctuation_,".to_string(),
+            "，".to_string(),
+            ",".to_string(),
+            true,
+            &store,
+            &cache,
+        );
+        for ch in "heunggong".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        comp.move_home();
+        comp.move_right(false);
+        assert!(
+            comp.formatted_preedit().contains('|'),
+            "Cursor right after leading literal with no pins must show `|`, got {:?}",
+            comp.formatted_preedit()
+        );
+
+        // 2. Full-corpus cooked lexicon checks (all 706 syllables, 4 schemes x 4 (fuzzy, abbrev) combos).
+        let klm_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("build")
+            .join("data")
+            .join("Databases")
+            .join("KeyKeyLexicon.klm");
+        if !klm_path.exists() {
+            return;
+        }
+        let klm = LexiconStore::open_mmap_lightweight(&klm_path).expect("open cooked KLM");
+        let type_str = |c: &mut SmartCantoneseComposer, s: &str, u: &UserLearningCache| {
+            c.clear();
+            for ch in s.chars() {
+                c.insert_key_char(ch, &klm, u);
+            }
+            (c.full_text(), c.collect_candidates(&klm, u))
+        };
+
+        // 2a. `mo` & `moh` across all 4 schemes x all 4 (fuzzy, abbrev) combos -> `麼` in Page 1, never `"唔我"`.
+        for scheme in [
+            CantoneseScheme::Yale,
+            CantoneseScheme::Jyutping,
+            CantoneseScheme::SidneyLau,
+            CantoneseScheme::EduHK,
+        ] {
+            for fuzzy in [false, true] {
+                for abbrev in [false, true] {
+                    comp.set_config(scheme, fuzzy, abbrev, 20, false);
+                    for input in ["mo", "moh"] {
+                        let (full, cands) = type_str(&mut comp, input, &cache);
+                        let top10: Vec<&str> = cands.iter().take(10).map(|c| c.text.as_str()).collect();
+                        assert_ne!(
+                            full, "唔我",
+                            "{scheme:?} fuzzy={fuzzy} abbrev={abbrev} `{input}` must never hijack to 唔我 (top10={top10:?})"
+                        );
+                        assert!(
+                            top10.contains(&"麼"),
+                            "{scheme:?} fuzzy={fuzzy} abbrev={abbrev} `{input}` missing 麼 in Page 1 (top10={top10:?})"
+                        );
+                        assert!(
+                            !top10.contains(&"唔我") || top10.iter().position(|t| *t == "麼").unwrap() < top10.iter().position(|t| *t == "唔我").unwrap(),
+                            "{scheme:?} fuzzy={fuzzy} abbrev={abbrev} `{input}` ranked 唔我 ahead of 麼 (top10={top10:?})"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2b. Previously hijacked Jyutping single syllables stay 1-syllable even when fuzzy=true & abbrev=true.
+        comp.set_config(CantoneseScheme::Jyutping, true, true, 20, false);
+        for syl in [
+            "mo", "haang", "cong", "jing", "caang", "caan", "haan", "gaam", "jim", "nim", "meng",
+            "mak", "muk", "ngong", "ngon", "jeoi", "jaang",
+        ] {
+            let (full, cands) = type_str(&mut comp, syl, &cache);
+            let top5: Vec<&str> = cands.iter().take(5).map(|c| c.text.as_str()).collect();
+            assert_eq!(
+                full.chars().count(),
+                1,
+                "Jyutping fuzzy=true `{syl}` must stay 1-syllable, got `{full}` (top5={top5:?})"
+            );
+            assert_eq!(
+                cands.first().map(|c| c.text.chars().count()),
+                Some(1),
+                "Jyutping fuzzy=true `{syl}` #1 candidate must be 1-char, got {top5:?}"
+            );
+        }
+
+        // 2c. Explicit apostrophe cleanly unlocks 2-syllable phrases (`haa'ng` -> `下午`, `co'ng` -> `錯誤`).
+        let (haa_ng, haa_cands) = type_str(&mut comp, "haa'ng", &cache);
+        assert!(
+            haa_ng == "下午" || haa_cands.iter().take(5).any(|c| c.text == "下午"),
+            "`haa'ng` must produce 下午, got `{haa_ng}` top5={:?}",
+            haa_cands.iter().take(5).map(|c| &c.text).collect::<Vec<_>>()
+        );
+        assert_eq!(comp.formatted_preedit(), "haa'ng");
+        let (co_ng, co_cands) = type_str(&mut comp, "co'ng", &cache);
+        assert!(
+            co_ng == "錯誤" || co_cands.iter().take(5).any(|c| c.text == "錯誤"),
+            "`co'ng` must produce 錯誤, got `{co_ng}` top5={:?}",
+            co_cands.iter().take(5).map(|c| &c.text).collect::<Vec<_>>()
+        );
+
+        // 2d. Unattested lazy strings still resolve cleanly without apostrophe (`maam` -> `唔啱`, `moi` -> `唔愛`, `msap` -> `五十`).
+        for (input, expected) in [("maam", "唔啱"), ("moi", "唔愛"), ("msap", "五十")] {
+            let (full, cands) = type_str(&mut comp, input, &cache);
+            let top5: Vec<&str> = cands.iter().take(5).map(|c| c.text.as_str()).collect();
+            assert!(
+                full == expected || top5.contains(&expected),
+                "Unattested lazy `{input}` should surface `{expected}`, got `{full}` top5={top5:?}"
+            );
+        }
+
+        // 2e. Forgiving cross-habit fallbacks in Jyutping (SidneyLau/Yale spellings when exact parse is empty).
+        for (input, expected) in [
+            ("cheung", "長"),
+            ("jeung", "張"),
+            ("heung", "香"),
+            ("yuen", "完"),
+            ("keui", "佢"),
+            ("tsim", "簽"),
+            ("foo", "夫"),
+            ("shing", "成"),
+            ("moon", "滿"),
+        ] {
+            let (_full, cands) = type_str(&mut comp, input, &cache);
+            let top10: Vec<&str> = cands.iter().take(10).map(|c| c.text.as_str()).collect();
+            assert!(
+                top10.contains(&expected),
+                "Jyutping cross-habit fallback `{input}` should include `{expected}` in top 10, got {top10:?}"
+            );
+        }
+
+        // 2f. Trailing partial-syllable phrase prediction.
+        for (input, expected) in [
+            ("neih", "你好"),
+            ("hoengg", "香港"),
+            ("heungg", "香港"),
+            ("mgois", "唔該晒"),
+            ("gwongdungw", "廣東話"),
+        ] {
+            let (full, cands) = type_str(&mut comp, input, &cache);
+            let top5: Vec<&str> = cands.iter().take(5).map(|c| c.text.as_str()).collect();
+            assert!(
+                full == expected || top5.contains(&expected),
+                "Trailing prefix `{input}` should surface `{expected}`, got `{full}` top5={top5:?}"
+            );
+        }
+
+        // 2g. `@CA:` never buries `noh`/`goh`/`mo`/`maam` while `mgs`/`gdw`/`zhj` (Jyutping) and `jhy` (Yale) stay #1 when abbrev=true.
+        for (input, forbidden) in [("noh", "南澳鄉"), ("goh", "吉安鄉"), ("gok", "膠氨芹")] {
+            let (full, cands) = type_str(&mut comp, input, &cache);
+            assert_ne!(
+                full, forbidden,
+                "Phonetic `{input}` must not be hijacked by @CA: `{forbidden}`"
+            );
+            assert_ne!(
+                cands.first().map(|c| c.text.as_str()),
+                Some(forbidden),
+                "Phonetic `{input}` #1 candidate must not be @CA: `{forbidden}`"
+            );
+        }
+        for (input, expected) in [("mgs", "唔該晒"), ("gdw", "廣東話"), ("zhj", "張學友")] {
+            let (full, cands) = type_str(&mut comp, input, &cache);
+            assert_eq!(
+                full, expected,
+                "Jyutping abbrev `{input}` should decode to `{expected}`, got `{full}`"
+            );
+            assert_eq!(
+                cands.first().map(|c| c.text.as_str()),
+                Some(expected),
+                "Jyutping abbrev `{input}` should keep `{expected}` at #1"
+            );
+        }
+        comp.set_config(CantoneseScheme::Yale, true, true, 20, false);
+        let (jhy_full, jhy_cands) = type_str(&mut comp, "jhy", &cache);
+        assert_eq!(jhy_full, "張學友", "Yale abbrev `jhy` should decode to `張學友`, got `{jhy_full}`");
+        assert_eq!(jhy_cands.first().map(|c| c.text.as_str()), Some("張學友"));
+
+        // 2h. Pinning first syllable in `keimo` updates `formatted_preedit()` to `"奇 mo"`.
+        comp.set_config(CantoneseScheme::Yale, true, true, 20, false);
+        let (_full, _cands) = type_str(&mut comp, "keimo", &cache);
+        assert_eq!(comp.formatted_preedit(), "kei mo");
+        comp.move_home();
+        let kei_cands = comp.collect_candidates(&klm, &cache);
+        let kei_choice = kei_cands.into_iter().find(|c| c.text == "奇").expect("奇");
+        comp.apply_candidate_choice(&kei_choice, true, &klm, &mut cache);
+        assert_eq!(comp.formatted_preedit(), "奇 mo");
+
+        // Post-pin multi-syllable segment: frontier stays cursor-free, stepping inside `香港` shows `|`.
+        // Also verifies Yale `keih` / `ngoh` edges never steal the `'h'` onset from `heunggong` / `hai`.
+        let (_f2, _c2) = type_str(&mut comp, "keiheunggong", &cache);
+        comp.move_home();
+        let kc2 = comp.collect_candidates(&klm, &cache).into_iter().find(|c| c.text == "奇").expect("奇");
+        comp.apply_candidate_choice(&kc2, true, &klm, &mut cache);
+        assert_eq!(comp.formatted_preedit(), "奇 heung gong");
+        assert!(comp.is_at_progressive_pin_frontier());
+        comp.move_right(false);
+        assert_eq!(comp.formatted_preedit(), "奇 heung |gong");
+        assert!(!comp.is_at_progressive_pin_frontier());
+
+        let (_f_nh, _c_nh) = type_str(&mut comp, "ngohai", &cache);
+        comp.move_home();
+        let ngo_c = comp.collect_candidates(&klm, &cache).into_iter().find(|c| c.text == "我").expect("我");
+        comp.apply_candidate_choice(&ngo_c, true, &klm, &mut cache);
+        assert_eq!(comp.formatted_preedit(), "我 hai");
+
+        // Cursor between two already-pinned segments must show `|` (not treated as progressive frontier).
+        let (_f3, _c3) = type_str(&mut comp, "sikfaanyat", &cache);
+        comp.move_home();
+        let p0 = comp.collect_candidates(&klm, &cache).into_iter().find(|c| c.text == "食").expect("食");
+        comp.apply_candidate_choice(&p0, true, &klm, &mut cache);
+        let p1 = comp.collect_candidates(&klm, &cache).into_iter().find(|c| c.text == "飯").expect("飯");
+        comp.apply_candidate_choice(&p1, true, &klm, &mut cache);
+        assert!(comp.is_at_progressive_pin_frontier());
+        comp.move_left(false);
+        assert!(!comp.is_at_progressive_pin_frontier());
+        assert!(
+            comp.formatted_preedit().contains('|'),
+            "Cursor between two pinned segments must show `|`, got {:?}",
+            comp.formatted_preedit()
         );
     }
 }

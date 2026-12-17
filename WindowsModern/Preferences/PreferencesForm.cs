@@ -1937,7 +1937,7 @@ namespace KeyKeyPreferences
 
             _chkCantoFuzzy = new CheckBox
             {
-                Text = T("懶音容錯（n/l、ng、gw/g、-n/-ng、-t/-k）", "懒音容错（n/l、ng、gw/g、-n/-ng、-t/-k）", "Fuzzy Cantonese pronunciation (n/l, ng, gw/g)"),
+                Text = T("懶音容錯（n/l、ng/m、gw/g、-n/-ng、-t/-k）", "懒音容错（n/l、ng/m、gw/g、-n/-ng、-t/-k）", "Fuzzy Cantonese pronunciation (n/l, ng/m, gw/g)"),
                 AutoSize = true
             };
             AddRow(schemeGrid, null, _chkCantoFuzzy);
@@ -1971,8 +1971,8 @@ namespace KeyKeyPreferences
             _cmbCantoSpaceMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(280) };
             _cmbCantoSpaceMode.Items.AddRange(new object[]
             {
-                new KeyValuePair<string, string>("NextPage", T("翻到下一頁候選字（經典粵語習慣）", "翻到下一页候选字（经典粤语习惯）", "Next candidate page")),
-                new KeyValuePair<string, string>("SendCandidate", T("送出首選候選字詞", "送出首选候选字词", "Send first / highlighted candidate"))
+                new KeyValuePair<string, string>("SendCandidate", T("送出首選候選字詞（Google 粵語／Rime 習慣）", "送出首选候选字词（Google 粤语／Rime 习惯）", "Send first / highlighted candidate")),
+                new KeyValuePair<string, string>("NextPage", T("翻到下一頁候選字", "翻到下一页候选字", "Next candidate page"))
             });
             _cmbCantoSpaceMode.DisplayMember = "Value";
             AddRow(typingGrid, T("空白鍵功能：", "空格键功能：", "Space Key:"), _cmbCantoSpaceMode);
@@ -5209,7 +5209,7 @@ namespace KeyKeyPreferences
             }
             int cskIdx = _cmbCantoSelKeys.Items.IndexOf(cantoSelKeys);
             _cmbCantoSelKeys.SelectedIndex = cskIdx >= 0 ? cskIdx : 0;
-            bool cantoSpaceSends = _cantoneseDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false);
+            bool cantoSpaceSends = _cantoneseDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", true);
             SelectComboByKey(_cmbCantoSpaceMode, cantoSpaceSends ? "SendCandidate" : "NextPage");
             int cantoBufSize = _cantoneseDoc.GetInt("ComposingTextBufferSize", 15);
             _numCantoBufferSize.Value = Math.Max(_numCantoBufferSize.Minimum, Math.Min(_numCantoBufferSize.Maximum, cantoBufSize));
@@ -5379,7 +5379,7 @@ namespace KeyKeyPreferences
             _cantoneseDoc.SetBool("EnableInitialAbbreviations", _chkCantoAbbrev.Checked);
             _cantoneseDoc.SetString("CandidateSelectionKeys", cantoSel);
             _cantoneseDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey",
-                string.Equals(SelectedComboKey(_cmbCantoSpaceMode, "NextPage"), "SendCandidate", StringComparison.Ordinal));
+                string.Equals(SelectedComboKey(_cmbCantoSpaceMode, "SendCandidate"), "SendCandidate", StringComparison.Ordinal));
             _cantoneseDoc.SetString("ComposingTextBufferSize", ((int)_numCantoBufferSize.Value).ToString());
             _cantoneseDoc.SetBool("UseDynamicFrequency", _chkCantoDynamicFreq.Checked);
             _cantoneseDoc.SetBool("AllowNumericToneInput", _chkCantoNumericTones.Checked);
@@ -6704,11 +6704,11 @@ namespace KeyKeyPreferences
                 return false;
             }
 
-            // 3. Verify Cantonese defaults (Fuzzy & Initial Abbreviations default OFF, Shift+Letter uppercase, dynamic frequency, Space=NextPage, floating bar)
+            // 3. Verify Cantonese defaults (Fuzzy & Initial Abbreviations default OFF, Shift+Letter uppercase, dynamic frequency, Space=SendCandidate, floating bar)
             if (_chkCantoFuzzy.Checked || _chkCantoAbbrev.Checked ||
                 !_chkCantoShiftUppercase.Checked || !_chkCantoDynamicFreq.Checked ||
                 _chkCantoNumericTones.Checked || !_chkShowFloatingBar.Checked ||
-                SelectedComboKey(_cmbCantoSpaceMode, "") != "NextPage") return false;
+                SelectedComboKey(_cmbCantoSpaceMode, "") != "SendCandidate") return false;
 
             // 3b. Verify bundled Keith Li RelaxHK remark and live auto-compose default in Generic tab
             SelectPage(_tabGeneric);

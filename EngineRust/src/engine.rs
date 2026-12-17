@@ -148,6 +148,7 @@ pub struct StepSnapshot {
     pub tool_tip_text: String,
     pub reading_range_utf16: (usize, usize),
     pub candidate_in_control: bool,
+    pub candidate_header: String,
 }
 
 #[derive(Debug, Clone)]
@@ -179,7 +180,7 @@ impl Default for SmartCantoneseConfig {
             clear_composing_text_with_esc: true,
             move_cursor_after_selection: true,
             cursor_at_end_of_target_block: false,
-            use_space_as_first_candidate: false,
+            use_space_as_first_candidate: true,
             shift_key_always_commit_uppercase: true,
             use_dynamic_frequency: true,
             allow_numeric_tone_input: false,
@@ -890,7 +891,7 @@ impl EngineRuntime {
                 !cfg.cursor_at_end_of_target_block,
             );
             cfg.use_space_as_first_candidate =
-                root.get_bool("UseSpaceAsFirstCandidateSelectionKey", false);
+                root.get_bool("UseSpaceAsFirstCandidateSelectionKey", true);
             cfg.shift_key_always_commit_uppercase =
                 root.get_bool("ShiftKeyAlwaysCommitUppercaseCharacters", true);
             cfg.use_dynamic_frequency = root.get_bool("UseDynamicFrequency", true);
@@ -3549,7 +3550,7 @@ impl EngineSession {
         }
 
         // In SmartCantonese, candidates stay live and non-modal during typing (like rime-cantonese,
-        // TypeDuck, and macOS Cantonese): 1..9, 0 select immediately, Space pages (default) or sends
+        // TypeDuck, and macOS Cantonese): 1..9, 0 select immediately, Space sends (default) or pages
         // per user setting, `-`/`=`/`PgUp`/`PgDn` page, while letters, Backspace, arrows, Tab, and
         // HK punctuation flow seamlessly.
         if let CandidateState::Cantonese { focused, .. } = &self.candidates {
@@ -4045,7 +4046,9 @@ impl EngineSession {
                     return Some(true);
                 }
                 if !focused
-                    && (cfg.show_candidate_list_with_space || self.cantonese.is_cursor_before_end())
+                    && (cfg.show_candidate_list_with_space
+                        || (self.cantonese.is_cursor_before_end()
+                            && !self.cantonese.is_at_progressive_pin_frontier()))
                 {
                     if let CandidateState::Cantonese { focused: f, .. } = &mut self.candidates {
                         *f = true;
@@ -6169,6 +6172,9 @@ impl EngineSession {
             snap.composing_text = text;
             snap.cursor_index_utf16 = cursor_u16;
             snap.solid_highlight_ranges = highlights;
+            if !self.cantonese.is_empty() && !self.cantonese.is_marking() {
+                snap.candidate_header = self.cantonese.formatted_preedit();
+            }
         } else if self.active_im == "SmartMandarin" {
             let active_reading = self.bpmf.composed_string();
             let reading_u16 = active_reading.encode_utf16().count();
@@ -8151,12 +8157,31 @@ aA 大小混合
             &["識", "惜", "色", "錫", "食"],
             "True usage-frequency ranking must persist across restarts (3x 識 > 2x 惜 > 1x newer 色 > 1x older 錫 > static 食)"
         );
-        // Default Space behavior (`UseSpaceAsFirstCandidateSelectionKey = false`):
+        // Default Space behavior (`UseSpaceAsFirstCandidateSelectionKey = true`, Google Cantonese / Rime):
+        // Space commits the highlighted #1 candidate (`識`) immediately, then re-type and verify explicit `false` paging.
+        let space_commit = sess2.handle_ov_key(&mut rt2, KEY_SPACE, 0, "");
+        assert!(
+            space_commit.committed_text == "識" && !space_commit.candidate_visible,
+            "Default SmartCantonese Space must commit highlighted #1 candidate (識), got {:?}",
+            space_commit
+        );
+
+        // Explicit next-page mode (`UseSpaceAsFirstCandidateSelectionKey = false`):
         // Space advances to next candidate page (0 -> 1 -> 0); Esc hides panel, Space re-opens it; Enter commits #1 (`識`).
+        let canto_plist_path = user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist");
+        fs::write(
+            &canto_plist_path,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>UseSpaceAsFirstCandidateSelectionKey</key><string>false</string></dict></plist>",
+        )
+        .unwrap();
+        rt2.check_and_reload_config_if_needed(true, false);
+        for b in b"sik" {
+            sess2.handle_ov_key(&mut rt2, *b as u32, 0, "");
+        }
         let space_p2 = sess2.handle_ov_key(&mut rt2, KEY_SPACE, 0, "");
         assert!(
             space_p2.candidate_visible && space_p2.current_page == 1 && space_p2.committed_text.is_empty(),
-            "Default SmartCantonese Space must flip to page 2 without committing, got {:?}",
+            "Explicit UseSpaceAsFirstCandidateSelectionKey=false must flip to page 2 without committing, got {:?}",
             space_p2
         );
         let space_p1 = sess2.handle_ov_key(&mut rt2, KEY_SPACE, 0, "");
@@ -8173,6 +8198,8 @@ aA 大小混合
         );
         let enter_commit = sess2.handle_ov_key(&mut rt2, KEY_RETURN, 0, "");
         assert_eq!(enter_commit.committed_text, "識");
+        let _ = fs::remove_file(&canto_plist_path);
+        rt2.check_and_reload_config_if_needed(true, false);
 
         // 5. Progressive left-to-right multi-syllable selection (`sikfaan` -> `識` -> `番` -> auto-commit `識番`)
         let mut s_sf = StepSnapshot::default();
@@ -8715,10 +8742,10 @@ go 哥
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>SmartCantonese</string></dict></plist>",
         )
         .unwrap();
-        // Legacy plist with ShowCandidateListWithSpace=true and default UseSpaceAsFirstCandidateSelectionKey=false
+        // Legacy plist with ShowCandidateListWithSpace=true and explicit UseSpaceAsFirstCandidateSelectionKey=false
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string><key>ShowCandidateListWithSpace</key><string>true</string></dict></plist>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string><key>ShowCandidateListWithSpace</key><string>true</string><key>UseSpaceAsFirstCandidateSelectionKey</key><string>false</string></dict></plist>",
         )
         .unwrap();
 
@@ -9989,6 +10016,120 @@ abc 乙
             }
             sess.clear();
         }
+
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_gboard_rime_candidate_header_and_default_space() {
+        let root = std::env::temp_dir().join(format!(
+            "kk_engine_gboard_rime_hdr_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        let mut unigrams: BTreeMap<String, Vec<(String, f32, f32)>> = BTreeMap::new();
+        unigrams.insert(
+            "@C:kei".to_string(),
+            vec![("企".to_string(), -2.0, 0.0), ("奇".to_string(), -2.2, 0.0)],
+        );
+        unigrams.insert(
+            "@C:mo".to_string(),
+            vec![
+                ("摸".to_string(), -2.0, 0.0),
+                ("摩".to_string(), -2.2, 0.0),
+                ("麼".to_string(), -2.4, 0.0),
+            ],
+        );
+        unigrams.insert(
+            "@C:m".to_string(),
+            vec![("唔".to_string(), -1.5, 0.0)],
+        );
+        unigrams.insert(
+            "@C:ngo".to_string(),
+            vec![("我".to_string(), -1.5, 0.0)],
+        );
+        unigrams.insert(
+            "ㄇㄛ".to_string(),
+            vec![("摸".to_string(), -1.5, 0.0)],
+        );
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "2.3.1-test".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string></dict></plist>\n",
+        )
+        .unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        let mut snap = StepSnapshot::default();
+        for b in b"keimo" {
+            snap = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert_eq!(snap.candidate_header, "kei mo", "Segmented romanization header must show `kei mo`");
+        assert!(snap.composing_text == "企摸", "Inline composing text stays converted Chinese, got {:?}", snap.composing_text);
+
+        // Moving left inside the buffer displays the interior cursor bar `|`
+        let left = sess.handle_ov_key(&mut rt, KEY_LEFT, 0, "");
+        assert_eq!(left.candidate_header, "kei |mo", "Interior cursor must render `|` in header");
+
+        // Shift+Left phrase marking hides candidate_header
+        sess.handle_ov_key(&mut rt, KEY_END, 0, "");
+        let mark = sess.handle_ov_key(&mut rt, KEY_LEFT, MOD_SHIFT, "");
+        assert!(mark.candidate_header.is_empty(), "candidate_header must be empty while phrase-marking");
+        sess.handle_ov_key(&mut rt, KEY_RIGHT, 0, "");
+
+        // Pin `奇` then inspect header `奇 mo`
+        sess.handle_ov_key(&mut rt, KEY_HOME, 0, "");
+        let foc = sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        let kei_pos = foc.candidates.iter().position(|c| c == "奇").expect("奇");
+        let after_kei = sess.handle_ov_key(&mut rt, (b'1' + kei_pos as u8) as u32, 0, "");
+        assert_eq!(after_kei.candidate_header, "奇 mo", "Pinned Chinese + unpinned romanization header");
+
+        // Single Space at the progressive pin frontier immediately selects #1 (`摸`) and commits `奇摸`.
+        let sp_pin = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(sp_pin.committed_text, "奇摸", "Single Space at progressive pin frontier must commit 奇摸 immediately");
+        assert!(sp_pin.candidate_header.is_empty());
+
+        // SmartMandarin keeps candidate_header empty
+        assert!(rt.set_primary_input_method("SmartMandarin"));
+        sess.clear();
+        let m_snap = sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
+        assert!(m_snap.candidate_header.is_empty(), "SmartMandarin must keep candidate_header empty");
+
+        // Fresh default Space (UseSpaceAsFirstCandidateSelectionKey omitted -> true) commits #1 at end of buffer,
+        // and `mo` with fuzzy=true keeps `麼` without hijacking to `唔我`.
+        assert!(rt.set_primary_input_method("SmartCantonese"));
+        sess.clear();
+        for b in b"mo" {
+            snap = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert_eq!(snap.candidate_header, "mo");
+        assert!(snap.candidates.contains(&"麼".to_string()));
+        assert!(!snap.candidates.first().map(|s| s == "唔我").unwrap_or(false));
+        let sp = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(sp.committed_text, "摸", "Default Space must commit #1 candidate immediately");
+        assert!(sp.candidate_header.is_empty());
 
         drop(rt);
         let _ = fs::remove_dir_all(&root);

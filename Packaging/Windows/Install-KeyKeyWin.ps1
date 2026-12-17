@@ -598,15 +598,15 @@ function Ensure-SmartCantonesePlistDefaults {
             }
         }
         foreach ($seed in @(
-            @("UseSpaceAsFirstCandidateSelectionKey", $hasUseSpace),
-            @("FuzzyLazySounds", $hasFuzzy),
-            @("EnableInitialAbbreviations", $hasAbbrev)
+            @("UseSpaceAsFirstCandidateSelectionKey", $hasUseSpace, "true"),
+            @("FuzzyLazySounds", $hasFuzzy, "false"),
+            @("EnableInitialAbbreviations", $hasAbbrev, "false")
         )) {
             if (-not $seed[1]) {
                 $k = $doc.CreateElement("key")
                 $k.InnerText = $seed[0]
                 $v = $doc.CreateElement("string")
-                $v.InnerText = "false"
+                $v.InnerText = $seed[2]
                 [void]$dict.AppendChild($k)
                 [void]$dict.AppendChild($v)
                 $modified = $true

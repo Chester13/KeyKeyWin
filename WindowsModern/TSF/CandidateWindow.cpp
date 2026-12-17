@@ -200,6 +200,7 @@ void CandidateWindow::discardD2DResources() {
 
 void CandidateWindow::computeLayout(UINT dpi, int maxWorkWidth, int& outWidth, int& outHeight) {
     m_itemRects.clear();
+    m_headerRect = {};
     m_layoutDpi = dpi;
     ensureD2DResources();
     const float scale = static_cast<float>(dpi) / 96.0f;
@@ -208,6 +209,7 @@ void CandidateWindow::computeLayout(UINT dpi, int maxWorkWidth, int& outWidth, i
     // DirectWrite font sizes are in 1/96" DIPs; convert typographic points (1/72") -> DIPs (4/3).
     const float candFontDip = static_cast<float>(clampedPt) * (96.0f / 72.0f) * scale;
     const float keyFontDip = (std::max)(11.5f * scale, candFontDip * 0.74f);
+    const float headerFontDip = (std::max)(11.5f * scale, candFontDip * 0.76f);
     const float footerFontDip = (std::max)(11.5f * scale, candFontDip * 0.62f);
     const int fallbackGlyphPx = static_cast<int>(std::ceil(candFontDip));
 
@@ -293,6 +295,40 @@ void CandidateWindow::computeLayout(UINT dpi, int maxWorkWidth, int& outWidth, i
         return EstimateCandidateWidthFallback(s, fallbackGlyphPx);
     };
 
+    int headerLineH = 0;
+    int headerTextW = 0;
+    int headerBlockH = 0;
+    if (!m_data.headerText.empty()) {
+        headerLineH = static_cast<int>(std::ceil(headerFontDip * 1.28f));
+        headerTextW = EstimateCandidateWidthFallback(m_data.headerText, static_cast<int>(std::ceil(headerFontDip)));
+        if (m_dwriteFactory) {
+            IDWriteTextFormat* headerMeasureFmt = nullptr;
+            if (SUCCEEDED(m_dwriteFactory->CreateTextFormat(
+                    L"Microsoft JhengHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                    headerFontDip, L"zh-HK", &headerMeasureFmt)) && headerMeasureFmt) {
+                headerMeasureFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                IDWriteTextLayout* hLayout = nullptr;
+                if (SUCCEEDED(m_dwriteFactory->CreateTextLayout(
+                        m_data.headerText.c_str(), static_cast<UINT32>(m_data.headerText.size()),
+                        headerMeasureFmt, 4096.0f, 256.0f, &hLayout)) && hLayout) {
+                    DWRITE_TEXT_METRICS hm = {};
+                    if (SUCCEEDED(hLayout->GetMetrics(&hm))) {
+                        if (hm.height > 0.0f) {
+                            headerLineH = static_cast<int>(std::ceil(hm.height));
+                        }
+                        if (hm.widthIncludingTrailingWhitespace > 0.0f) {
+                            headerTextW = static_cast<int>(std::ceil(hm.widthIncludingTrailingWhitespace));
+                        }
+                    }
+                    hLayout->Release();
+                }
+                headerMeasureFmt->Release();
+            }
+        }
+        headerBlockH = headerLineH + ScaleByDpi(7, dpi);
+    }
+
     if (m_data.horizontal) {
         const int minPopupW = ScaleByDpi(96, dpi);
         const int maxPopupW = (std::max)(minPopupW, maxWorkWidth);
@@ -302,8 +338,8 @@ void CandidateWindow::computeLayout(UINT dpi, int maxWorkWidth, int& outWidth, i
         const int gapY = ScaleByDpi(3, dpi);
 
         int curX = pad;
-        int curY = pad;
-        int maxRightSeen = pad;
+        int curY = pad + headerBlockH;
+        int maxRightSeen = (headerBlockH > 0) ? (pad + ScaleByDpi(12, dpi) + headerTextW) : pad;
         for (size_t i = 0; i < m_data.candidates.size(); ++i) {
             int textW = measureTextWidthPx(m_data.candidates[i]) + ScaleByDpi(2, dpi);
             int itemW = (std::min)(maxSingleItemW, (std::max)(ScaleByDpi(44, dpi), keyLeadPad + keyBoxW + keyGap + textW + itemTrailPad));
@@ -332,6 +368,9 @@ void CandidateWindow::computeLayout(UINT dpi, int maxWorkWidth, int& outWidth, i
             m_nextPageRect = {};
         }
         outWidth = (std::min)(maxPopupW, (std::max)(maxRightSeen + pad, minPopupW));
+        if (headerBlockH > 0) {
+            m_headerRect = {pad + ScaleByDpi(4, dpi), pad, outWidth - pad - ScaleByDpi(4, dpi), pad + headerLineH + ScaleByDpi(2, dpi)};
+        }
         outHeight = curY + rowH + pad;
     } else {
         int maxTextW = fallbackGlyphPx;
@@ -344,11 +383,17 @@ void CandidateWindow::computeLayout(UINT dpi, int maxWorkWidth, int& outWidth, i
             ? (std::max)(ScaleByDpi(124, dpi), minFooterVertW)
             : ScaleByDpi(108, dpi);
         int contentW = pad * 2 + keyLeadPad + keyBoxW + keyGap + maxTextW + itemTrailPad + ScaleByDpi(4, dpi);
+        if (headerBlockH > 0) {
+            contentW = (std::max)(contentW, pad * 2 + ScaleByDpi(12, dpi) + headerTextW);
+        }
         int maxVertW = (std::max)(minVertW,
                                   (std::min)(ScaleByDpi(640, dpi), maxWorkWidth - ScaleByDpi(24, dpi)));
         outWidth = (std::clamp)(contentW, minVertW, maxVertW);
+        if (headerBlockH > 0) {
+            m_headerRect = {pad + ScaleByDpi(4, dpi), pad, outWidth - pad - ScaleByDpi(4, dpi), pad + headerLineH + ScaleByDpi(2, dpi)};
+        }
 
-        int curY = pad;
+        int curY = pad + headerBlockH;
         for (size_t i = 0; i < m_data.candidates.size(); ++i) {
             RECT r = {pad, curY, outWidth - pad, curY + rowH};
             m_itemRects.push_back(r);
@@ -690,6 +735,7 @@ void CandidateWindow::renderToTarget(ID2D1RenderTarget* rt,
     const int clampedPt = (std::clamp)(m_data.fontSizePt, 11, 28);
     const float candFontDip = static_cast<float>(clampedPt) * (96.0f / 72.0f) * scale;
     const float keyFontDip = (std::max)(11.5f * scale, candFontDip * 0.74f);
+    const float headerFontDip = (std::max)(11.5f * scale, candFontDip * 0.76f);
     const float footerFontDip = (std::max)(11.5f * scale, candFontDip * 0.62f);
     const float keyLeadPad = 6.0f * scale;
     const bool wideKey = HasWideSelectionKeys(m_data.selectionKeys);
@@ -726,6 +772,41 @@ void CandidateWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (footerFmt) {
         footerFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         footerFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
+
+    if (!m_data.headerText.empty() && m_headerRect.bottom > m_headerRect.top && textBrush) {
+        IDWriteTextFormat* headerFmt = nullptr;
+        if (SUCCEEDED(m_dwriteFactory->CreateTextFormat(
+                L"Microsoft JhengHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                headerFontDip, L"zh-HK", &headerFmt)) && headerFmt) {
+            headerFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            headerFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            IDWriteInlineObject* hEllipsis = nullptr;
+            DWRITE_TRIMMING hTrim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            if (SUCCEEDED(m_dwriteFactory->CreateEllipsisTrimmingSign(headerFmt, &hEllipsis)) && hEllipsis) {
+                headerFmt->SetTrimming(&hTrim, hEllipsis);
+                hEllipsis->Release();
+            } else {
+                headerFmt->SetTrimming(&hTrim, nullptr);
+            }
+            D2D1_RECT_F hr = D2D1::RectF(
+                static_cast<float>(m_headerRect.left),
+                static_cast<float>(m_headerRect.top),
+                static_cast<float>(m_headerRect.right),
+                static_cast<float>(m_headerRect.bottom));
+            ID2D1SolidColorBrush* hFg = pal.isDark ? textBrush : (accentBrush ? accentBrush : textBrush);
+            rt->DrawTextW(m_data.headerText.c_str(),
+                          static_cast<UINT32>(m_data.headerText.size()),
+                          headerFmt, hr, hFg);
+            headerFmt->Release();
+        }
+        if (borderBrush) {
+            const float divY = static_cast<float>(m_headerRect.bottom) + 2.0f * scale;
+            rt->DrawLine(D2D1::Point2F(5.0f * scale, divY),
+                         D2D1::Point2F(w - 5.0f * scale, divY),
+                         borderBrush, 1.0f);
+        }
     }
 
     static constexpr wchar_t kDefaultSelKeys[10] = {L'1', L'2', L'3', L'4', L'5', L'6', L'7', L'8', L'9', L'0'};

@@ -30,6 +30,7 @@ struct CandidateWindowData {
     std::string highlightColor;
     std::string backgroundColor;
     std::string textColor;
+    std::wstring headerText;
 };
 
 class CandidateWindow {
@@ -52,6 +53,7 @@ public:
     const std::vector<RECT>& itemRects() const { return m_itemRects; }
     RECT prevPageRect() const { return m_prevPageRect; }
     RECT nextPageRect() const { return m_nextPageRect; }
+    RECT headerRect() const { return m_headerRect; }
     int hoverIndex() const { return m_hoverIndex; }
     void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
     bool hasRenderTargetForTest() const { return m_presenter.hasTarget(); }
@@ -81,6 +83,7 @@ private:
     std::vector<RECT> m_itemRects;
     RECT m_prevPageRect = {};
     RECT m_nextPageRect = {};
+    RECT m_headerRect = {};
     int m_hoverIndex = -1;
     UINT m_layoutDpi = 96;
     bool m_hasNativeDwmBorder = false;

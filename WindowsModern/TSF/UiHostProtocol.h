@@ -27,7 +27,7 @@ constexpr const wchar_t* kUiHostEvictEventName = L"Local\\KeyKeyWin_EvictRuntime
 constexpr UINT kMsgUiHostCallback = WM_APP + 0x52;
 
 constexpr uint32_t kUiHostProtocolMagic = 0x4B4B5548u; // 'KKUH'
-constexpr uint32_t kUiHostProtocolVersion = 1u;
+constexpr uint32_t kUiHostProtocolVersion = 2u;
 constexpr uint32_t kUiHostMaxPayloadBytes = 512u * 1024u;
 constexpr uint32_t kUiHostMaxStringChars = 16384u;
 constexpr uint32_t kUiHostMaxListItems = 4096u;
@@ -161,6 +161,7 @@ public:
         writeString(data.highlightColor);
         writeString(data.backgroundColor);
         writeString(data.textColor);
+        writeWString(data.headerText);
     }
 
     void writeFloatingBarState(const FloatingBarState& st) {
@@ -349,7 +350,7 @@ public:
             !readBool(out.horizontal) || !readI32(fontPt) || !readI32(maxWork) ||
             !readString(out.themeMode) || !readBool(out.inControl) ||
             !readString(out.highlightColor) || !readString(out.backgroundColor) ||
-            !readString(out.textColor)) {
+            !readString(out.textColor) || !readWString(out.headerText)) {
             return false;
         }
         out.highlightedIndex = hi;

@@ -1609,13 +1609,31 @@ int main(int argc, char* argv[]) {
                 Expect(sReload.candidateVisible && sReload.candidates.size() >= 2 &&
                        sReload.candidates[0] == target3 && sReload.candidates[1] == target2,
                        "Section 23a: Cantonese usage-frequency ranking persists across runtime restarts (3x > 2x)");
-                // Default Space behavior (`UseSpaceAsFirstCandidateSelectionKey = false`):
+                // Default Space behavior (`UseSpaceAsFirstCandidateSelectionKey = true`, Google Cantonese / Rime):
+                // Space commits highlighted #1 candidate (`target3`) immediately at end of buffer.
+                KeyKeyStepResult spDefaultCommit = fs->handleOVKey(OVKeyCode::Space, 0);
+                Expect(spDefaultCommit.committedText == target3 && !spDefaultCommit.candidateVisible,
+                       "Section 23a: Default SmartCantonese Space commits highlighted #1 candidate");
+
+                // Explicit next-page mode (`UseSpaceAsFirstCandidateSelectionKey = false`):
                 // Space advances pages (0 -> 1 -> ... -> 0) without committing; Enter commits #1 (`target3`).
+                {
+                    std::ofstream spfs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+                    spfs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                         << "<plist version=\"1.0\"><dict>\n"
+                         << "  <key>UseSpaceAsFirstCandidateSelectionKey</key><string>false</string>\n"
+                         << "</dict></plist>\n";
+                }
+                freqReloadRt.checkAndReloadConfigIfNeeded(true);
+                KeyKeyStepResult sPageReload;
+                for (char ch : std::string("sik")) sPageReload = fs->handleOVKey(static_cast<uint32_t>(ch), 0);
+                Expect(sPageReload.candidateVisible && !sPageReload.candidates.empty() && sPageReload.candidates[0] == target3,
+                       "Section 23a: Explicit next-page mode still highlights top candidate");
                 KeyKeyStepResult spNext = fs->handleOVKey(OVKeyCode::Space, 0);
                 Expect(spNext.candidateVisible && spNext.currentPage == 1 && spNext.committedText.empty(),
-                       "Section 23a: Default SmartCantonese Space flips to candidate page 2 without committing");
+                       "Section 23a: Explicit UseSpaceAsFirstCandidateSelectionKey=false flips to page 2 without committing");
                 KeyKeyStepResult spWrap = spNext;
-                for (size_t step = 1; step < sReload.pageCount; ++step) {
+                for (size_t step = 1; step < sPageReload.pageCount; ++step) {
                     spWrap = fs->handleOVKey(OVKeyCode::Space, 0);
                 }
                 Expect(spWrap.candidateVisible && spWrap.currentPage == 0 && !spWrap.candidates.empty() &&
@@ -1624,23 +1642,6 @@ int main(int argc, char* argv[]) {
                 KeyKeyStepResult entCommit = fs->handleOVKey(OVKeyCode::Return, 0);
                 Expect(entCommit.committedText == target3 && !entCommit.candidateVisible,
                        "Section 23a: Enter commits highlighted #1 Cantonese candidate after Space paging");
-
-                // Opt-in Space-sends-first-candidate (`UseSpaceAsFirstCandidateSelectionKey = true`)
-                {
-                    std::ofstream spfs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
-                    spfs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                         << "<plist version=\"1.0\"><dict>\n"
-                         << "  <key>UseSpaceAsFirstCandidateSelectionKey</key><string>true</string>\n"
-                         << "</dict></plist>\n";
-                }
-                freqReloadRt.checkAndReloadConfigIfNeeded(true);
-                KeyKeyStepResult sSendReload;
-                for (char ch : std::string("sik")) sSendReload = fs->handleOVKey(static_cast<uint32_t>(ch), 0);
-                Expect(sSendReload.candidateVisible && !sSendReload.candidates.empty() && sSendReload.candidates[0] == target3,
-                       "Section 23a: Opt-in Space-send mode still highlights top candidate");
-                KeyKeyStepResult spCommit = fs->handleOVKey(OVKeyCode::Space, 0);
-                Expect(spCommit.committedText == target3 && !spCommit.candidateVisible,
-                       "Section 23a: Opt-in UseSpaceAsFirstCandidateSelectionKey=true commits highlighted #1 candidate on Space");
                 std::filesystem::remove(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", ec);
                 freqReloadRt.checkAndReloadConfigIfNeeded(true);
 
@@ -3720,6 +3721,141 @@ int main(int argc, char* argv[]) {
             s11->clearComposition();
         }
         s11->deactivate();
+    }
+
+    // 32. SmartCantonese Gboard / Rime alignment: fuzzy+abbrev syllable integrity, 4-tier DAG,
+    //     trailing partial-syllable prediction, FFI candidateHeader, default Space commit,
+    //     and untouched personal Relaxhk.cin.
+    {
+        std::filesystem::path grUser = tempUser / "SmartCantoGboardRime";
+        std::filesystem::create_directories(grUser, ec);
+        auto writeCantoScheme = [&](const std::string& scheme, bool fuzzy, bool abbrev) {
+            std::ofstream ofs(grUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                << "<plist version=\"1.0\"><dict>\n"
+                << "  <key>RomanizationScheme</key><string>" << scheme << "</string>\n"
+                << "  <key>FuzzyLazySounds</key><string>" << (fuzzy ? "true" : "false") << "</string>\n"
+                << "  <key>EnableInitialAbbreviations</key><string>" << (abbrev ? "true" : "false") << "</string>\n"
+                << "</dict></plist>\n";
+        };
+        writeCantoScheme("Yale", true, true);
+        KeyKeyEngineRuntime grRt(dataDir, grUser.wstring(), "zh_HK", false);
+        Expect(grRt.isInitialized(), "Section 32: Gboard/Rime alignment runtime initialized");
+        Expect(grRt.setPrimaryInputMethod("SmartCantonese"), "Section 32: select SmartCantonese");
+        auto s32 = grRt.createSession();
+        s32->activate();
+
+        auto typeKeys = [&](const std::string& seq) -> KeyKeyStepResult {
+            s32->clearComposition();
+            KeyKeyStepResult last;
+            for (char ch : seq) {
+                last = s32->handleOVKey(static_cast<uint32_t>(static_cast<unsigned char>(ch)), 0);
+            }
+            return last;
+        };
+        auto hasInTop = [](const std::vector<std::wstring>& cands, const std::wstring& target, size_t n) -> bool {
+            const size_t lim = (std::min)(cands.size(), n);
+            for (size_t i = 0; i < lim; ++i) {
+                if (cands[i] == target) return true;
+            }
+            return false;
+        };
+        auto countCodePoints = [](const std::wstring& s) -> size_t {
+            size_t count = 0;
+            for (size_t i = 0; i < s.size(); ++i) {
+                ++count;
+                if (s[i] >= 0xD800 && s[i] <= 0xDBFF && i + 1 < s.size() &&
+                    s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF) {
+                    ++i;
+                }
+            }
+            return count;
+        };
+
+        if (grRt.unigramCount() > 100000) {
+            for (const std::string& scheme : {"Yale", "Jyutping", "SidneyLau", "EduHK"}) {
+                writeCantoScheme(scheme, true, true);
+                grRt.checkAndReloadConfigIfNeeded(true);
+                for (const std::string& inp : {"mo", "moh"}) {
+                    KeyKeyStepResult r = typeKeys(inp);
+                    Expect(r.composingText != L"\u5514\u6211",
+                           "Section 32: " + scheme + " `" + inp + "` with fuzzy+abbrev never hijacks to 唔我");
+                    Expect(hasInTop(r.candidates, L"\u9EBC", 10),
+                           "Section 32: " + scheme + " `" + inp + "` with fuzzy+abbrev keeps 麼 in Page 1");
+                }
+            }
+
+            writeCantoScheme("Jyutping", true, true);
+            grRt.checkAndReloadConfigIfNeeded(true);
+            for (const std::string& syl : {"haang", "cong", "jaang"}) {
+                KeyKeyStepResult r = typeKeys(syl);
+                Expect(countCodePoints(r.composingText) == 1 &&
+                       r.composingText != L"\u4E0B\u5348" &&
+                       r.composingText != L"\u932F\u8AA4" &&
+                       r.composingText != L"\u4E5F\u5514",
+                       "Section 32: Jyutping fuzzy+abbrev `" + syl + "` stays 1-character");
+            }
+            KeyKeyStepResult rHaangApos = typeKeys("haa'ng");
+            Expect(rHaangApos.composingText == L"\u4E0B\u5348" || hasInTop(rHaangApos.candidates, L"\u4E0B\u5348", 5),
+                   "Section 32: Explicit `haa'ng` surfaces 下午");
+            KeyKeyStepResult rMaam = typeKeys("maam");
+            Expect(rMaam.composingText == L"\u5514\u5571" || hasInTop(rMaam.candidates, L"\u5514\u5571", 5),
+                   "Section 32: Unattested lazy `maam` surfaces 唔啱");
+            KeyKeyStepResult rNeih = typeKeys("neih");
+            Expect(rNeih.composingText == L"\u4F60\u597D" || hasInTop(rNeih.candidates, L"\u4F60\u597D", 5),
+                   "Section 32: Jyutping trailing-prefix `neih` surfaces 你好");
+            for (const std::string& hk : {"hoengg", "heungg"}) {
+                KeyKeyStepResult rHk = typeKeys(hk);
+                Expect(rHk.composingText == L"\u9999\u6E2F" || hasInTop(rHk.candidates, L"\u9999\u6E2F", 5),
+                       "Section 32: Jyutping trailing-prefix `" + hk + "` surfaces 香港");
+            }
+            KeyKeyStepResult rMgs = typeKeys("mgs");
+            Expect(rMgs.composingText == L"\u5514\u8A72\u6652",
+                   "Section 32: Abbreviation `mgs` decodes to 唔該晒");
+            KeyKeyStepResult rNoh = typeKeys("noh");
+            Expect(rNoh.composingText != L"\u5357\u6FB3\u9109" &&
+                   (rNoh.candidates.empty() || rNoh.candidates[0] != L"\u5357\u6FB3\u9109"),
+                   "Section 32: Phonetic `noh` is not hijacked by @CA: 南澳鄉");
+        }
+
+        // FFI candidateHeader (`kei mo` -> `奇 mo`) and default Space commit
+        writeCantoScheme("Yale", true, true);
+        grRt.checkAndReloadConfigIfNeeded(true);
+        KeyKeyStepResult rKeiMo = typeKeys("keimo");
+        Expect(rKeiMo.candidateHeader == L"kei mo",
+               "Section 32: FFI candidateHeader decodes `keimo` as `kei mo`");
+        s32->handleOVKey(OVKeyCode::Home, 0);
+        KeyKeyStepResult rFoc = s32->handleOVKey(OVKeyCode::Down, 0);
+        int keiPos = -1;
+        for (size_t i = 0; i < rFoc.candidates.size(); ++i) {
+            if (rFoc.candidates[i] == L"\u5947") { keiPos = static_cast<int>(i); break; }
+        }
+        Expect(keiPos >= 0, "Section 32: `奇` appears on Page 1 for `kei`");
+        if (keiPos >= 0) {
+            KeyKeyStepResult rPinned = s32->handleOVKey(static_cast<uint32_t>('1' + keiPos), 0);
+            Expect(rPinned.candidateHeader == L"\u5947 mo",
+                   "Section 32: Pinning `奇` updates candidateHeader to `奇 mo`");
+        }
+        KeyKeyStepResult rMo = typeKeys("mo");
+        Expect(rMo.candidateHeader == L"mo", "Section 32: `mo` candidateHeader is `mo`");
+        KeyKeyStepResult rSpace = s32->handleOVKey(OVKeyCode::Space, 0);
+        Expect(!rSpace.committedText.empty() && rSpace.candidateHeader.empty(),
+               "Section 32: Default Space commits #1 candidate and clears candidateHeader");
+
+        // Personal Relaxhk.cin remains untouched (`mo` lacks `麼`, `moh` contains `麼`)
+        Expect(grRt.setPrimaryInputMethod("Generic-Relaxhk-cin"), "Section 32: select Generic-Relaxhk-cin");
+        KeyKeyStepResult rxMo = typeKeys("mo");
+        if (!rxMo.candidateVisible && !rxMo.composingText.empty()) rxMo = s32->handleOVKey(OVKeyCode::Space, 0);
+        Expect(!hasInTop(rxMo.candidates, L"\u9EBC", rxMo.candidates.size()) &&
+               rxMo.committedText != L"\u9EBC",
+               "Section 32: Personal Relaxhk.cin `mo` does not contain 麼");
+        KeyKeyStepResult rxMoh = typeKeys("moh");
+        if (!rxMoh.candidateVisible && !rxMoh.composingText.empty()) rxMoh = s32->handleOVKey(OVKeyCode::Space, 0);
+        Expect(hasInTop(rxMoh.candidates, L"\u9EBC", rxMoh.candidates.size()) ||
+               rxMoh.committedText == L"\u9EBC",
+               "Section 32: Personal Relaxhk.cin `moh` keeps 麼");
+        s32->clearComposition();
+        s32->deactivate();
     }
 
     std::filesystem::remove_all(tempUser, ec);

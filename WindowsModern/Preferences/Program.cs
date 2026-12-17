@@ -418,9 +418,9 @@ namespace KeyKeyPreferences
                     cantoDefaults.GetBool("EnableInitialAbbreviations", true) ||
                     !cantoDefaults.GetBool("UseDynamicFrequency", false) ||
                     cantoDefaults.GetBool("AllowNumericToneInput", true) ||
-                    cantoDefaults.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) ||
+                    !cantoDefaults.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) ||
                     cantoDefaults.GetString("CandidateSelectionKeys", "") != "1234567890")
-                    throw new Exception("SmartCantonese defaults should have FuzzyLazySounds=false, EnableInitialAbbreviations=false, UseDynamicFrequency=true, AllowNumericToneInput=false, UseSpaceAsFirstCandidateSelectionKey=false, and CandidateSelectionKeys=1234567890.");
+                    throw new Exception("SmartCantonese defaults should have FuzzyLazySounds=false, EnableInitialAbbreviations=false, UseDynamicFrequency=true, AllowNumericToneInput=false, UseSpaceAsFirstCandidateSelectionKey=true, and CandidateSelectionKeys=1234567890.");
 
                 // 1b. Verify live UI language hot-swap on Apply, disabled ChineseConverterToggleKey, and auto-filled phrase reading.
                 using (var langForm = new PreferencesForm(isolatedDir, systemDb, false, "zh-HK", false))
@@ -622,7 +622,7 @@ namespace KeyKeyPreferences
                         throw new Exception("Apply button did not enable after modifying settings.");
                     customForm.SetCantoneseOptionsForTest("Yale", true, true);
                     customForm.SetCantoneseAdvancedForTest(true, true);
-                    customForm.SetCantoneseSpaceModeForTest(true);
+                    customForm.SetCantoneseSpaceModeForTest(false);
                     customForm.SetReverseLookupForTest("ReverseLookup-Cantonese-Yale");
                     customForm.AddUserCannedSnippetForTest("\u81EA\u8A02\u7F50\u982D", false, "user@example.com");
 
@@ -671,7 +671,7 @@ namespace KeyKeyPreferences
                     !cantoDocCheck.GetBool("EnableInitialAbbreviations", false) ||
                     !cantoDocCheck.GetBool("UseDynamicFrequency", false) ||
                     !cantoDocCheck.GetBool("AllowNumericToneInput", false) ||
-                    !cantoDocCheck.GetBool("UseSpaceAsFirstCandidateSelectionKey", false))
+                    cantoDocCheck.GetBool("UseSpaceAsFirstCandidateSelectionKey", true))
                     throw new Exception("SmartCantonese plist did not round-trip Yale/frequency/numeric-tone/space-mode settings cleanly.");
                 if (!afterCustomSave.GetArray("ActivatedAroundFilters").Contains("ReverseLookup-Cantonese-Yale"))
                     throw new Exception("ReverseLookup-Cantonese-Yale did not persist in ActivatedAroundFilters.");

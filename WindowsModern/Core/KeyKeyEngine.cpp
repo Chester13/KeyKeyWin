@@ -158,6 +158,7 @@ KeyKeyStepResult DecodeStepSnapshot(KkBytes raw) {
     if (r.readBool(inCtrl)) {
         res.candidateInControl = inCtrl;
     }
+    r.readWide(res.candidateHeader);
     return res;
 }
 

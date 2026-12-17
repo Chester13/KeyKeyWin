@@ -7786,6 +7786,89 @@ int main(int argc, char* argv[]) {
         SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", nullptr);
     }
 
+    // 22. SmartCantonese preedit header in CandidateWindow (Horizontal Light & Vertical Dark WIC PNGs)
+    //     and UiHostProtocol v2 (`kUiHostProtocolVersion == 2u`) round-trip of `headerText`.
+    {
+        Expect(kUiHostProtocolVersion == 2u, "Section 22: kUiHostProtocolVersion is bumped to 2");
+        CandidateWindowData wireIn;
+        wireIn.candidates = {L"\u6478", L"\u9B54", L"\u78E8", L"\u6469", L"\u9EBC"};
+        wireIn.selectionKeys = {L'1', L'2', L'3', L'4', L'5'};
+        wireIn.highlightedIndex = 1;
+        wireIn.currentPage = 0;
+        wireIn.pageCount = 2;
+        wireIn.horizontal = true;
+        wireIn.fontSizePt = 14;
+        wireIn.themeMode = "Light";
+        wireIn.headerText = L"\u5947 mo";
+
+        UiHostWireWriter writer(UiHostCommand::UpdateCandidate);
+        writer.writeCandidateData(wireIn);
+        Expect(writer.ok(), "Section 22: UiHostWireWriter encoded CandidateWindowData with headerText");
+        UiHostWireReader reader(writer.bytes().data(), writer.bytes().size());
+        UiHostCommand outCmd = UiHostCommand::HideAll;
+        CandidateWindowData wireOut;
+        Expect(reader.readHeader(outCmd) && outCmd == UiHostCommand::UpdateCandidate &&
+               reader.readCandidateData(wireOut) && wireOut.headerText == L"\u5947 mo" &&
+               wireOut.candidates == wireIn.candidates && wireOut.highlightedIndex == 1,
+               "Section 22: UiHostProtocol v2 round-trips CandidateWindowData.headerText cleanly");
+
+        IWICImagingFactory* wic = nullptr;
+        ID2D1Factory* d2d = nullptr;
+        HRESULT hrWic = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                         IID_IWICImagingFactory, reinterpret_cast<void**>(&wic));
+        HRESULT hrD2d = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d);
+        Expect(SUCCEEDED(hrWic) && wic != nullptr && SUCCEEDED(hrD2d) && d2d != nullptr,
+               "Section 22: WIC and Direct2D factories initialized for header render audit");
+
+        std::filesystem::path hdrDir = tempUser / "header_audit";
+        std::filesystem::create_directories(hdrDir, ec);
+        std::filesystem::path exportDir;
+        wchar_t envBuf[MAX_PATH * 2] = {};
+        DWORD envLen = GetEnvironmentVariableW(L"KEYKEYWIN_HEADER_PNG_DIR", envBuf, MAX_PATH * 2);
+        if (envLen > 0 && envLen < MAX_PATH * 2) {
+            exportDir = std::filesystem::path(envBuf);
+            std::filesystem::create_directories(exportDir, ec);
+        }
+
+        if (wic && d2d) {
+            auto auditHeaderMode = [&](bool horizontal, const std::string& theme, const std::string& filename) {
+                CandidateWindowData d = wireIn;
+                d.horizontal = horizontal;
+                d.themeMode = theme;
+                CandidateWindow cw;
+                int w = 0, h = 0;
+                cw.configureForRenderAudit(d, 144, ScaleByDpi(1200, 144), w, h);
+                RECT hr = cw.headerRect();
+                const auto& items = cw.itemRects();
+                Expect(hr.bottom > hr.top && !items.empty() && hr.bottom < items[0].top,
+                       "Section 22: " + filename + " headerRect sits strictly above itemRects[0]");
+                std::filesystem::path pngPath = hdrDir / filename;
+                bool ok = RenderD2DCallbackToPng(wic, d2d, w, h, pngPath, [&](ID2D1RenderTarget* rt) {
+                    cw.renderToTarget(rt, static_cast<float>(w), static_cast<float>(h), 144, true);
+                });
+                std::error_code szEc;
+                Expect(ok && std::filesystem::exists(pngPath) && std::filesystem::file_size(pngPath, szEc) > 0,
+                       "Section 22: Rendered non-empty " + filename);
+                if (ok && !exportDir.empty()) {
+                    std::filesystem::copy_file(pngPath, exportDir / filename,
+                                               std::filesystem::copy_options::overwrite_existing, szEc);
+                }
+            };
+            auditHeaderMode(true, "Light", "cand_header_horiz_light.png");
+            auditHeaderMode(false, "Dark", "cand_header_vert_dark.png");
+
+            CandidateWindowData noHdr = wireIn;
+            noHdr.headerText.clear();
+            CandidateWindow cwEmpty;
+            int ew = 0, eh = 0;
+            cwEmpty.configureForRenderAudit(noHdr, 144, ScaleByDpi(1200, 144), ew, eh);
+            Expect(cwEmpty.headerRect().bottom == cwEmpty.headerRect().top,
+                   "Section 22: Empty headerText leaves headerRect empty (zero pixel change for other IMs)");
+        }
+        if (d2d) d2d->Release();
+        if (wic) wic->Release();
+    }
+
     KeyKeyEngineRuntime::EvictSharedInstance();
     EvictSharedDirect2DFactories();
 

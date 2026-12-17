@@ -232,6 +232,60 @@ try {
     Remove-Item -LiteralPath $setupSelfTestDir, $setupStdOut, $setupStdErr -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# Build-time AST regression gate: keep Install-KeyKeyWin.ps1 Ensure-SmartCantonesePlistDefaults in lockstep with KeyKeySetup.cs.
+$installPs1Path = Join-Path $scriptDir "Install-KeyKeyWin.ps1"
+$parseTokens = $null
+$parseErrors = $null
+$installAst = [System.Management.Automation.Language.Parser]::ParseFile($installPs1Path, [ref]$parseTokens, [ref]$parseErrors)
+if ($parseErrors -and $parseErrors.Count -gt 0) {
+    throw "Install-KeyKeyWin.ps1 parse error: $($parseErrors[0].Message)"
+}
+$fnAst = $installAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Ensure-SmartCantonesePlistDefaults" }, $true)
+if ($null -eq $fnAst) {
+    throw "Ensure-SmartCantonesePlistDefaults not found in Install-KeyKeyWin.ps1."
+}
+$fnDef = [scriptblock]::Create($fnAst.Extent.Text)
+. $fnDef
+$psSeedTestRoot = Join-Path $env:TEMP ("KeyKeyInstallSeedTest_" + [Guid]::NewGuid().ToString("N"))
+try {
+    $readPlistMap = {
+        param([string]$path)
+        [xml]$x = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+        $map = @{}
+        $kids = @($x.SelectSingleNode("/plist/dict").ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element })
+        for ($i = 0; $i + 1 -lt $kids.Count; $i += 2) {
+            if ($kids[$i].Name -eq "key") { $map[$kids[$i].InnerText] = $kids[$i + 1].InnerText }
+        }
+        return $map
+    }
+    $freshDir = Join-Path $psSeedTestRoot "fresh"
+    Ensure-SmartCantonesePlistDefaults -UserDataDir $freshDir
+    $freshMap = & $readPlistMap (Join-Path $freshDir "com.keykeywin.KeyKey.SmartCantonese.plist")
+    if ($freshMap["UseSpaceAsFirstCandidateSelectionKey"] -ne "true" -or $freshMap["FuzzyLazySounds"] -ne "false" -or $freshMap["EnableInitialAbbreviations"] -ne "false") {
+        throw "Install-KeyKeyWin.ps1 fresh seed mismatch: $($freshMap | ConvertTo-Json -Compress)"
+    }
+    $legacyDir = Join-Path $psSeedTestRoot "legacy"
+    New-Item -ItemType Directory -Path $legacyDir -Force | Out-Null
+    $legacyPlist = Join-Path $legacyDir "com.keykeywin.KeyKey.SmartCantonese.plist"
+    [System.IO.File]::WriteAllText($legacyPlist, '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>ShowCandidateListWithSpace</key><string>true</string></dict></plist>', (New-Object System.Text.UTF8Encoding($false)))
+    Ensure-SmartCantonesePlistDefaults -UserDataDir $legacyDir
+    $legacyMap = & $readPlistMap $legacyPlist
+    if ($legacyMap.ContainsKey("ShowCandidateListWithSpace") -or $legacyMap["UseSpaceAsFirstCandidateSelectionKey"] -ne "true" -or $legacyMap["FuzzyLazySounds"] -ne "false" -or $legacyMap["EnableInitialAbbreviations"] -ne "false") {
+        throw "Install-KeyKeyWin.ps1 legacy seed mismatch: $($legacyMap | ConvertTo-Json -Compress)"
+    }
+    $explicitDir = Join-Path $psSeedTestRoot "explicit_false"
+    New-Item -ItemType Directory -Path $explicitDir -Force | Out-Null
+    $explicitPlist = Join-Path $explicitDir "com.keykeywin.KeyKey.SmartCantonese.plist"
+    [System.IO.File]::WriteAllText($explicitPlist, '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>UseSpaceAsFirstCandidateSelectionKey</key><string>false</string><key>FuzzyLazySounds</key><string>true</string></dict></plist>', (New-Object System.Text.UTF8Encoding($false)))
+    Ensure-SmartCantonesePlistDefaults -UserDataDir $explicitDir
+    $explicitMap = & $readPlistMap $explicitPlist
+    if ($explicitMap["UseSpaceAsFirstCandidateSelectionKey"] -ne "false" -or $explicitMap["FuzzyLazySounds"] -ne "true" -or $explicitMap["EnableInitialAbbreviations"] -ne "false") {
+        throw "Install-KeyKeyWin.ps1 overwrote explicit user-saved SmartCantonese defaults: $($explicitMap | ConvertTo-Json -Compress)"
+    }
+} finally {
+    Remove-Item -LiteralPath $psSeedTestRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Invoke-OptionalCodeSign -TargetPath $setupOut
 
 # Package portable zip archive & SHA256SUMS.txt for GitHub Releases

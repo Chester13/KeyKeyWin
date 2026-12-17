@@ -3726,6 +3726,7 @@ void KeyKeyTextService::updateCandidatePresentation(const KeyKeyStepResult& resu
     data.pageCount = result.pageCount;
     data.horizontal = result.candidateHorizontal;
     data.inControl = result.candidateInControl;
+    data.headerText = result.candidateHeader;
     if (m_runtime) {
         auto appearance = m_runtime->appearanceSettings();
         data.fontSizePt = appearance.candidateFontSize;

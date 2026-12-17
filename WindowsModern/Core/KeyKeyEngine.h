@@ -110,6 +110,7 @@ struct KeyKeyStepResult {
     std::wstring statusToastBody;
     std::pair<size_t, size_t> readingRangeUtf16 = {0, 0};
     bool candidateInControl = true;
+    std::wstring candidateHeader;
 
     bool openSymbolWindow = false;
     bool openPunctuationKeyboard = false;

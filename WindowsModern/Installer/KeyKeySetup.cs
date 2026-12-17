@@ -575,13 +575,13 @@ namespace KeyKeyInstaller
             {
                 cantoDoc.SetString("RomanizationScheme", optionalScheme);
             }
-            // Strip legacy ShowCandidateListWithSpace residue and explicitly seed Space=next-page,
-            // FuzzyLazySounds=false, and EnableInitialAbbreviations=false when unset
-            // (preserving any explicit user-saved true/false choice).
+            // Strip legacy ShowCandidateListWithSpace residue and explicitly seed Space=SendCandidate
+            // (matching Google Cantonese Input & Rime), FuzzyLazySounds=false, and
+            // EnableInitialAbbreviations=false when unset (preserving any explicit user-saved choice).
             cantoDoc.Strings.Remove("ShowCandidateListWithSpace");
             if (!cantoDoc.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey"))
             {
-                cantoDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey", false);
+                cantoDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey", true);
             }
             if (!cantoDoc.Strings.ContainsKey("FuzzyLazySounds"))
             {
@@ -942,10 +942,10 @@ namespace KeyKeyInstaller
 
                 PlistDocument cantoDoc = PlistStore.Load(PlistStore.PathForModule(userCfgDir, "SmartCantonese"));
                 if (cantoDoc.GetString("RomanizationScheme") != "Yale" ||
-                    cantoDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
+                    cantoDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) != true ||
                     cantoDoc.GetBool("FuzzyLazySounds", true) != false ||
                     cantoDoc.GetBool("EnableInitialAbbreviations", true) != false)
-                    throw new Exception("SmartCantonese personalization did not persist Yale with Space=NextPage, FuzzyLazySounds=false, and EnableInitialAbbreviations=false.");
+                    throw new Exception("SmartCantonese personalization did not persist Yale with Space=SendCandidate, FuzzyLazySounds=false, and EnableInitialAbbreviations=false.");
 
                 // 3b. Verify TF_INPUTPROCESSORPROFILE struct marshaling size matches Windows SDK msctf.h
                 int expectedProfileSize = (IntPtr.Size == 8) ? 88 : 68;
@@ -953,8 +953,8 @@ namespace KeyKeyInstaller
                 if (actualProfileSize != expectedProfileSize)
                     throw new Exception("TF_INPUTPROCESSORPROFILE size mismatch: expected " + expectedProfileSize + ", got " + actualProfileSize);
 
-                // 3c. Verify EnsureSmartCantoneseDefaults strips legacy ShowCandidateListWithSpace, seeds false when absent
-                //     even for non-Cantonese primary IMs, and preserves an explicit user-saved true value.
+                // 3c. Verify EnsureSmartCantoneseDefaults strips legacy ShowCandidateListWithSpace, seeds Space=true /
+                //     Fuzzy=false / Abbrev=false when absent even for non-Cantonese primary IMs, and preserves explicit user-saved values.
                 string legacyDir = Path.Combine(isolatedDir, "user_legacy_canto");
                 Directory.CreateDirectory(legacyDir);
                 string legacyCantoPath = PlistStore.PathForModule(legacyDir, "SmartCantonese");
@@ -966,23 +966,23 @@ namespace KeyKeyInstaller
                 PlistDocument legacyAfter = PlistStore.Load(legacyCantoPath);
                 if (legacyAfter.Strings.ContainsKey("ShowCandidateListWithSpace") ||
                     !legacyAfter.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey") ||
-                    legacyAfter.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
+                    legacyAfter.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) != true ||
                     !legacyAfter.Strings.ContainsKey("FuzzyLazySounds") ||
                     legacyAfter.GetBool("FuzzyLazySounds", true) != false ||
                     !legacyAfter.Strings.ContainsKey("EnableInitialAbbreviations") ||
                     legacyAfter.GetBool("EnableInitialAbbreviations", true) != false)
-                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed Space=false / FuzzyLazySounds=false / EnableInitialAbbreviations=false.");
+                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed Space=true / FuzzyLazySounds=false / EnableInitialAbbreviations=false.");
 
-                legacyAfter.SetBool("UseSpaceAsFirstCandidateSelectionKey", true);
+                legacyAfter.SetBool("UseSpaceAsFirstCandidateSelectionKey", false);
                 legacyAfter.SetBool("FuzzyLazySounds", true);
                 legacyAfter.SetBool("EnableInitialAbbreviations", true);
                 PlistStore.SaveAtomic(legacyCantoPath, legacyAfter);
                 ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
                 PlistDocument legacyPreserved = PlistStore.Load(legacyCantoPath);
-                if (!legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) ||
+                if (legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
                     !legacyPreserved.GetBool("FuzzyLazySounds", false) ||
                     !legacyPreserved.GetBool("EnableInitialAbbreviations", false))
-                    throw new Exception("EnsureSmartCantoneseDefaults overwrote explicit user-saved true SmartCantonese preferences.");
+                    throw new Exception("EnsureSmartCantoneseDefaults overwrote explicit user-saved SmartCantonese preferences.");
 
                 // 4. Verify RelaxHK, Quick 3 & Cangjie 3 primary-IM personalization
                 string rhkDir = Path.Combine(isolatedDir, "user_relaxhk");
@@ -2633,7 +2633,7 @@ namespace KeyKeyInstaller
                     "KeyKeyWin 由 Keith Li 創作\r\n" +
                     "授權條款：MIT 開源軟件（輸入法引擎 100% 離線、零追蹤、無廣告）\r\n\r\n" +
                     "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
-                    "• 智慧粵語：支援耶魯拼音（預設）、香港粵拼 (Jyutping)、劉錫祥及教院拼音，可自選空白鍵翻頁或送出候選字。\r\n" +
+                    "• 智慧粵語：支援耶魯拼音（預設）、香港粵拼 (Jyutping)、劉錫祥及教院拼音，可自選空白鍵送出候選字或翻頁。\r\n" +
                     "• 鬆馳粵拼 (RelaxHK)：內建 Keith Li 個人持續修訂的粵拼 .cin，具備寬鬆拼法容錯，接受多種常見廣東話懶音變體。\r\n" +
                     "• 香港速成五代、倉頡五代（香港字形）、經典 KeyKey 速成三代、倉頡三代與五筆畫。\r\n" +
                     "• 原汁原味 .cin 自訂碼表支援：於檔案總管雙擊任何有效的 .cin 檔案即可匯入。\r\n" +
@@ -2649,7 +2649,7 @@ namespace KeyKeyInstaller
                     "KeyKeyWin 由 Keith Li 创作\r\n" +
                     "许可协议：MIT 开源软件（输入法引擎 100% 离线、零追踪、无广告）\r\n\r\n" +
                     "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
-                    "• 智慧粤语：支持耶鲁拼音（默认）、香港粤拼 (Jyutping)、刘锡祥及教院拼音，可自选空格键翻页或送出候选字。\r\n" +
+                    "• 智慧粤语：支持耶鲁拼音（默认）、香港粤拼 (Jyutping)、刘锡祥及教院拼音，可自选空格键送出候选字或翻页。\r\n" +
                     "• 松驰粤拼 (RelaxHK)：内置 Keith Li 个人持续修订的粤拼 .cin，具备宽松拼法容错，接受多种常见广东话懒音变体。\r\n" +
                     "• 香港速成五代、仓颉五代（香港字形）、经典 KeyKey 速成三代、仓颉三代与五笔画。\r\n" +
                     "• 原汁原味 .cin 自定义码表支持：在资源管理器双击任意有效的 .cin 文件即可导入。\r\n" +
@@ -2665,7 +2665,7 @@ namespace KeyKeyInstaller
                     "KeyKeyWin created by Keith Li\r\n" +
                     "License: MIT Open-Source Software (100% offline IME engine, zero telemetry)\r\n\r\n" +
                     "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
-                    "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (next page or send candidate).\r\n" +
+                    "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (send candidate or next page).\r\n" +
                     "• RelaxHK Cantonese (鬆馳粵拼): Bundled Keith Li's personal Cantonese .cin with relaxed spelling tolerance accepting common lazy-sound (懶音) variants.\r\n" +
                     "• Hong Kong Quick 5 & Cangjie 5, classic KeyKey Quick 3 & Cangjie 3, and 5-Stroke.\r\n" +
                     "• Authentic Generic .cin table support: double-click any valid .cin file in Explorer to import.\r\n" +
