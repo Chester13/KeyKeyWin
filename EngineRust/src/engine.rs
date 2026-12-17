@@ -177,7 +177,7 @@ impl Default for SmartCantoneseConfig {
             buffer_size: 15,
             show_candidate_list_with_space: false,
             clear_composing_text_with_esc: true,
-            move_cursor_after_selection: false,
+            move_cursor_after_selection: true,
             cursor_at_end_of_target_block: false,
             use_space_as_first_candidate: false,
             shift_key_always_commit_uppercase: true,
@@ -208,7 +208,7 @@ impl Default for SmartMandarinConfig {
             buffer_size: 15,
             show_candidate_list_with_space: false,
             clear_composing_text_with_esc: true,
-            move_cursor_after_selection: false,
+            move_cursor_after_selection: true,
             cursor_at_end_of_target_block: false,
             use_space_as_first_candidate: false,
             shift_key_always_commit_uppercase: false,
@@ -325,9 +325,10 @@ impl GenericImConfig {
                 use_encoding: String::new(),
             }
         } else {
-            // Custom Generic .cin tables (HK.cin, etc.): live auto-compose + dynamic usage-frequency by default.
+            // Custom Generic .cin tables default to ComposeWhileTyping=false (matching OVIMGeneric.cpp:715);
+            // `%auto_compose true` in the `.cin` header or per-module plist overrides enable live compose.
             Self {
-                compose_while_typing: true,
+                compose_while_typing: false,
                 clear_reading_on_error: false,
                 should_commit_at_max_radical_length: false,
                 use_dynamic_frequency: true,
@@ -882,10 +883,12 @@ impl EngineRuntime {
                 root.get_bool("ShowCandidateListWithSpace", false);
             cfg.clear_composing_text_with_esc =
                 root.get_bool("ClearComposingTextWithEsc", true);
-            cfg.move_cursor_after_selection =
-                root.get_bool("MoveCursorAfterSelection", false);
             cfg.cursor_at_end_of_target_block =
                 root.get_bool("CandidateCursorAtEndOfTargetBlock", false);
+            cfg.move_cursor_after_selection = root.get_bool(
+                "MoveCursorAfterSelection",
+                !cfg.cursor_at_end_of_target_block,
+            );
             cfg.use_space_as_first_candidate =
                 root.get_bool("UseSpaceAsFirstCandidateSelectionKey", false);
             cfg.shift_key_always_commit_uppercase =
@@ -915,10 +918,12 @@ impl EngineRuntime {
                 root.get_bool("ShowCandidateListWithSpace", false);
             cfg.clear_composing_text_with_esc =
                 root.get_bool("ClearComposingTextWithEsc", true);
-            cfg.move_cursor_after_selection =
-                root.get_bool("MoveCursorAfterSelection", false);
             cfg.cursor_at_end_of_target_block =
                 root.get_bool("CandidateCursorAtEndOfTargetBlock", false);
+            cfg.move_cursor_after_selection = root.get_bool(
+                "MoveCursorAfterSelection",
+                !cfg.cursor_at_end_of_target_block,
+            );
             cfg.use_space_as_first_candidate =
                 root.get_bool("UseSpaceAsFirstCandidateSelectionKey", false);
             cfg.shift_key_always_commit_uppercase =
@@ -949,9 +954,25 @@ impl EngineRuntime {
 
     fn generic_im_config(&self, module_id: &str) -> GenericImConfig {
         let mut cfg = GenericImConfig::defaults_for(module_id);
-        // Honor `%max_keystroke` and `%auto_compose` directives declared inside custom `.cin` headers
-        // as defaults before per-module user plist overrides.
+        let lower = module_id.to_ascii_lowercase();
+        let is_known_preset = lower == "generic-relaxhk-cin"
+            || lower == "generic-simplex5-hk-cin"
+            || lower == "generic-stroke5-cin"
+            || ((lower.contains("cj") || lower.contains("simplex")) && lower.ends_with("cin"));
+        // Recognize custom Cangjie `.cin` tables (by name/header/radical `%keyname` + key length >= 3)
+        // before applying `%max_keystroke`, `%auto_compose`, and per-module user plist overrides
+        // (matching OVIMGeneric.cpp:722-728 `*cj*cin` preset).
         if let Some(cin) = self.lookup_cin_table(module_id) {
+            if !is_known_preset && cin.is_cangjie_like(module_id) {
+                cfg.compose_while_typing = false;
+                cfg.clear_reading_on_error = true;
+                cfg.should_commit_at_max_radical_length = false;
+                cfg.use_dynamic_frequency = false;
+                cfg.match_one_char = Some('?');
+                cfg.match_zero_or_more_char = Some('*');
+                cfg.max_radical_length = 5;
+                cfg.send_first_with_space_one_page = true;
+            }
             if let Some(mk) = cin.max_keystroke {
                 cfg.max_radical_length = mk.clamp(1, 128);
             }
@@ -2221,10 +2242,9 @@ impl EngineSession {
                     false
                 }
             }
-            CandidateState::Cantonese { choices, focused } => {
+            CandidateState::Cantonese { choices, .. } => {
                 if let Some(choice) = choices.get(global_idx) {
                     let cfg = rt.smart_cantonese_config();
-                    let was_cursor_before_end = self.cantonese.is_cursor_before_end();
                     if cfg.use_dynamic_frequency
                         && !choice.is_punctuation
                         && !choice.qstring.is_empty()
@@ -2252,7 +2272,7 @@ impl EngineSession {
                         self.finalize_commit(rt, &text);
                         return true;
                     }
-                    if !(focused && was_cursor_before_end) {
+                    if !self.cantonese.is_empty() {
                         self.refresh_cantonese_live_candidates(rt, false);
                     }
                     self.state_changed = true;
@@ -2440,7 +2460,7 @@ impl EngineSession {
                             }
                             KEY_RIGHT | KEY_LEFT if is_focused && !shift => return true,
                             KEY_ESC | KEY_RETURN | KEY_TAB if is_focused => return true,
-                            KEY_DELETE if is_focused || !self.cantonese.is_cursor_before_end() => {
+                            KEY_DELETE if is_focused => {
                                 return true;
                             }
                             KEY_ESC | KEY_RETURN | KEY_LEFT | KEY_RIGHT | KEY_HOME | KEY_END
@@ -2489,8 +2509,7 @@ impl EngineSession {
             return true;
         }
         match key_code {
-            KEY_BACKSPACE => return self.cantonese.can_backspace(),
-            KEY_DELETE => return self.cantonese.can_delete_forward(),
+            KEY_BACKSPACE | KEY_DELETE => return !self.cantonese.is_empty(),
             KEY_ESC | KEY_RETURN => {
                 return self.cantonese.is_marking() || !self.cantonese.is_empty();
             }
@@ -2578,8 +2597,7 @@ impl EngineSession {
             return true;
         }
         match key_code {
-            KEY_BACKSPACE => return !self.bpmf.is_empty() || self.smart.can_backspace(),
-            KEY_DELETE => return !self.bpmf.is_empty() || self.smart.can_delete_forward(),
+            KEY_BACKSPACE | KEY_DELETE => return !self.bpmf.is_empty() || !self.smart.is_empty(),
             KEY_ESC | KEY_RETURN => {
                 return !self.bpmf.is_empty() || self.smart.is_marking() || !self.smart.is_empty();
             }
@@ -3604,7 +3622,7 @@ impl EngineSession {
                     } else if self.cand_sel_keys.first() == Some(&' ') {
                         let global = self.cand_page * self.per_page();
                         Some(self.apply_candidate_index(rt, global))
-                    } else if pc == 1 && !is_live && send_first_one_page {
+                    } else if pc == 1 && send_first_one_page {
                         let global = self.cand_page * self.per_page() + self.cand_highlight;
                         Some(self.apply_candidate_index(rt, global))
                     } else if pc == 1 {
@@ -4149,7 +4167,7 @@ impl EngineSession {
                 }
             }
             KEY_DELETE => {
-                if focused || !self.cantonese.is_cursor_before_end() {
+                if focused {
                     Some(self.handle_candidate_delete_or_exclude(rt))
                 } else {
                     None
@@ -4598,11 +4616,27 @@ impl EngineSession {
                     self.state_changed = true;
                     return true;
                 }
+                if !self.cantonese.is_empty() {
+                    if self.cantonese.is_marking() {
+                        self.cantonese.cancel_mark();
+                    }
+                    self.beep = true;
+                    self.state_changed = true;
+                    return true;
+                }
                 return false;
             }
             KEY_DELETE => {
                 if self.cantonese.delete_forward(&rt.lexicon, &rt.user_cache) {
                     self.refresh_cantonese_live_candidates(rt, false);
+                    self.state_changed = true;
+                    return true;
+                }
+                if !self.cantonese.is_empty() {
+                    if self.cantonese.is_marking() {
+                        self.cantonese.cancel_mark();
+                    }
+                    self.beep = true;
                     self.state_changed = true;
                     return true;
                 }
@@ -5055,6 +5089,14 @@ impl EngineSession {
                     self.state_changed = true;
                     return true;
                 }
+                if !self.smart.is_empty() {
+                    if self.smart.is_marking() {
+                        self.smart.cancel_mark();
+                    }
+                    self.beep = true;
+                    self.state_changed = true;
+                    return true;
+                }
                 return false;
             }
             KEY_DELETE => {
@@ -5064,6 +5106,14 @@ impl EngineSession {
                     return true;
                 }
                 if self.smart.delete_forward(&rt.lexicon, &rt.user_cache) {
+                    self.state_changed = true;
+                    return true;
+                }
+                if !self.smart.is_empty() {
+                    if self.smart.is_marking() {
+                        self.smart.cancel_mark();
+                    }
+                    self.beep = true;
                     self.state_changed = true;
                     return true;
                 }
@@ -8386,11 +8436,20 @@ go 哥
         assert_eq!(user_def.labels, vec!["Greeting", "Standalone snippet"]);
         assert_eq!(user_def.items, vec!["多謝晒！", "Standalone snippet"]);
 
-        // 3. Custom HK.cin: live ComposeWhileTyping=true, 10 keys (1..9, 0), reading_range_utf16 set, and accumulated use_count ranking!
+        // 3. Custom HK.cin (omitted `%auto_compose`): defaults to ComposeWhileTyping=false (OVIMGeneric.cpp:715),
+        //    10 keys (1..9, 0), reading_range_utf16 set, and accumulated use_count ranking; `%auto_compose true` opts in!
+        let hk_auto_cin = hk_cin.replace("%cname HK\n", "%cname HKAuto\n%auto_compose true\n");
+        fs::write(gen_dir.join("HKAuto.cin"), &hk_auto_cin).unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+
         assert!(rt.set_primary_input_method("Generic-HK-cin"));
         sess.handle_ov_key(&mut rt, b'g' as u32, 0, "");
-        let s_go = sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
-        assert!(s_go.candidate_visible, "Custom HK.cin must auto-compose live without plist");
+        let s_go_buf = sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+        assert!(!s_go_buf.candidate_visible, "Custom HK.cin without %auto_compose must default to ComposeWhileTyping=false");
+        assert_eq!(s_go_buf.composing_text, "go");
+        assert_eq!(s_go_buf.reading_range_utf16, (0, 2));
+        let s_go = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(s_go.candidate_visible, "Space opens candidate list for custom HK.cin with duplicates");
         assert_eq!(s_go.composing_text, "go");
         assert_eq!(s_go.reading_range_utf16, (0, 2));
         assert_eq!(s_go.candidates.len(), 10);
@@ -8405,24 +8464,34 @@ go 哥
         // Pick "稿" 3 times, then pick "告" 1 time -> "稿" (use_count=3) MUST stay ahead of "告" (use_count=1)!
         for _ in 0..3 {
             sess.handle_ov_key(&mut rt, b'g' as u32, 0, "");
-            let st = sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+            sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+            let st = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
             let pos = st.candidates.iter().position(|c| c == "稿").unwrap();
             let key = st.selection_keys[pos] as u32;
             let cm = sess.handle_ov_key(&mut rt, key, 0, "");
             assert_eq!(cm.committed_text, "稿");
         }
         sess.handle_ov_key(&mut rt, b'g' as u32, 0, "");
-        let st_before_gou = sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+        let st_before_gou = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
         let gou_pos = st_before_gou.candidates.iter().position(|c| c == "告").unwrap();
         let cm_gou = sess.handle_ov_key(&mut rt, st_before_gou.selection_keys[gou_pos] as u32, 0, "");
         assert_eq!(cm_gou.committed_text, "告");
 
         sess.handle_ov_key(&mut rt, b'g' as u32, 0, "");
-        let st_ranked = sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+        let st_ranked = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
         assert_eq!(st_ranked.candidates[0], "稿", "3x 稿 must outrank 1x more-recent 告 by accumulated use_count");
         assert_eq!(st_ranked.candidates[1], "告", "1x more-recent 告 must outrank 1x older 鎬 by recency tie-break");
         assert_eq!(st_ranked.candidates[2], "鎬");
         sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        assert!(rt.set_primary_input_method("Generic-HKAuto-cin"));
+        sess.handle_ov_key(&mut rt, b'g' as u32, 0, "");
+        let s_auto = sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+        assert!(s_auto.candidate_visible, "Custom HKAuto.cin with %auto_compose true must auto-compose live");
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+        assert!(rt.set_primary_input_method("Generic-HK-cin"));
 
         // 4. Cangjie UseOverrideTable (`Punctuations-cj-mixedwidth-cin`) + BIG-5 CP950 filter (`𨋢` hidden, `日` kept)
         fs::write(
@@ -8480,7 +8549,7 @@ go 哥
         fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
         fs::write(
             user_dir.join("DataTables").join("Generic").join("DigitRad.cin"),
-            "%gen_inp\n%ename DigitRad\n%cname 數字碼\n%keyname begin\na a\n0 0\n%keyname end\n%chardef begin\na 甲\na0 乙\n%chardef end\n",
+            "%gen_inp\n%ename DigitRad\n%cname 數字碼\n%auto_compose true\n%keyname begin\na a\n0 0\n%keyname end\n%chardef begin\na 甲\na0 乙\n%chardef end\n",
         )
         .unwrap();
         fs::write(
@@ -9699,6 +9768,227 @@ go 哥
             sess.handle_ov_key(&mut rt, *b as u32, 0, "");
         }
         assert_eq!(sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "").committed_text, "你好2026");
+
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_v1011_yahoo_keykey_parity_issues_3_and_8() {
+        let root = std::env::temp_dir().join(format!(
+            "kk_v1011_parity_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let db_dir = data_dir.join("Databases");
+        fs::create_dir_all(&db_dir).unwrap();
+
+        let bpmf_cin = CinTable {
+            id: "Mandarin-bpmf-cin".to_string(),
+            ename: "BPMF".to_string(),
+            cname: "注音".to_string(),
+            tcname: "注音".to_string(),
+            scname: "注音".to_string(),
+            selkey: "123456789".to_string(),
+            endkey: " 3467".to_string(),
+            case_sensitive: false,
+            max_keystroke: Some(4),
+            auto_compose: Some(false),
+            keynames: BTreeMap::from([("s".into(), "ㄋ".into()), ("u".into(), "ㄧ".into()), ("3".into(), "ˇ".into())]),
+            entries: BTreeMap::from([("su3".into(), vec!["你".into(), "擬".into()])]),
+            reverse: std::collections::HashMap::new(),
+        };
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.11-test".to_string(),
+            unigrams: BTreeMap::from([
+                ("@C:kei".to_string(), vec![
+                    ("企".to_string(), -2.72, 0.0),
+                    ("其".to_string(), -5.21, 0.0),
+                    ("奇".to_string(), -5.80, 0.0),
+                ]),
+                ("@C:mo".to_string(), vec![
+                    ("摸".to_string(), -5.27, 0.0),
+                    ("魔".to_string(), -5.57, 0.0),
+                    ("磨".to_string(), -6.14, 0.0),
+                    ("摩".to_string(), -6.29, 0.0),
+                    ("麼".to_string(), -6.35, 0.0),
+                ]),
+                ("@C:ho".to_string(), vec![("可".to_string(), -2.50, 0.0), ("何".to_string(), -3.00, 0.0)]),
+                ("@CT:mo4".to_string(), vec![("磨".to_string(), -6.14, 0.0), ("魔".to_string(), -7.15, 0.0), ("摩".to_string(), -7.15, 0.0)]),
+                ("@CT:mo5".to_string(), vec![("麼".to_string(), -7.15, 0.0)]),
+                ("@CT:mo6".to_string(), vec![("磨".to_string(), -6.61, 0.0)]),
+                ("@CT:ho2".to_string(), vec![("可".to_string(), -2.50, 0.0)]),
+                ("@CR:麼".to_string(), vec![("mo1 mo5".to_string(), 0.0, 0.0)]),
+                ("@CR:魔".to_string(), vec![("mo1 mo4".to_string(), 0.0, 0.0)]),
+                ("@CR:摩".to_string(), vec![("mo1 mo4".to_string(), 0.0, 0.0)]),
+                ("@CR:磨".to_string(), vec![("mo4 mo6".to_string(), 0.0, 0.0)]),
+            ]),
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![bpmf_cin],
+            canned_messages_xml: "<plist><dict><key>CannedMessages</key><array></array></dict></plist>".to_string(),
+        })
+        .unwrap();
+        fs::write(db_dir.join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+
+        let user_dir = root.join("user");
+        let gen_dir = user_dir.join("DataTables").join("Generic");
+        fs::create_dir_all(&gen_dir).unwrap();
+
+        let named_cj = "\
+%gen_inp
+%ename MyCangjie
+%cname 自訂倉頡
+%keyname begin
+a 日
+b 月
+c 金
+%keyname end
+%chardef begin
+a 日
+ab 甲
+ab 乙
+ab 丙
+abc 晶
+%chardef end
+";
+        let radical_cj = "\
+%gen_inp
+%ename PersonalTable
+%cname 個人碼表
+%keyname begin
+a 日
+b 月
+c 金
+d 木
+e 水
+f 火
+g 土
+h 竹
+i 戈
+j 十
+k 大
+l 中
+m 一
+n 弓
+o 人
+p 心
+q 手
+r 口
+s 尸
+t 廿
+u 山
+v 女
+w 田
+y 卜
+%keyname end
+%chardef begin
+a 日
+abc 甲
+abc 乙
+%chardef end
+";
+        fs::write(gen_dir.join("my_cangjie.cin"), named_cj).unwrap();
+        fs::write(gen_dir.join("personal_rad.cin"), radical_cj).unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. Issue #3-4: custom Cangjie (name-detected & radical-detected) defaults ComposeWhileTyping=false,
+        //    commits unique code on 1st Space, and commits Candidate #1 of 1-page duplicate list on 2nd Space.
+        for (mod_id, dup_code) in [("Generic-my_cangjie-cin", "ab"), ("Generic-personal_rad-cin", "abc")] {
+            assert!(rt.set_primary_input_method(mod_id), "select {mod_id}");
+            let s_a = sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
+            assert!(!s_a.candidate_visible, "{mod_id} must default ComposeWhileTyping=false");
+            assert_eq!(sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "").committed_text, "日");
+            for b in dup_code.bytes() {
+                let s = sess.handle_ov_key(&mut rt, b as u32, 0, "");
+                assert!(!s.candidate_visible);
+            }
+            let s_open = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+            assert!(s_open.candidate_visible && s_open.committed_text.is_empty());
+            assert_eq!(s_open.candidates.first().map(String::as_str), Some("甲"));
+            let s_commit = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+            assert_eq!(s_commit.committed_text, "甲", "{mod_id} 2nd Space must commit #1 on 1-page duplicate list");
+        }
+        // Even with ComposeWhileTyping=true, 1-page Cangjie duplicate commits #1 on Space (OVIMGeneric.cpp:572).
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.Generic-my_cangjie-cin.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>ComposeWhileTyping</key><string>true</string></dict></plist>\n",
+        ).unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        assert!(rt.set_primary_input_method("Generic-my_cangjie-cin"));
+        sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
+        let live_ab = sess.handle_ov_key(&mut rt, b'b' as u32, 0, "");
+        assert!(live_ab.candidate_visible);
+        assert_eq!(sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "").committed_text, "甲");
+
+        // 2. Issue #3-1: SmartCantonese unfocused Delete at end beeps without excluding; Home+Backspace beeps;
+        //    focused mid-buffer selection advances cursor & refreshes live candidates (`keimo` -> `奇` -> `摩` -> `奇摩`).
+        assert!(rt.set_primary_input_method("SmartCantonese"));
+        for b in b"keimo" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(sess.test_ov_key(&mut rt, KEY_DELETE, 0));
+        let un_del = sess.handle_ov_key(&mut rt, KEY_DELETE, 0, "");
+        assert!(un_del.handled && un_del.beep && un_del.tool_tip_text.is_empty(),
+            "Unfocused Delete at end must beep without exclusion, got tip={:?}", un_del.tool_tip_text);
+        assert_eq!(un_del.composing_text, "企摸");
+
+        sess.handle_ov_key(&mut rt, KEY_HOME, 0, "");
+        assert!(sess.test_ov_key(&mut rt, KEY_BACKSPACE, 0));
+        let home_bs = sess.handle_ov_key(&mut rt, KEY_BACKSPACE, 0, "");
+        assert!(home_bs.handled && home_bs.beep && home_bs.composing_text == "企摸");
+
+        let foc = sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        let kei_pos = foc.candidates.iter().position(|c| c == "奇").unwrap();
+        let after_kei = sess.handle_ov_key(&mut rt, (b'1' + kei_pos as u8) as u32, 0, "");
+        assert!(after_kei.candidate_visible && after_kei.candidates.contains(&"摩".to_string()),
+            "Selecting 奇 mid-buffer must advance cursor to mo and show 摩, foc={foc:?} kei_pos={kei_pos} after_kei={after_kei:?}");
+        let mo_pos = after_kei.candidates.iter().position(|c| c == "摩").unwrap();
+        let done = sess.handle_ov_key(&mut rt, (b'1' + mo_pos as u8) as u32, 0, "");
+        assert_eq!(done.committed_text, "奇摩");
+
+        // Focused Delete still excludes highlighted candidate.
+        for b in b"keimo" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        sess.handle_ov_key(&mut rt, KEY_HOME, 0, "");
+        sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        let foc_del = sess.handle_ov_key(&mut rt, KEY_DELETE, 0, "");
+        assert!(foc_del.tool_tip_text.contains("企"), "Focused Delete must exclude highlighted candidate, got {:?}", foc_del.tool_tip_text);
+        sess.clear();
+
+        // 3. Issue #8: `mo` and `moh` across all 4 SmartCantonese schemes, plus exact `moho` preservation.
+        for scheme in ["Yale", "Jyutping", "SidneyLau", "EduHK"] {
+            fs::write(
+                user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+                format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>{scheme}</string></dict></plist>\n"),
+            ).unwrap();
+            rt.check_and_reload_config_if_needed(true, false);
+            sess.clear();
+            let mut s_mo = StepSnapshot::default();
+            for b in b"mo" { s_mo = sess.handle_ov_key(&mut rt, *b as u32, 0, ""); }
+            assert!(s_mo.candidates.contains(&"麼".to_string()), "{scheme} `mo` missing 麼: {:?}", s_mo.candidates);
+            let s_moh = sess.handle_ov_key(&mut rt, b'h' as u32, 0, "");
+            assert!(s_moh.candidates.contains(&"麼".to_string()), "{scheme} `moh` missing 麼: {:?}", s_moh.candidates);
+            if scheme == "Jyutping" || scheme == "EduHK" {
+                let s_moho = sess.handle_ov_key(&mut rt, b'o' as u32, 0, "");
+                // Step 2 picked `摩` for `@C:mo`, so dynamic frequency places `摩` ahead of `摸`.
+                assert_eq!(s_moho.composing_text, "摩可", "{scheme} exact `moho` must prefer mo+ho");
+            }
+            sess.clear();
+        }
 
         drop(rt);
         let _ = fs::remove_dir_all(&root);

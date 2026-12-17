@@ -100,7 +100,7 @@ fn parse_args() -> Result<CookerArgs, String> {
     let version = positional
         .get(1)
         .cloned()
-        .unwrap_or_else(|| "1.0.10-win11-2026".to_string());
+        .unwrap_or_else(|| "1.0.11-win11-2026".to_string());
     let klm_out = klm_out.unwrap_or_else(|| {
         output_db
             .parent()
@@ -2038,7 +2038,15 @@ fn cook_cantonese_and_hk_tables(
                     let r = single_rank;
                     single_rank += 1;
                     hk_char_rank.entry(word.to_string()).or_insert(r);
-                    let score = (-2.10 - 1.25 * ((r as f64) + 1.0).log10()).clamp(-8.8, -2.10) as f32;
+                    let mut score =
+                        (-2.10 - 1.25 * ((r as f64) + 1.0).log10()).clamp(-8.8, -2.10) as f32;
+                    if let Some(c) = chars.first().copied() {
+                        let u = c as u32;
+                        let is_rare_plane = (0x3400..=0x4DBF).contains(&u) || u > 0xFFFF;
+                        if is_rare_plane && !is_common_hk_hkscs_char(c) {
+                            score = (score - 2.2).clamp(-9.5, -8.2);
+                        }
+                    }
                     let q = format!("{CANTONESE_KEY_PREFIX}{}", bases[0]);
                     insert_unigram_max(unigrams, &q, word, score, -0.30);
                     if let Some(t) = tones[0] {
@@ -2148,18 +2156,30 @@ fn cook_cantonese_and_hk_tables(
                 let explicit_pct = cols
                     .get(2)
                     .and_then(|w| w.trim().trim_end_matches('%').parse::<f32>().ok());
-                let pct = explicit_pct.unwrap_or(20.0).clamp(0.1, 100.0);
+                let is_bmp = ch
+                    .chars()
+                    .next()
+                    .map_or(false, |c| (0x4E00..=0x9FFF).contains(&(c as u32)));
+                let default_pct = if explicit_pct.is_none() && is_bmp {
+                    match hk_char_rank.get(ch).copied() {
+                        Some(r) if r < 3_500 => 65.0,
+                        Some(_) => 40.0,
+                        None => 20.0,
+                    }
+                } else {
+                    20.0
+                };
+                let pct = explicit_pct.unwrap_or(default_pct).clamp(0.1, 100.0);
                 // Calibrate below YuetYam top-tier so empirical HK frequency order stays primary.
                 let mut gap_score = (-8.4 + 2.2 * (pct / 100.0)).clamp(-8.6, -6.1);
-                // Penalize unweighted CJK Extension-A (`U+3400..U+4DBF`) and non-BMP rare glyphs
-                // so obscure ghosts (`㠟`, `㰀`, `㴝`, `㑭`) never outrank everyday BMP HK characters (`嚟`, `俾`).
-                if explicit_pct.is_none() {
-                    if let Some(c) = ch.chars().next() {
-                        let u = c as u32;
-                        let is_rare_plane = (0x3400..=0x4DBF).contains(&u) || u > 0xFFFF;
-                        if is_rare_plane && !is_common_hk_hkscs_char(c) {
-                            gap_score = (gap_score - 2.4).clamp(-9.5, -6.1);
-                        }
+                // Penalize CJK Extension-A (`U+3400..U+4DBF`) and non-BMP rare glyphs unconditionally
+                // (Rime `cols[2]` is intra-character reading proportion, not corpus frequency)
+                // so obscure ghosts (`㠟`, `㰀`, `䃺`, `䩋`) never outrank everyday BMP HK characters.
+                if let Some(c) = ch.chars().next() {
+                    let u = c as u32;
+                    let is_rare_plane = (0x3400..=0x4DBF).contains(&u) || u > 0xFFFF;
+                    if is_rare_plane && !is_common_hk_hkscs_char(c) {
+                        gap_score = (gap_score - 2.4).clamp(-9.5, -8.4);
                     }
                 }
                 let q = format!("{CANTONESE_KEY_PREFIX}{base}");
@@ -2453,6 +2473,89 @@ fn cook_cantonese_and_hk_tables(
             }
         }
     }
+
+    // Post-Cantonese constituent-morpheme floor: everyday BMP characters appearing in >= 25
+    // distinct cooked `@C:` phrases (e.g. bound morpheme `麼` in 什麼/甚麼/這麼/那麼/怎麼/多麼,
+    // `魔`, `摩`) receive a floor on their dominant reading (`-6.35`) and a modest floor (`-7.15`)
+    // on already-attested secondary readings so they stay above obscure glyphs (`仫`, `耱`, `劘`,
+    // `饝`, `髍`, `懡`) in both `@C:` and Yale `-h` (`@CT:*4/5/6`) lookups.
+    let mut phrase_char_counts: BTreeMap<char, u32> = BTreeMap::new();
+    let mut phrase_char_toned_counts: BTreeMap<(char, String, u8), u32> = BTreeMap::new();
+    for (bk, word_map) in &phrase_tones {
+        let bases: Vec<&str> = bk.split('-').collect();
+        for (word, tset) in word_map {
+            let chars: Vec<char> = word.chars().collect();
+            if chars.len() < 2 || chars.len() != bases.len() {
+                continue;
+            }
+            for &ch in &chars {
+                if (0x4E00..=0x9FFF).contains(&(ch as u32)) {
+                    *phrase_char_counts.entry(ch).or_insert(0) += 1;
+                }
+            }
+            if let Some(first_ts) = tset.iter().next() {
+                for ((&ch, &base), tb) in chars.iter().zip(bases.iter()).zip(first_ts.bytes()) {
+                    if (0x4E00..=0x9FFF).contains(&(ch as u32)) && (b'1'..=b'6').contains(&tb) {
+                        *phrase_char_toned_counts
+                            .entry((ch, base.to_string(), tb - b'0'))
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut morpheme_floors: Vec<(String, String, f32)> = Vec::new();
+    let mut best_reading_for_char: BTreeMap<char, (String, u8, u32)> = BTreeMap::new();
+    for ((ch, base, tone), cnt) in phrase_char_toned_counts {
+        best_reading_for_char
+            .entry(ch)
+            .and_modify(|e| {
+                if cnt > e.2 || (cnt == e.2 && (base.as_str(), tone) < (e.0.as_str(), e.1)) {
+                    *e = (base.clone(), tone, cnt);
+                }
+            })
+            .or_insert((base, tone, cnt));
+    }
+    for (&ch, &total_cnt) in &phrase_char_counts {
+        if total_cnt < 25 {
+            continue;
+        }
+        let ch_str = ch.to_string();
+        if let Some((dom_base, dom_tone, dom_cnt)) = best_reading_for_char.get(&ch) {
+            if *dom_cnt >= 10 || (*dom_cnt as u64) * 2 >= (total_cnt as u64) {
+                let q = format!("{CANTONESE_KEY_PREFIX}{dom_base}");
+                let tk = format!("{CANTONESE_TONED_PREFIX}{dom_base}{dom_tone}");
+                if unigrams.get(&q).map_or(false, |m| m.contains_key(&ch_str)) {
+                    morpheme_floors.push((q, ch_str.clone(), -6.35));
+                }
+                if unigrams.get(&tk).map_or(false, |m| m.contains_key(&ch_str)) {
+                    morpheme_floors.push((tk, ch_str.clone(), -6.35));
+                }
+            }
+        }
+        if let Some(readings) = rev_readings.get(&ch_str) {
+            for r in readings {
+                if let Some((base, Some(t))) = split_jyutping_syllable(r) {
+                    let tk = format!("{CANTONESE_TONED_PREFIX}{base}{t}");
+                    if unigrams.get(&tk).map_or(false, |m| m.contains_key(&ch_str)) {
+                        morpheme_floors.push((tk, ch_str.clone(), -7.15));
+                    }
+                }
+            }
+        }
+    }
+    let mut morpheme_boosted = 0usize;
+    for (q, ch_str, floor) in morpheme_floors {
+        if let Some(e) = unigrams.get_mut(&q).and_then(|m| m.get_mut(&ch_str)) {
+            if e.0 < floor {
+                e.0 = floor;
+                morpheme_boosted += 1;
+            }
+        }
+    }
+    println!(
+        "[KeyKeyDbCooker] Constituent-morpheme floor (>=25 phrases): {morpheme_boosted} entries raised"
+    );
 
     // Build `(char, base) -> {tones}` from finalized `@CR:` readings so `@CP:` emits the exact
     // minimal delta for compound changed-tone (`pinjam`) and polyphonic-character phrases.

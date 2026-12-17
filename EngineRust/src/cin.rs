@@ -228,6 +228,132 @@ impl CinTable {
         id.to_ascii_lowercase().contains("-casesensitive")
     }
 
+    pub fn max_chardef_key_len(&self) -> usize {
+        self.entries
+            .keys()
+            .map(|k| k.chars().count())
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn has_chardef_key_len_at_least(&self, min_len: usize) -> bool {
+        self.entries.keys().any(|k| k.chars().count() >= min_len)
+    }
+
+    fn is_cangjie_like_fields(
+        module_id: &str,
+        ename: &str,
+        cname: &str,
+        tcname: &str,
+        scname: &str,
+        keynames: Option<&BTreeMap<String, String>>,
+        has_len_ge_3: bool,
+    ) -> bool {
+        let lower = module_id.to_ascii_lowercase();
+        if lower == "generic-relaxhk-cin" || lower == "generic-stroke5-cin" {
+            return false;
+        }
+        let names = [module_id, ename, cname, tcname, scname];
+        for name in names {
+            if name.is_empty() {
+                continue;
+            }
+            let nl = name.to_ascii_lowercase();
+            if nl.contains("simplex")
+                || nl.contains("quick")
+                || name.contains("速成")
+                || name.contains("簡易")
+                || name.contains("简易")
+            {
+                return false;
+            }
+        }
+        if lower.contains("cj") && lower.ends_with("cin") {
+            return true;
+        }
+        for name in names {
+            if name.is_empty() {
+                continue;
+            }
+            let nl = name.to_ascii_lowercase();
+            if nl.contains("cangjie")
+                || nl.contains("chajei")
+                || nl.contains("changjie")
+                || name.contains("倉頡")
+                || name.contains("仓颉")
+            {
+                return true;
+            }
+        }
+        if has_len_ge_3 {
+            if let Some(kn) = keynames {
+                const CJ_RADICALS: &[(&str, &str)] = &[
+                    ("a", "日"), ("b", "月"), ("c", "金"), ("d", "木"),
+                    ("e", "水"), ("f", "火"), ("g", "土"), ("h", "竹"),
+                    ("i", "戈"), ("j", "十"), ("k", "大"), ("l", "中"),
+                    ("m", "一"), ("n", "弓"), ("o", "人"), ("p", "心"),
+                    ("q", "手"), ("r", "口"), ("s", "尸"), ("t", "廿"),
+                    ("u", "山"), ("v", "女"), ("w", "田"), ("y", "卜"),
+                ];
+                let mut matches = 0usize;
+                for &(k, rad) in CJ_RADICALS {
+                    let hit = kn
+                        .get(k)
+                        .or_else(|| {
+                            let up = k.to_ascii_uppercase();
+                            kn.get(&up)
+                        })
+                        .map_or(false, |v| v.trim() == rad);
+                    if hit {
+                        matches += 1;
+                        if matches >= 20 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub fn is_cangjie_like_module(
+        module_id: &str,
+        header: Option<&CinHeader>,
+        keynames: Option<&BTreeMap<String, String>>,
+        max_key_len: Option<usize>,
+    ) -> bool {
+        let (ename, cname, tcname, scname) = match header {
+            Some(h) => (
+                h.ename.as_str(),
+                h.cname.as_str(),
+                h.tcname.as_str(),
+                h.scname.as_str(),
+            ),
+            None => ("", "", "", ""),
+        };
+        Self::is_cangjie_like_fields(
+            module_id,
+            ename,
+            cname,
+            tcname,
+            scname,
+            keynames,
+            max_key_len.unwrap_or(5) >= 3,
+        )
+    }
+
+    pub fn is_cangjie_like(&self, module_id: &str) -> bool {
+        Self::is_cangjie_like_fields(
+            module_id,
+            &self.ename,
+            &self.cname,
+            &self.tcname,
+            &self.scname,
+            Some(&self.keynames),
+            self.has_chardef_key_len_at_least(3),
+        )
+    }
+
     fn normalize_key(&self, s: &str) -> String {
         if self.case_sensitive {
             s.to_string()

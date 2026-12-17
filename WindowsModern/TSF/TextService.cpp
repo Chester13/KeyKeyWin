@@ -277,7 +277,7 @@ STDMETHODIMP KeyKeyTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, D
         ensureFloatingBarWindow();
     }
     UiHostClient::EnsureHostProcessRunning(g_hInstance);
-    syncFloatingBar(true, true);
+    syncFloatingBar(true, true, true);
     return S_OK;
 }
 
@@ -4132,7 +4132,7 @@ FloatingBarState KeyKeyTextService::buildFloatingBarState() const {
     return st;
 }
 
-void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace) {
+void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace, bool forceAsyncReveal) {
     if (IsSecureMode(m_activateFlags) || IsNonImmersiveGameUiLessMode(m_activateFlags) || m_hasThreadFocusLoss) {
         m_floatingBarWindow.hide();
         if (m_remoteFloatingBarVisible) {
@@ -4160,6 +4160,9 @@ void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace
     if (shouldDelegateToUiHost(m_floatingBarWindow.hwnd())) {
         m_floatingBarWindow.hide();
         const bool updateOnly = m_remoteFloatingBarVisible && !allowShow;
+        if (forceAsyncReveal && !m_remoteFloatingBarVisible) {
+            return;
+        }
         if (!updateOnly && deferredForWinSpace && !IsCurrentProcessInputForeground()) {
             return;
         }
@@ -4175,6 +4178,9 @@ void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace
     if (shouldDelegateToUiHost(m_floatingBarWindow.hwnd())) {
         m_floatingBarWindow.hide();
         const bool updateOnly = m_remoteFloatingBarVisible && !allowShow;
+        if (forceAsyncReveal && !m_remoteFloatingBarVisible) {
+            return;
+        }
         if (!updateOnly && deferredForWinSpace && !IsCurrentProcessInputForeground()) {
             return;
         }
@@ -4190,13 +4196,15 @@ void KeyKeyTextService::syncFloatingBar(bool allowShow, bool deferredForWinSpace
         // Re-show immediately when owner/band rebind recreated the floating bar HWND while visible.
         m_floatingBarWindow.show(st, app.floatingBarPosX, app.floatingBarPosY);
     } else if (allowShow) {
-        if (deferredForWinSpace) {
+        if (forceAsyncReveal) {
+            m_floatingBarWindow.scheduleDeferredShow(st, app.floatingBarPosX, app.floatingBarPosY, 16);
+        } else if (deferredForWinSpace) {
             m_floatingBarWindow.scheduleShowWhenForeground(st, app.floatingBarPosX, app.floatingBarPosY);
         } else {
             m_floatingBarWindow.show(st, app.floatingBarPosX, app.floatingBarPosY);
         }
     }
-    if (shouldDelegateToUiHost(m_floatingBarWindow.hwnd())) {
+    if (!forceAsyncReveal && shouldDelegateToUiHost(m_floatingBarWindow.hwnd())) {
         m_floatingBarWindow.hide();
         if (m_uiHostClient.sendShowFloatingBar(
                 st, app.floatingBarPosX, app.floatingBarPosY, false, buildMenuSnapshotForUiHost())) {

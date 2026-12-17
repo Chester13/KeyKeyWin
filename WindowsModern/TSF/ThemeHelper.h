@@ -419,6 +419,10 @@ inline DWORD GetWindowBandSafe(HWND hwnd) {
     return s_getWindowBand(hwnd, &band) ? band : 0;
 }
 
+// Normalizes a candidate popup owner HWND to a top-level GA_ROOT window belonging to BOTH
+// the current process AND the current thread. Returning a cross-thread owner inside the same
+// PID causes win32kfull!zzzAttachThreadInput and synchronous cross-thread window-manager
+// deadlocks in multi-UI-thread Windows 11 apps (such as WinUI 3 Notepad.exe).
 inline HWND NormalizePopupOwnerHwnd(HWND rawOwner) {
     if (!rawOwner || !IsWindow(rawOwner)) {
         return nullptr;
@@ -430,8 +434,8 @@ inline HWND NormalizePopupOwnerHwnd(HWND rawOwner) {
         }
     }
     DWORD ownerPid = 0;
-    GetWindowThreadProcessId(rawOwner, &ownerPid);
-    if (ownerPid != GetCurrentProcessId()) {
+    DWORD ownerTid = GetWindowThreadProcessId(rawOwner, &ownerPid);
+    if (ownerPid != GetCurrentProcessId() || ownerTid != GetCurrentThreadId()) {
         return nullptr;
     }
     return rawOwner;
@@ -490,11 +494,26 @@ inline void NotifyImePopupWindowPosChanged(HWND hwnd, const WINDOWPOS* wp) {
 
 inline bool IsCurrentProcessInputForeground() {
     const DWORD selfPid = GetCurrentProcessId();
+    const DWORD selfTid = GetCurrentThreadId();
     HWND fg = GetForegroundWindow();
     if (fg) {
         DWORD fgPid = 0;
-        GetWindowThreadProcessId(fg, &fgPid);
+        DWORD fgTid = GetWindowThreadProcessId(fg, &fgPid);
         if (fgPid == selfPid) {
+            if (fgTid != selfTid) {
+                GUITHREADINFO gti = {};
+                gti.cbSize = sizeof(gti);
+                if (GetGUIThreadInfo(0, &gti)) {
+                    HWND focusHwnd = gti.hwndFocus ? gti.hwndFocus : gti.hwndCaret;
+                    if (focusHwnd) {
+                        DWORD focusPid = 0;
+                        DWORD focusTid = GetWindowThreadProcessId(focusHwnd, &focusPid);
+                        if (focusPid == selfPid && focusTid != 0 && focusTid != selfTid) {
+                            return false;
+                        }
+                    }
+                }
+            }
             return true;
         }
         // Universal UWP ApplicationFrameWindow check: CoreWindow is a child window owned by

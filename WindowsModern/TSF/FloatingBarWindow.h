@@ -77,8 +77,14 @@ public:
     bool isInPopupMenu() const { return m_inPopupMenu; }
     void setManagedByUiHost(bool managed) { m_managedByUiHost = managed; }
 
+    static constexpr UINT kDeferredFastIntervalMs = 100;
+
     void show(const FloatingBarState& state, int savedPosX, int savedPosY);
     void scheduleShowWhenForeground(const FloatingBarState& state, int savedPosX, int savedPosY);
+    void scheduleDeferredShow(const FloatingBarState& state,
+                              int savedPosX,
+                              int savedPosY,
+                              UINT initialDelayMs = kDeferredFastIntervalMs);
     void updateState(const FloatingBarState& state, int savedPosX, int savedPosY);
     void hide();
     bool isVisible() const;
@@ -126,7 +132,6 @@ private:
     // Two-phase foreground-return watch for Win+Space / taskbar IME flyout:
     //   Phase 1: 100ms x 50 ticks (5.0s) for snappy <100ms reveal after releasing Win+Space.
     //   Phase 2: 500ms x 110 ticks (55.0s, 60.0s total ceiling) for extended flyout dwell without indefinite polling.
-    static constexpr UINT kDeferredFastIntervalMs = 100;
     static constexpr int kDeferredFastTicks = 50;
     static constexpr UINT kDeferredSlowIntervalMs = 500;
     static constexpr int kDeferredSlowTicks = 110;
@@ -174,6 +179,7 @@ private:
 
     int m_deferredShowElapsedTicks = 0;
     bool m_deferredShowPending = false;
+    bool m_deferredShowUsesShortFirstTick = false;
     int m_foregroundOverrideForTest = -1; // -1: real Win32 GetForegroundWindow, 0: non-foreground, 1: foreground
 
     ID2D1Factory* m_d2dFactory = nullptr;

@@ -32,6 +32,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <climits>
 #include <cstdio>
@@ -42,6 +43,7 @@
 #include <new>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace KeyKeyWin;
@@ -7592,6 +7594,195 @@ int main(int argc, char* argv[]) {
         SetKeyboardState(savedKeys);
         lineSvc->Deactivate();
         lineSvc->Release();
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", nullptr);
+    }
+
+    // Section 21: v1.0.11 Issue #5 regression test (Win11 multi-UI-thread Notepad startup hang).
+    // Thread A owns a top-level frame HWND and blocks without pumping messages while Thread B
+    // runs ActivateEx / OnActivated / OnSetFocus with ShouldShowFloatingBar=true and
+    // InitialInputMode=Chinese targeting a cross-thread WS_CHILD of Thread A's frame.
+    {
+        KeyKeyEngineRuntime::EvictSharedInstance();
+        std::filesystem::path npUser = tempUser / "notepad_v1011_multithread_hang";
+        std::filesystem::create_directories(npUser, ec);
+        {
+            std::ofstream ofs(npUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+            ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                << "<plist version=\"1.0\"><dict>\n"
+                << "  <key>ShouldShowFloatingBar</key><true/>\n"
+                << "  <key>InitialInputMode</key><string>Chinese</string>\n"
+                << "</dict></plist>\n";
+        }
+        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", npUser.wstring().c_str());
+
+        HANDLE evFrameReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        HANDLE evBlockNow = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        HANDLE evFrameBlocked = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        HANDLE evReleaseFrame = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        HANDLE evAllDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+        std::atomic<HWND> frameOnA{nullptr};
+        bool normFrameNull = false;
+        bool normChildNull = false;
+        bool normSameThreadOk = false;
+        bool childCreated = false;
+        bool actOk = false;
+        bool barCreatedUnowned = false;
+        bool deferredAfterAct = false;
+        bool initialChinese = false;
+        bool onActivatedOk = false;
+        bool revealedOnTimer = false;
+        bool onSetFocusOk = false;
+        double elapsedMs = 99999.0;
+
+        auto pumpUntilEvent = [](HANDLE ev, DWORD timeoutMs) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+            for (;;) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= deadline) break;
+                const DWORD rem = static_cast<DWORD>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+                DWORD wr = MsgWaitForMultipleObjects(1, &ev, FALSE, rem, QS_ALLINPUT);
+                if (wr == WAIT_OBJECT_0 || wr == WAIT_TIMEOUT || wr == WAIT_FAILED) {
+                    break;
+                }
+                MSG msg = {};
+                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        };
+
+        std::thread threadA([&]() {
+            HWND hFrame = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                L"STATIC",
+                L"KeyKeyTestNotepadFrameA",
+                WS_POPUP,
+                -32000, -32000, 320, 200,
+                nullptr, nullptr, g_hInstance, nullptr);
+            frameOnA.store(hFrame, std::memory_order_release);
+            SetEvent(evFrameReady);
+            pumpUntilEvent(evBlockNow, 5000);
+            SetEvent(evFrameBlocked);
+            // Simulate a blocked WinUI 3 host UI thread not pumping messages during TSF activation.
+            WaitForSingleObject(evReleaseFrame, 5000);
+            pumpUntilEvent(evAllDone, 5000);
+            if (hFrame && IsWindow(hFrame)) {
+                DestroyWindow(hFrame);
+            }
+        });
+
+        std::thread threadB([&]() {
+            HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            HWND hChildOnB = nullptr;
+            if (WaitForSingleObject(evFrameReady, 5000) == WAIT_OBJECT_0) {
+                HWND hFrame = frameOnA.load(std::memory_order_acquire);
+                if (hFrame) {
+                    hChildOnB = CreateWindowExW(
+                        0,
+                        L"STATIC",
+                        L"KeyKeyTestNotepadInputSiteB",
+                        WS_CHILD | WS_VISIBLE,
+                        0, 0, 120, 40,
+                        hFrame, nullptr, g_hInstance, nullptr);
+                    childCreated = (hChildOnB != nullptr);
+                }
+                SetEvent(evBlockNow);
+                if (WaitForSingleObject(evFrameBlocked, 5000) == WAIT_OBJECT_0 && hFrame && hChildOnB) {
+                    normFrameNull = (NormalizePopupOwnerHwnd(hFrame) == nullptr);
+                    normChildNull = (NormalizePopupOwnerHwnd(hChildOnB) == nullptr);
+
+                    HWND sameFrame = CreateWindowExW(
+                        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                        L"STATIC",
+                        L"KeyKeyTestSameThreadFrameB",
+                        WS_POPUP,
+                        -32000, -32000, 100, 60,
+                        nullptr, nullptr, g_hInstance, nullptr);
+                    HWND sameChild = sameFrame ? CreateWindowExW(
+                        0, L"STATIC", L"", WS_CHILD | WS_VISIBLE,
+                        0, 0, 40, 20, sameFrame, nullptr, g_hInstance, nullptr) : nullptr;
+                    normSameThreadOk = (sameFrame != nullptr && sameChild != nullptr &&
+                                        NormalizePopupOwnerHwnd(sameChild) == sameFrame);
+
+                    // Warm the shared runtime once before timing TSF activation so we measure
+                    // window-manager/activation responsiveness rather than cold lexicon mmap.
+                    (void)KeyKeyEngineRuntime::SharedInstance(g_hInstance);
+
+                    MockThreadMgr npTm;
+                    MockEditableTfContext npCtx;
+                    npCtx.backend.provideActiveView = true;
+                    npCtx.backend.viewHwnd = hChildOnB;
+                    npCtx.backend.layoutRect = RECT{120, 120, 122, 144};
+                    MockSingleContextDocMgr npDoc(&npCtx);
+                    npTm.focusedDocMgr = &npDoc;
+
+                    auto* npSvc = new KeyKeyTextService();
+                    const auto t0 = std::chrono::steady_clock::now();
+                    HRESULT hrAct = npSvc->ActivateEx(&npTm, 95, 0);
+                    actOk = SUCCEEDED(hrAct) && npSvc->hasRuntimeForTest();
+                    if (actOk) {
+                        auto& bar = npSvc->floatingBarWindowMutableForTest();
+                        bar.setForegroundOverrideForTest(0);
+                        HWND barHwnd = bar.hwnd();
+                        barCreatedUnowned = (barHwnd != nullptr && GetWindow(barHwnd, GW_OWNER) == nullptr);
+                        deferredAfterAct = (!bar.isVisible() && bar.isDeferredShowPendingForTest());
+                        initialChinese = !bar.state().isAlphanumeric;
+
+                        onActivatedOk = SUCCEEDED(npSvc->OnActivated(
+                            CLSID_KeyKeyTextService, GUID_KeyKeyProfile, TRUE));
+
+                        if (barHwnd && deferredAfterAct) {
+                            bar.setForegroundOverrideForTest(1);
+                            SendMessageW(barHwnd, WM_TIMER, FloatingBarWindow::deferredShowTimerIdForTest(), 0);
+                            revealedOnTimer = (bar.isVisible() && !bar.isDeferredShowPendingForTest());
+                        }
+
+                        onSetFocusOk = SUCCEEDED(npSvc->OnSetFocus(&npDoc, nullptr));
+                        bar.hide();
+                    }
+                    const auto t1 = std::chrono::steady_clock::now();
+                    elapsedMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+                    npSvc->OnSetFocus(nullptr, &npDoc);
+                    npSvc->Deactivate();
+                    npSvc->Release();
+                    if (sameFrame && IsWindow(sameFrame)) {
+                        DestroyWindow(sameFrame);
+                    }
+                }
+            }
+            SetEvent(evBlockNow);
+            SetEvent(evReleaseFrame);
+            if (hChildOnB && IsWindow(hChildOnB)) {
+                DestroyWindow(hChildOnB);
+            }
+            SetEvent(evAllDone);
+            if (SUCCEEDED(hrCo)) {
+                CoUninitialize();
+            }
+        });
+
+        threadB.join();
+        threadA.join();
+        if (evFrameReady) CloseHandle(evFrameReady);
+        if (evBlockNow) CloseHandle(evBlockNow);
+        if (evFrameBlocked) CloseHandle(evFrameBlocked);
+        if (evReleaseFrame) CloseHandle(evReleaseFrame);
+        if (evAllDone) CloseHandle(evAllDone);
+
+        std::cout << "  [Section 21] Blocked cross-thread frame ActivateEx+OnActivated+OnSetFocus elapsed="
+                  << elapsedMs << " ms" << std::endl;
+        Expect(childCreated && normFrameNull && normChildNull && normSameThreadOk,
+               "Section 21: NormalizePopupOwnerHwnd rejects cross-thread same-PID frame/child and keeps same-thread GA_ROOT");
+        Expect(actOk && barCreatedUnowned && deferredAfterAct && initialChinese,
+               "Section 21: ActivateEx with floating bar ON + Chinese creates unowned FloatingBar and defers reveal");
+        Expect(onActivatedOk && revealedOnTimer && onSetFocusOk && elapsedMs < 200.0,
+               "Section 21: ActivateEx/OnActivated/OnSetFocus complete without deadlock (<200ms) while frame thread is blocked and timer reveals bar");
+
         SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", nullptr);
     }
 

@@ -2270,11 +2270,38 @@ impl SmartCantoneseComposer {
                     break;
                 }
                 let slice = &run[i..j];
-                let parsed = parse_cantonese_syllable(self.scheme, slice);
+                let mut parsed = parse_cantonese_syllable(self.scheme, slice);
+                let mut base_penalty = 0.0f32;
+                if parsed.is_empty()
+                    && matches!(self.scheme, CantoneseScheme::Jyutping | CantoneseScheme::EduHK)
+                {
+                    let (stem, tone_digit) = match slice.as_bytes().last().copied() {
+                        Some(b) if self.allow_numeric_tone_input && b.is_ascii_digit() => {
+                            (&slice[..slice.len() - 1], Some(b as char))
+                        }
+                        _ => (slice, None),
+                    };
+                    if stem.len() >= 3
+                        && stem.ends_with("oh")
+                        && stem.bytes().all(|b| b.is_ascii_lowercase())
+                    {
+                        let mut probe = String::with_capacity(stem.len());
+                        probe.push_str(&stem[..stem.len() - 1]);
+                        if let Some(d) = tone_digit {
+                            probe.push(d);
+                        }
+                        let alt = parse_cantonese_syllable(self.scheme, &probe);
+                        if !alt.is_empty() {
+                            parsed = alt;
+                            base_penalty = -0.30;
+                        }
+                    }
+                }
                 for p in parsed {
                     let expanded =
                         expand_fuzzy_jyutping_bases(&p.jyutping_base, self.fuzzy_lazy_sounds);
-                    for (fb, pen) in expanded {
+                    for (fb, expand_pen) in expanded {
+                        let pen = base_penalty + expand_pen;
                         if let Some(existing) = edges[i]
                             .iter_mut()
                             .find(|e: &&mut SylEdge| e.end == j && e.base == fb && e.tone == p.tone)
@@ -2396,8 +2423,14 @@ impl SmartCantoneseComposer {
                     slot_raw_spans.push((e.start, e.end));
                 }
 
+                // Match a user pin ONLY when the phonetic path has the same syllable count as
+                // `pin.text` (so a 1-char pin like `奇` on `kei` cannot attach to a 2-syllable
+                // split like `ke-i` and corrupt `slot_raw_spans` alignment for following slots).
                 let pin_match = self.pins.iter().find(|p| {
-                    p.entry_idx == eidx && p.raw_start == start && p.raw_end == cur_end
+                    p.entry_idx == eidx
+                        && p.raw_start == start
+                        && p.raw_end == cur_end
+                        && p.text.chars().count() == span
                 });
 
                 let cands = self.query_cantonese_span(
@@ -3030,7 +3063,11 @@ impl SmartCantoneseComposer {
         }
 
         if let Some(pt) = pinned_text {
-            seen.entry(pt.to_string()).or_insert((-0.01, 0.0, None));
+            // Keep synthesized fallback pins below real lexicon unigrams so an attested reading
+            // (e.g. `@C:kei` for `奇`) always beats a non-attested fuzzy reading, while
+            // `PINNED_BONUS` (+25.0) still guarantees the pin wins over unpinned paths.
+            seen.entry(pt.to_string())
+                .or_insert((UNK_SYLLABLE_SCORE, 0.0, None));
         }
 
         let mut list: Vec<(String, f32, f32, Option<String>)> = seen

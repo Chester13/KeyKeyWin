@@ -3904,7 +3904,7 @@ namespace KeyKeyPreferences
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.10",
+                Text = "KeyKey  1.0.11",
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -4984,7 +4984,7 @@ namespace KeyKeyPreferences
 
                 int maxLen = doc.GetInt("MaximumRadicalLength", (info != null && info.MaxKeystroke.HasValue) ? info.MaxKeystroke.Value : 20);
                 bool defaultAuto = (!isBuiltIn)
-                    ? ((info != null && info.AutoCompose.HasValue) ? info.AutoCompose.Value : true)
+                    ? ((info != null && info.AutoCompose.HasValue) ? info.AutoCompose.Value : false)
                     : (string.Equals(selected.Id, "Generic-Relaxhk-cin", StringComparison.OrdinalIgnoreCase) ||
                        string.Equals(selected.Id, "Generic-stroke5-cin", StringComparison.OrdinalIgnoreCase));
                 bool autoComp = doc.GetBool("ComposeWhileTyping", defaultAuto);
@@ -5217,7 +5217,9 @@ namespace KeyKeyPreferences
             _chkCantoNumericTones.Checked = _cantoneseDoc.GetBool("AllowNumericToneInput", false);
             _chkCantoEscClears.Checked = _cantoneseDoc.GetBool("ClearComposingTextWithEsc", true);
             _chkCantoShiftUppercase.Checked = _cantoneseDoc.GetBool("ShiftKeyAlwaysCommitUppercaseCharacters", true);
-            _chkCantoMoveCursor.Checked = _cantoneseDoc.GetBool("MoveCursorAfterSelection", false);
+            _chkCantoMoveCursor.Checked = _cantoneseDoc.GetBool(
+                "MoveCursorAfterSelection",
+                !_cantoneseDoc.GetBool("CandidateCursorAtEndOfTargetBlock", false));
 
             // Phonetic
             SelectComboByKey(_cmbBpmfLayout, _smartDoc.GetString("KeyboardLayout", "Standard"));
@@ -5234,7 +5236,9 @@ namespace KeyKeyPreferences
             _chkSpaceShowsCand.Checked = _smartDoc.GetBool("ShowCandidateListWithSpace", false);
             _chkEscClears.Checked = _smartDoc.GetBool("ClearComposingTextWithEsc", true);
             _chkShiftUppercase.Checked = _smartDoc.GetBool("ShiftKeyAlwaysCommitUppercaseCharacters", false);
-            _chkMoveCursor.Checked = _smartDoc.GetBool("MoveCursorAfterSelection", false);
+            _chkMoveCursor.Checked = _smartDoc.GetBool(
+                "MoveCursorAfterSelection",
+                !_smartDoc.GetBool("CandidateCursorAtEndOfTargetBlock", false));
             string tradEnc = _tradDoc.GetString("UseCharactersSupportedByEncoding", string.Empty);
             _chkTradAllowNonBig5.Checked = !string.Equals(tradEnc, "BIG-5", StringComparison.OrdinalIgnoreCase);
 

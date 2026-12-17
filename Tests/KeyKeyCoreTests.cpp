@@ -1369,12 +1369,13 @@ int main(int argc, char* argv[]) {
         std::filesystem::path hkGenDir = hkUser / "DataTables" / "Generic";
         std::filesystem::create_directories(hkGenDir, ec);
 
-        // Install custom Cantonese .cin (multi-char phrases + HKSCS Plane-2 SIP 𨋢 U+282E2, NO custom plist!)
+        // Install custom Cantonese .cin (multi-char phrases + HKSCS Plane-2 SIP 𨋢 U+282E2, %auto_compose true, NO custom plist!)
         {
             std::ofstream ofs(hkGenDir / "Cantonese.cin", std::ios::binary);
             ofs << "%gen_inp\n"
                 << "%ename Cantonese\n"
                 << "%tcname \xE5\xBB\xA3\xE6\x9D\xB1\xE8\xA9\xB1\n"
+                << "%auto_compose true\n"
                 << "%selkey 123456789\n"
                 << "%keyname begin\n"
                 << "m m\ng g\no o\ni i\nh h\ne e\nl l\np p\n"
@@ -1759,6 +1760,9 @@ int main(int argc, char* argv[]) {
         for (char ch : std::string("mgs")) mgsCand = cs->handleOVKey(static_cast<uint32_t>(ch), 0);
         Expect(mgsCand.candidateVisible && !mgsCand.candidates.empty() && mgsCand.candidates[0] == L"\u5514\u8A72\u6652",
                "Section 23a: mgs live candidate panel highlights 唔該晒");
+        // v1.0.11: Delete excludes candidates only when the Cantonese candidate panel is focused (Down+Up focuses index 0).
+        cs->handleOVKey(OVKeyCode::Down, 0);
+        cs->handleOVKey(OVKeyCode::Up, 0);
         KeyKeyStepResult mgsExcl = cs->handleOVKey(OVKeyCode::Delete, 0);
         Expect(mgsExcl.handled && KeyKeyPhrase_GetExclusionCount(cUserDb.c_str()) == 1,
                "Section 23a: Inline Delete excludes @CA:mgs candidate 唔該晒");
@@ -1828,6 +1832,9 @@ int main(int argc, char* argv[]) {
         for (char ch : std::string("jat6")) ctCand = cs->handleOVKey(static_cast<uint32_t>(ch), 0);
         Expect(ctCand.candidateVisible && !ctCand.candidates.empty() && ctCand.candidates[0] == L"\u6675",
                "Section 23b: jat6 live candidate panel highlights user @CT:jat6 entry 晵");
+        // v1.0.11: Focus candidate panel on index 0 before pressing Delete to remove user @CT:jat6 entry.
+        cs->handleOVKey(OVKeyCode::Down, 0);
+        cs->handleOVKey(OVKeyCode::Up, 0);
         KeyKeyStepResult ctDel = cs->handleOVKey(OVKeyCode::Delete, 0);
         Expect(ctDel.handled && ctDel.composingText != L"\u6675",
                "Section 23b: Inline Delete removes user @CT:jat6 entry 晵 from cache and DB");
@@ -2676,7 +2683,7 @@ int main(int argc, char* argv[]) {
         std::filesystem::create_directories(parityGen, ec);
         {
             std::ofstream ofs(parityGen / "HK10.cin", std::ios::binary);
-            ofs << "%gen_inp\n%ename HK10\n%cname HK10\n"
+            ofs << "%gen_inp\n%ename HK10\n%cname HK10\n%auto_compose true\n"
                 << "%keyname begin\ng g\no o\n%keyname end\n"
                 << "%chardef begin\n"
                 << "go \xE5\x80\x8B\ngo \xE5\x91\xA2\ngo \xE9\xAB\x98\ngo \xE6\xAD\x8C\ngo \xE5\x93\xA5\n"
@@ -2702,14 +2709,14 @@ int main(int argc, char* argv[]) {
         Expect(!bt.candidateVisible && bt.composingText.empty(),
                "Section 26: Idle backtick does not trigger OneKey popup when disabled by default");
 
-        // Switch to HK10.cin (omits %selkey and plist): auto-compose live + 10-key 1..9,0 + '0' commits 10th item (鎬)
+        // Switch to HK10.cin (explicit %auto_compose true, omits %selkey and plist): live compose + 10-key 1..9,0 + '0' commits 10th item (鎬)
         Expect(pRt.setPrimaryInputMethod("Generic-HK10-cin"), "Section 26: Select HK10.cin");
         ps->handleOVKey('g', 0);
         KeyKeyStepResult goRes = ps->handleOVKey('o', 0);
         Expect(goRes.candidateVisible && goRes.candidates.size() == 10 &&
                goRes.selectionKeys.size() == 10 && goRes.selectionKeys[9] == L'0' &&
                goRes.candidates[9] == L"\u93AC" && !goRes.candidateInControl,
-               "Section 26: Custom .cin defaults to auto-compose + 10 keys 1..9,0 with 10th item 鎬");
+               "Section 26: Custom .cin with %auto_compose true uses live auto-compose + 10 keys 1..9,0 with 10th item 鎬");
         KeyKeyStepResult pickZero = ps->handleOVKey('0', 0);
         Expect(pickZero.committedText == L"\u93AC", "Section 26: Pressing '0' directly commits 10th candidate 鎬");
 
@@ -3615,6 +3622,104 @@ int main(int argc, char* argv[]) {
         }
 
         cj3Sess->deactivate();
+    }
+
+    // 31. v1.0.11 Yahoo! KeyKey parity: custom .cin ComposeWhileTyping=false default, custom Cangjie Space commit,
+    //     SmartCantonese keimo -> 奇摩 & unfocused Delete beep, cooked KeyKeyLexicon.klm mo/moh, and untouched Relaxhk.cin.
+    {
+        std::filesystem::path p11User = tempUser / "ParityV1011";
+        std::filesystem::path p11Gen = p11User / "DataTables" / "Generic";
+        std::filesystem::create_directories(p11Gen, ec);
+        {
+            std::ofstream ofs(p11Gen / "plain_custom.cin", std::ios::binary);
+            ofs << "%gen_inp\n%ename PlainCustom\n%cname Plain\n%keyname begin\na a\nb b\n%keyname end\n%chardef begin\nab \xE7\x94\xB2\nab \xE4\xB9\x99\n%chardef end\n";
+        }
+        {
+            std::ofstream ofs(p11Gen / "custom_cangjie.cin", std::ios::binary);
+            ofs << "%gen_inp\n%ename CustomCangjie\n%cname \xE5\x80\x8B\xE4\xBA\xBA\xE5\x80\x89\xE9\xA0\xA1\n%keyname begin\na \xE6\x97\xA5\nb \xE6\x9C\x88\n%keyname end\n%chardef begin\na \xE6\x97\xA5\nab \xE7\x94\xB2\nab \xE4\xB9\x99\n%chardef end\n";
+        }
+        KeyKeyEngineRuntime p11Rt(dataDir, p11User.wstring(), "zh_HK", false);
+        Expect(p11Rt.isInitialized(), "Section 31: v1.0.11 parity runtime initialized");
+        auto s11 = p11Rt.createSession();
+        s11->activate();
+
+        // Plain custom .cin defaults ComposeWhileTyping=false
+        Expect(p11Rt.setPrimaryInputMethod("Generic-plain_custom-cin"), "Section 31: select plain_custom.cin");
+        s11->handleOVKey('a', 0);
+        KeyKeyStepResult plainB = s11->handleOVKey('b', 0);
+        Expect(!plainB.candidateVisible, "Section 31: custom .cin without %auto_compose defaults ComposeWhileTyping=false");
+        Expect(s11->handleOVKey(OVKeyCode::Space, 0).candidateVisible, "Section 31: Space opens candidate panel");
+        s11->handleOVKey(OVKeyCode::Esc, 0);
+
+        // Custom Cangjie .cin commits #1 on 2nd Space for 1-page duplicates
+        Expect(p11Rt.setPrimaryInputMethod("Generic-custom_cangjie-cin"), "Section 31: select custom_cangjie.cin");
+        s11->handleOVKey('a', 0);
+        s11->handleOVKey('b', 0);
+        KeyKeyStepResult cjOpen = s11->handleOVKey(OVKeyCode::Space, 0);
+        KeyKeyStepResult cjCommit = s11->handleOVKey(OVKeyCode::Space, 0);
+        Expect(cjOpen.candidateVisible && cjCommit.committedText == L"\u7532",
+               "Section 31: custom Cangjie .cin commits Candidate #1 (甲) on 2nd Space for 1-page duplicate list");
+
+        // Relaxhk.cin (user's personal table) remains untouched: `mo` starts with 無 (/mou/) and does NOT include 麼,
+        // while `moh` includes 麼 (U+9EBC).
+        if (p11Rt.setPrimaryInputMethod("Generic-Relaxhk-cin")) {
+            s11->clearComposition();
+            KeyKeyStepResult rhkMo;
+            for (char ch : std::string("mo")) rhkMo = s11->handleOVKey(static_cast<uint32_t>(ch), 0);
+            bool rhkMoStartsWu = !rhkMo.allCandidates.empty() && rhkMo.allCandidates[0] == L"\u7121";
+            bool rhkMoHasMe = std::find(rhkMo.allCandidates.begin(), rhkMo.allCandidates.end(), L"\u9EBC") != rhkMo.allCandidates.end();
+            Expect(rhkMoStartsWu && !rhkMoHasMe, "Section 31: Untouched RelaxHK `mo` starts with 無 and excludes 麼");
+            KeyKeyStepResult rhkMoh = s11->handleOVKey('h', 0);
+            bool rhkMohHas = std::find(rhkMoh.allCandidates.begin(), rhkMoh.allCandidates.end(), L"\u9EBC") != rhkMoh.allCandidates.end();
+            Expect(rhkMohHas, "Section 31: Untouched RelaxHK `moh` includes 麼");
+            s11->clearComposition();
+        }
+
+        // SmartCantonese keimo -> 奇摩, unfocused Delete beep, and cooked lexicon mo/moh Page-1 麼
+        Expect(p11Rt.setPrimaryInputMethod("SmartCantonese"), "Section 31: select SmartCantonese");
+        s11->clearComposition();
+        for (char ch : std::string("keimo")) s11->handleOVKey(static_cast<uint32_t>(ch), 0);
+        KeyKeyStepResult uDel = s11->handleOVKey(OVKeyCode::Delete, 0);
+        Expect(uDel.handled && uDel.beep && uDel.toolTipText.empty(),
+               "Section 31: SmartCantonese unfocused Delete at end beeps without excluding candidate");
+        s11->handleOVKey(OVKeyCode::Home, 0);
+        KeyKeyStepResult kFoc = s11->handleOVKey(OVKeyCode::Down, 0);
+        int keiIdx = -1;
+        for (size_t i = 0; i < kFoc.candidates.size(); ++i) {
+            if (kFoc.candidates[i] == L"\u5947") { keiIdx = static_cast<int>(i); break; }
+        }
+        if (keiIdx >= 0) {
+            KeyKeyStepResult afterKei = s11->handleOVKey(static_cast<uint32_t>('1' + keiIdx), 0);
+            int moIdx = -1;
+            for (size_t i = 0; i < afterKei.candidates.size(); ++i) {
+                if (afterKei.candidates[i] == L"\u6469") { moIdx = static_cast<int>(i); break; }
+            }
+            Expect(afterKei.candidateVisible && moIdx >= 0,
+                   "Section 31: Selecting 奇 mid-buffer advances cursor and shows 摩");
+            if (moIdx >= 0) {
+                KeyKeyStepResult kDone = s11->handleOVKey(static_cast<uint32_t>('1' + moIdx), 0);
+                Expect(kDone.committedText == L"\u5947\u6469", "Section 31: Selecting 摩 commits 奇摩");
+            }
+        }
+        s11->clearComposition();
+
+        // Full-corpus cooked lexicon check (when full YuetYam+Rime corpus > 100K unigrams is present)
+        if (p11Rt.unigramCount() > 100000) {
+            KeyKeyStepResult yMo;
+            for (char ch : std::string("mo")) yMo = s11->handleOVKey(static_cast<uint32_t>(ch), 0);
+            auto yMoIt = std::find(yMo.candidates.begin(), yMo.candidates.end(), L"\u9EBC");
+            Expect(yMoIt != yMo.candidates.end() && (yMoIt - yMo.candidates.begin()) < 6,
+                   "Section 31: Cooked SmartCantonese `mo` puts 麼 in top 6 of Page 1");
+            KeyKeyStepResult yMoh = s11->handleOVKey('h', 0);
+            bool hasMo1 = std::find(yMoh.candidates.begin(), yMoh.candidates.end(), L"\u78E8") != yMoh.candidates.end();
+            bool hasMo2 = std::find(yMoh.candidates.begin(), yMoh.candidates.end(), L"\u9B54") != yMoh.candidates.end();
+            bool hasMo3 = std::find(yMoh.candidates.begin(), yMoh.candidates.end(), L"\u6469") != yMoh.candidates.end();
+            bool hasMo4 = std::find(yMoh.candidates.begin(), yMoh.candidates.end(), L"\u9EBC") != yMoh.candidates.end();
+            Expect(hasMo1 && hasMo2 && hasMo3 && hasMo4,
+                   "Section 31: Cooked Yale `moh` puts 磨/魔/摩/麼 on Page 1");
+            s11->clearComposition();
+        }
+        s11->deactivate();
     }
 
     std::filesystem::remove_all(tempUser, ec);

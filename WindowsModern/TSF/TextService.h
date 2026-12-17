@@ -238,7 +238,7 @@ private:
     void endUIElementIfNeeded();
     void syncCompartmentsFromSession();
     FloatingBarState buildFloatingBarState() const;
-    void syncFloatingBar(bool allowShow, bool deferredForWinSpace);
+    void syncFloatingBar(bool allowShow, bool deferredForWinSpace, bool forceAsyncReveal = false);
     void persistLoaderPlistKey(const std::string& key, const std::string& value);
     void persistFloatingBarPosition(int x, int y);
     void showPopupMenuFromFloatingBar(HMENU hMenu, POINT screenAnchor, bool openAbove);

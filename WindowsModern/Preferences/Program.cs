@@ -14,9 +14,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.10.0")]
-[assembly: AssemblyFileVersion("1.0.10.0")]
-[assembly: AssemblyInformationalVersion("1.0.10-win11-2026")]
+[assembly: AssemblyVersion("1.0.11.0")]
+[assembly: AssemblyFileVersion("1.0.11.0")]
+[assembly: AssemblyInformationalVersion("1.0.11-win11-2026")]
 
 namespace KeyKeyPreferences
 {
@@ -490,23 +490,52 @@ namespace KeyKeyPreferences
                     throw new Exception("InstallCinFile did not install HK.cin into DataTables\\Generic\\.");
                 var seededHkPlist = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "Generic-HK-cin"));
                 if (!seededHkPlist.GetBool("UseDynamicFrequency", false) ||
-                    !seededHkPlist.GetBool("ComposeWhileTyping", false) ||
+                    seededHkPlist.GetBool("ComposeWhileTyping", true) ||
                     seededHkPlist.GetInt("MaximumRadicalLength", 0) != 20)
-                    throw new Exception("Newly imported custom .cin did not default UseDynamicFrequency=true, ComposeWhileTyping=true, MaximumRadicalLength=20.");
+                    throw new Exception("Newly imported custom .cin did not default UseDynamicFrequency=true, ComposeWhileTyping=false, MaximumRadicalLength=20.");
 
-                // Verify %auto_compose false & %max_keystroke 7 header directives are honored
+                // Verify %auto_compose true & %max_keystroke 7 header directives are honored
                 string headerCinSrc = Path.Combine(isolatedDir, "HeaderOverride.cin");
                 File.WriteAllText(
                     headerCinSrc,
-                    "%gen_inp\n%ename HeaderOverride\n%auto_compose false\n%max_keystroke 7\n%keyname begin\na a\n%keyname end\n%chardef begin\na 測\n%chardef end\n",
+                    "%gen_inp\n%ename HeaderOverride\n%auto_compose true\n%max_keystroke 7\n%keyname begin\na a\n%keyname end\n%chardef begin\na 測\n%chardef end\n",
                     new UTF8Encoding(false));
                 if (!PreferencesForm.InstallCinFile(isolatedDir, headerCinSrc))
                     throw new Exception("InstallCinFile failed for HeaderOverride.cin.");
                 var headerOverridePlist = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "Generic-HeaderOverride-cin"));
-                if (headerOverridePlist.GetBool("ComposeWhileTyping", true) ||
+                if (!headerOverridePlist.GetBool("ComposeWhileTyping", false) ||
                     headerOverridePlist.GetInt("MaximumRadicalLength", 0) != 7)
-                    throw new Exception("HeaderOverride.cin did not honor %auto_compose false and %max_keystroke 7.");
+                    throw new Exception("HeaderOverride.cin did not honor %auto_compose true and %max_keystroke 7.");
                 CinHelper.RemoveInstalledCin(isolatedDir, "Generic-HeaderOverride-cin");
+
+                // Verify custom Cangjie .cin (name-detected & radical-detected) seeds OVIMGeneric *cj*cin defaults
+                string namedCjSrc = Path.Combine(isolatedDir, "personal_cangjie.cin");
+                File.WriteAllText(
+                    namedCjSrc,
+                    "%gen_inp\n%ename PersonalCangjie\n%cname 個人倉頡\n%keyname begin\na 日\nb 月\n%keyname end\n%chardef begin\nab 甲\nab 乙\n%chardef end\n",
+                    new UTF8Encoding(false));
+                if (!PreferencesForm.InstallCinFile(isolatedDir, namedCjSrc))
+                    throw new Exception("InstallCinFile failed for personal_cangjie.cin.");
+                var namedCjPlist = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "Generic-personal_cangjie-cin"));
+                if (namedCjPlist.GetBool("ComposeWhileTyping", true) ||
+                    namedCjPlist.GetInt("MaximumRadicalLength", 0) != 5 ||
+                    !namedCjPlist.GetBool("SendFirstCandidateWithSpaceWithOnePageList", false))
+                    throw new Exception("personal_cangjie.cin did not seed ComposeWhileTyping=false, MaximumRadicalLength=5, SendFirstCandidateWithSpaceWithOnePageList=true.");
+                CinHelper.RemoveInstalledCin(isolatedDir, "Generic-personal_cangjie-cin");
+
+                string radCjSrc = Path.Combine(isolatedDir, "my_personal_rad.cin");
+                File.WriteAllText(
+                    radCjSrc,
+                    "%gen_inp\n%ename MyRad\n%cname 個人碼表\n%keyname begin\na 日\nb 月\nc 金\nd 木\ne 水\nf 火\ng 土\nh 竹\ni 戈\nj 十\nk 大\nl 中\nm 一\nn 弓\no 人\np 心\nq 手\nr 口\ns 尸\nt 廿\nu 山\nv 女\nw 田\ny 卜\n%keyname end\n%chardef begin\nabc 甲\nabc 乙\n%chardef end\n",
+                    new UTF8Encoding(false));
+                if (!PreferencesForm.InstallCinFile(isolatedDir, radCjSrc))
+                    throw new Exception("InstallCinFile failed for my_personal_rad.cin.");
+                var radCjPlist = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "Generic-my_personal_rad-cin"));
+                if (radCjPlist.GetBool("ComposeWhileTyping", true) ||
+                    radCjPlist.GetInt("MaximumRadicalLength", 0) != 5 ||
+                    !radCjPlist.GetBool("SendFirstCandidateWithSpaceWithOnePageList", false))
+                    throw new Exception("my_personal_rad.cin did not detect Cangjie radicals and seed *cj*cin defaults.");
+                CinHelper.RemoveInstalledCin(isolatedDir, "Generic-my_personal_rad-cin");
 
                 // CP950 Big5 .cin test (`香港` = 0xAD 0xBB 0xB4 0xE4)
                 string big5CinSrc = Path.Combine(isolatedDir, "legacy_big5.cin");

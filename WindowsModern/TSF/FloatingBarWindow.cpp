@@ -243,6 +243,7 @@ void FloatingBarWindow::stopTimers() {
         KillTimer(m_hwnd, kTimerDeferredShow);
     }
     m_deferredShowPending = false;
+    m_deferredShowUsesShortFirstTick = false;
     m_deferredShowElapsedTicks = 0;
 }
 
@@ -447,6 +448,7 @@ void FloatingBarWindow::show(const FloatingBarState& state, int savedPosX, int s
     }
     KillTimer(m_hwnd, kTimerDeferredShow);
     m_deferredShowPending = false;
+    m_deferredShowUsesShortFirstTick = false;
     m_deferredShowElapsedTicks = 0;
 
     const bool hasSaved = !(savedPosX == -1 && savedPosY == -1);
@@ -515,12 +517,27 @@ void FloatingBarWindow::scheduleShowWhenForeground(const FloatingBarState& state
         show(state, savedPosX, savedPosY);
         return;
     }
-    // During Win+Space or taskbar IME flyout switching, ShellExperienceHost/explorer transiently owns
-    // foreground while the user chooses an input method (often > 1 second). Poll fast for 5.0s
-    // (50 x 100ms) and then step down to 500ms up to 60.0s total; canceled immediately on focus loss or hide().
+    scheduleDeferredShow(state, savedPosX, savedPosY, kDeferredFastIntervalMs);
+}
+
+void FloatingBarWindow::scheduleDeferredShow(const FloatingBarState& state,
+                                             int savedPosX,
+                                             int savedPosY,
+                                             UINT initialDelayMs) {
+    if (!m_hwnd || !IsWindow(m_hwnd)) {
+        return;
+    }
+    m_state = state;
+    m_savedPosX = savedPosX;
+    m_savedPosY = savedPosY;
+    // During Win+Space, taskbar IME flyout switching, or initial ActivateEx handoff, poll via
+    // WM_TIMER instead of calling show() synchronously: Phase 1 is 100ms x 50 ticks (5.0s, with
+    // optional short initialDelayMs such as 16ms) and Phase 2 is 500ms x 110 ticks (55.0s).
     m_deferredShowPending = true;
     m_deferredShowElapsedTicks = 0;
-    SetTimer(m_hwnd, kTimerDeferredShow, kDeferredFastIntervalMs, nullptr);
+    const UINT delay = (initialDelayMs > 0) ? initialDelayMs : kDeferredFastIntervalMs;
+    m_deferredShowUsesShortFirstTick = (delay != kDeferredFastIntervalMs);
+    SetTimer(m_hwnd, kTimerDeferredShow, delay, nullptr);
 }
 
 void FloatingBarWindow::updateState(const FloatingBarState& state, int savedPosX, int savedPosY) {
@@ -997,7 +1014,10 @@ LRESULT FloatingBarWindow::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                     return 0;
                 }
                 ++m_deferredShowElapsedTicks;
-                if (m_deferredShowElapsedTicks == kDeferredFastTicks) {
+                if (m_deferredShowElapsedTicks == 1 && m_deferredShowUsesShortFirstTick) {
+                    m_deferredShowUsesShortFirstTick = false;
+                    SetTimer(hwnd, kTimerDeferredShow, kDeferredFastIntervalMs, nullptr);
+                } else if (m_deferredShowElapsedTicks == kDeferredFastTicks) {
                     SetTimer(hwnd, kTimerDeferredShow, kDeferredSlowIntervalMs, nullptr);
                 } else if (m_deferredShowElapsedTicks >= (kDeferredFastTicks + kDeferredSlowTicks)) {
                     KillTimer(hwnd, kTimerDeferredShow);

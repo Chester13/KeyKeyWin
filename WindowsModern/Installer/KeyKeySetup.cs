@@ -36,15 +36,15 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.10.0")]
-[assembly: AssemblyFileVersion("1.0.10.0")]
-[assembly: AssemblyInformationalVersion("1.0.10-win11-2026")]
+[assembly: AssemblyVersion("1.0.11.0")]
+[assembly: AssemblyFileVersion("1.0.11.0")]
+[assembly: AssemblyInformationalVersion("1.0.11-win11-2026")]
 
 namespace KeyKeyInstaller
 {
     internal static class KeyKeySetupProgram
     {
-        public const string ReleaseVersion = "1.0.10";
+        public const string ReleaseVersion = "1.0.11";
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
 
@@ -936,9 +936,9 @@ namespace KeyKeyInstaller
                     throw new Exception("Personalization plist values mismatch.");
 
                 PlistDocument myHkDoc = PlistStore.Load(PlistStore.PathForModule(userCfgDir, "Generic-MyHK-cin"));
-                if (!myHkDoc.GetBool("ComposeWhileTyping", false) ||
+                if (myHkDoc.GetBool("ComposeWhileTyping", true) ||
                     myHkDoc.GetInt("MaximumRadicalLength", 0) != 20)
-                    throw new Exception("Imported custom .cin plist did not default ComposeWhileTyping=true and MaximumRadicalLength=20.");
+                    throw new Exception("Imported custom .cin plist did not default ComposeWhileTyping=false and MaximumRadicalLength=20.");
 
                 PlistDocument cantoDoc = PlistStore.Load(PlistStore.PathForModule(userCfgDir, "SmartCantonese"));
                 if (cantoDoc.GetString("RomanizationScheme") != "Yale" ||

@@ -20,6 +20,8 @@ namespace KeyKeyPreferences
         public bool IsBuiltIn { get; set; }
         public bool? AutoCompose { get; set; }
         public int? MaxKeystroke { get; set; }
+        public int CangjieRadicalMatchCount { get; set; }
+        public int MaxObservedKeyLength { get; set; }
 
         public string GetLocalizedName(string uiLang)
         {
@@ -51,6 +53,73 @@ namespace KeyKeyPreferences
 
     public static class CinHelper
     {
+        private static readonly Dictionary<string, string> CanonicalCangjieRadicals =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "a", "日" }, { "b", "月" }, { "c", "金" }, { "d", "木" },
+                { "e", "水" }, { "f", "火" }, { "g", "土" }, { "h", "竹" },
+                { "i", "戈" }, { "j", "十" }, { "k", "大" }, { "l", "中" },
+                { "m", "一" }, { "n", "弓" }, { "o", "人" }, { "p", "心" },
+                { "q", "手" }, { "r", "口" }, { "s", "尸" }, { "t", "廿" },
+                { "u", "山" }, { "v", "女" }, { "w", "田" }, { "y", "卜" }
+            };
+
+        public static bool IsCangjieLikeCin(string moduleId, CinTableInfo info)
+        {
+            string id = moduleId ?? string.Empty;
+            string lower = id.ToLowerInvariant();
+            if (lower == "generic-relaxhk-cin" || lower == "generic-stroke5-cin")
+            {
+                return false;
+            }
+            string[] names = new[]
+            {
+                id,
+                info != null ? info.FileName : null,
+                info != null ? info.EName : null,
+                info != null ? info.CName : null,
+                info != null ? info.TCName : null,
+                info != null ? info.SCName : null
+            };
+            for (int i = 0; i < names.Length; ++i)
+            {
+                string n = names[i];
+                if (string.IsNullOrEmpty(n)) continue;
+                string nl = n.ToLowerInvariant();
+                if (nl.Contains("simplex") || nl.Contains("quick") ||
+                    n.Contains("速成") || n.Contains("簡易") || n.Contains("简易"))
+                {
+                    return false;
+                }
+            }
+            if (lower.Contains("cj") && lower.EndsWith("cin"))
+            {
+                return true;
+            }
+            for (int i = 0; i < names.Length; ++i)
+            {
+                string n = names[i];
+                if (string.IsNullOrEmpty(n)) continue;
+                string nl = n.ToLowerInvariant();
+                if (nl.Contains("cangjie") || nl.Contains("chajei") || nl.Contains("changjie") ||
+                    n.Contains("倉頡") || n.Contains("仓颉"))
+                {
+                    return true;
+                }
+            }
+            if (info != null && info.CangjieRadicalMatchCount >= 20)
+            {
+                int maxLen = info.MaxKeystroke.HasValue
+                    ? info.MaxKeystroke.Value
+                    : (info.MaxObservedKeyLength > 0 ? info.MaxObservedKeyLength : 5);
+                if (maxLen >= 3)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static string ModuleIdFromFileName(string fileName)
         {
             string clean = Path.GetFileName(fileName ?? string.Empty);
@@ -295,11 +364,24 @@ namespace KeyKeyPreferences
 
             if (section == 1)
             {
-                keynameKeys.Add(bFirst);
+                if (keynameKeys.Add(bFirst))
+                {
+                    string expectedRad;
+                    if (CanonicalCangjieRadicals.TryGetValue(bFirst, out expectedRad) &&
+                        string.Equals(bRest, expectedRad, StringComparison.Ordinal))
+                    {
+                        parsed.CangjieRadicalMatchCount++;
+                    }
+                }
                 parsed.KeynameCount++;
             }
             else if (section == 2)
             {
+                int keyLen = bFirst.Length;
+                if (keyLen > parsed.MaxObservedKeyLength)
+                {
+                    parsed.MaxObservedKeyLength = keyLen;
+                }
                 parsed.EntryCount++;
             }
         }
@@ -597,11 +679,26 @@ namespace KeyKeyPreferences
             bool defCommitAtMax = false;
             bool defDynamicFreq = true;
             bool defClearOnError = false;
-            bool defAutoCompose = true;
+            bool defAutoCompose = false;
             bool defSpaceFirst = false;
+            bool defSendFirstOnePage = false;
             string defMatchOne = "?";
             string defMatchMore = "*";
             bool seedCangjieExtras = false;
+
+            CinTableInfo effectiveInfo = parsedInfo;
+            if (effectiveInfo == null && !string.IsNullOrWhiteSpace(userDir) && !IsBuiltInGenericModule(moduleId))
+            {
+                List<CinTableInfo> installed = DiscoverInstalledGenericCins(userDir);
+                for (int i = 0; i < installed.Count; ++i)
+                {
+                    if (string.Equals(installed[i].ModuleId, moduleId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        effectiveInfo = installed[i];
+                        break;
+                    }
+                }
+            }
 
             if (lower == "generic-relaxhk-cin")
             {
@@ -635,13 +732,18 @@ namespace KeyKeyPreferences
                 defMatchOne = "?";
                 defMatchMore = "*";
             }
-            else if (lower.Contains("cj") && lower.EndsWith("cin"))
+            else if (IsCangjieLikeCin(moduleId, effectiveInfo))
             {
-                defMaxLen = "5";
+                defMaxLen = (effectiveInfo != null && effectiveInfo.MaxKeystroke.HasValue)
+                    ? effectiveInfo.MaxKeystroke.Value.ToString()
+                    : "5";
                 defCommitAtMax = false;
                 defDynamicFreq = false;
-                defClearOnError = true;
-                defAutoCompose = false;
+                defAutoCompose = (effectiveInfo != null && effectiveInfo.AutoCompose.HasValue)
+                    ? effectiveInfo.AutoCompose.Value
+                    : false;
+                defClearOnError = !defAutoCompose;
+                defSendFirstOnePage = true;
                 defMatchOne = "?";
                 defMatchMore = "*";
                 seedCangjieExtras = true;
@@ -659,25 +761,12 @@ namespace KeyKeyPreferences
             }
             else
             {
-                CinTableInfo effectiveInfo = parsedInfo;
-                if (effectiveInfo == null && !string.IsNullOrWhiteSpace(userDir))
-                {
-                    List<CinTableInfo> installed = DiscoverInstalledGenericCins(userDir);
-                    for (int i = 0; i < installed.Count; ++i)
-                    {
-                        if (string.Equals(installed[i].ModuleId, moduleId, StringComparison.OrdinalIgnoreCase))
-                        {
-                            effectiveInfo = installed[i];
-                            break;
-                        }
-                    }
-                }
                 defMaxLen = (effectiveInfo != null && effectiveInfo.MaxKeystroke.HasValue)
                     ? effectiveInfo.MaxKeystroke.Value.ToString()
                     : "20";
                 defAutoCompose = (effectiveInfo != null && effectiveInfo.AutoCompose.HasValue)
                     ? effectiveInfo.AutoCompose.Value
-                    : true;
+                    : false;
                 defClearOnError = false;
             }
 
@@ -687,6 +776,7 @@ namespace KeyKeyPreferences
             if (!doc.Strings.ContainsKey("ClearReadingBufferAtCompositionError")) doc.SetBool("ClearReadingBufferAtCompositionError", defClearOnError);
             if (!doc.Strings.ContainsKey("ComposeWhileTyping")) doc.SetBool("ComposeWhileTyping", defAutoCompose);
             if (!doc.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey")) doc.SetBool("UseSpaceAsFirstCandidateSelectionKey", defSpaceFirst);
+            if (defSendFirstOnePage && !doc.Strings.ContainsKey("SendFirstCandidateWithSpaceWithOnePageList")) doc.SetBool("SendFirstCandidateWithSpaceWithOnePageList", true);
             if (!doc.Strings.ContainsKey("MatchOneChar")) doc.SetString("MatchOneChar", defMatchOne);
             if (!doc.Strings.ContainsKey("MatchZeroOrMoreChar")) doc.SetString("MatchZeroOrMoreChar", defMatchMore);
             if (seedCangjieExtras)
