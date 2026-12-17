@@ -1334,37 +1334,7 @@ function New-KeyKeyProtectedQuarantineDir {
         [string]$BaseDir,
         [bool]$ApplyAdminOnlyAcl = $true
     )
-    $fullBase = [System.IO.Path]::GetFullPath($BaseDir)
-    $baseLeaf = [System.IO.Path]::GetFileName($fullBase.TrimEnd('\', '/'))
-    $isDedicatedContainer = [string]::Equals($baseLeaf, "KeyKeyWin-PendingDelete", [StringComparison]::OrdinalIgnoreCase)
-
-    if ($ApplyAdminOnlyAcl -and $isDedicatedContainer) {
-        [KeyKeyWinNative.TsfHotSwapInterop]::EnsureTrustedDedicatedQuarantineContainer($fullBase)
-    } else {
-        if (Test-Path -LiteralPath $fullBase) {
-            $baseItem = Get-Item -LiteralPath $fullBase -Force -ErrorAction Stop
-            if (-not $baseItem.PSIsContainer) {
-                throw "Refusing quarantine base directory '$fullBase' because a non-directory entry exists there."
-            }
-            if (($baseItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Refusing quarantine base directory '$fullBase' because it is a reparse point."
-            }
-        } else {
-            [void][System.IO.Directory]::CreateDirectory($fullBase)
-            $baseItem = Get-Item -LiteralPath $fullBase -Force -ErrorAction Stop
-            if (($baseItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Refusing quarantine base directory '$fullBase' because it resolved to a reparse point."
-            }
-        }
-    }
-
-    $qDir = Join-Path $fullBase ("KeyKeyWin-PendingDelete-" + [Guid]::NewGuid().ToString("N"))
-    if ($ApplyAdminOnlyAcl) {
-        [KeyKeyWinNative.TsfHotSwapInterop]::CreateAdminOnlyDirectory($qDir)
-    } else {
-        [void][System.IO.Directory]::CreateDirectory($qDir)
-    }
-    return $qDir
+    return [KeyKeyWinNative.TsfHotSwapInterop]::CreateProtectedQuarantineChildDirectory($BaseDir, $ApplyAdminOnlyAcl)
 }
 
 function Clear-StaleKeyKeyPendingDeleteDirs {

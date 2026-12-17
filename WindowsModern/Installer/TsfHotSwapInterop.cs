@@ -1247,9 +1247,91 @@ namespace KeyKeyWinNative
             }
         }
 
+        private static bool IsCurrentProcessElevatedAdminOrSystem()
+        {
+            using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+            {
+                if (id == null) return false;
+                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                if (id.User != null && id.User.Equals(system)) return true;
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+        }
+
+        private static bool IsTrustedElevatedOrAdminOwnerSid(SecurityIdentifier ownerSid)
+        {
+            if (ownerSid == null) return false;
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            if (ownerSid.Equals(admins) || ownerSid.Equals(system)) return true;
+            using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+            {
+                if (id == null) return false;
+                bool isElevated = (id.User != null && id.User.Equals(system)) ||
+                                  new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                if (!isElevated) return false;
+                return (id.User != null && ownerSid.Equals(id.User)) ||
+                       (id.Owner != null && ownerSid.Equals(id.Owner));
+            }
+        }
+
+        // Pure DirectorySecurity validator: requires owner in Builtin\Administrators or NT AUTHORITY\SYSTEM,
+        // inheritance-protected DACL permitting exclusively those two principals (Allow-only), and
+        // non-InheritOnly FullControl on the directory itself for both principals.
+        public static bool IsStrictlyAdminAndSystemOwnedAndProtectedSecurity(DirectorySecurity acl, out string rejectionReason)
+        {
+            rejectionReason = null;
+            if (acl == null)
+            {
+                rejectionReason = "Directory security descriptor is null.";
+                return false;
+            }
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var ownerSid = acl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (ownerSid == null || (!ownerSid.Equals(admins) && !ownerSid.Equals(system)))
+            {
+                rejectionReason = "Owner (" + (ownerSid != null ? ownerSid.Value : "null") + ") is neither Administrators nor SYSTEM.";
+                return false;
+            }
+            if (!acl.AreAccessRulesProtected)
+            {
+                rejectionReason = "Directory DACL is not inheritance-protected.";
+                return false;
+            }
+            AuthorizationRuleCollection rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
+            bool hasAdminFull = false;
+            bool hasSystemFull = false;
+            foreach (AuthorizationRule rawRule in rules)
+            {
+                var rule = rawRule as FileSystemAccessRule;
+                var sid = rawRule != null ? (rawRule.IdentityReference as SecurityIdentifier) : null;
+                if (rule == null || sid == null ||
+                    rule.AccessControlType != AccessControlType.Allow ||
+                    (!sid.Equals(admins) && !sid.Equals(system)))
+                {
+                    rejectionReason = "Directory DACL permits or denies an unexpected principal or rule.";
+                    return false;
+                }
+                bool appliesToThisDirectory = (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0;
+                if (appliesToThisDirectory &&
+                    (rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl)
+                {
+                    if (sid.Equals(admins)) hasAdminFull = true;
+                    if (sid.Equals(system)) hasSystemFull = true;
+                }
+            }
+            if (!hasAdminFull || !hasSystemFull)
+            {
+                rejectionReason = "Directory DACL is missing required Administrators/SYSTEM FullControl entries.";
+                return false;
+            }
+            return true;
+        }
+
         // Verifies that dirPath is a non-reparse directory owned by Builtin\Administrators or
         // NT AUTHORITY\SYSTEM with an inheritance-protected DACL granting access exclusively to
-        // those two principals (each with FullControl). Avoids path-based SetAccessControl (CWE-282 / CWE-367).
+        // those two principals (each with non-InheritOnly FullControl). Avoids path-based SetAccessControl (CWE-282 / CWE-367).
         public static bool IsStrictlyAdminAndSystemOwnedAndProtected(string dirPath, out string rejectionReason)
         {
             rejectionReason = null;
@@ -1269,42 +1351,8 @@ namespace KeyKeyWinNative
                 DirectorySecurity acl = Directory.GetAccessControl(
                     dirPath,
                     AccessControlSections.Owner | AccessControlSections.Access);
-                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-                var ownerSid = acl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-                if (ownerSid == null || (!ownerSid.Equals(admins) && !ownerSid.Equals(system)))
+                if (!IsStrictlyAdminAndSystemOwnedAndProtectedSecurity(acl, out rejectionReason))
                 {
-                    rejectionReason = "Owner (" + (ownerSid != null ? ownerSid.Value : "null") + ") is neither Administrators nor SYSTEM.";
-                    return false;
-                }
-                if (!acl.AreAccessRulesProtected)
-                {
-                    rejectionReason = "Directory DACL is not inheritance-protected.";
-                    return false;
-                }
-                AuthorizationRuleCollection rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
-                bool hasAdminFull = false;
-                bool hasSystemFull = false;
-                foreach (AuthorizationRule rawRule in rules)
-                {
-                    var rule = rawRule as FileSystemAccessRule;
-                    var sid = rawRule != null ? (rawRule.IdentityReference as SecurityIdentifier) : null;
-                    if (rule == null || sid == null ||
-                        rule.AccessControlType != AccessControlType.Allow ||
-                        (!sid.Equals(admins) && !sid.Equals(system)))
-                    {
-                        rejectionReason = "Directory DACL permits or denies an unexpected principal or rule.";
-                        return false;
-                    }
-                    if ((rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl)
-                    {
-                        if (sid.Equals(admins)) hasAdminFull = true;
-                        if (sid.Equals(system)) hasSystemFull = true;
-                    }
-                }
-                if (!hasAdminFull || !hasSystemFull)
-                {
-                    rejectionReason = "Directory DACL is missing required Administrators/SYSTEM FullControl entries.";
                     return false;
                 }
                 if ((File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) != 0)
@@ -1321,9 +1369,106 @@ namespace KeyKeyWinNative
             }
         }
 
+        private static void TryDeleteEmptyNonReparseDirectory(string dirPath)
+        {
+            try
+            {
+                if (Directory.Exists(dirPath) &&
+                    (File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) == 0 &&
+                    Directory.GetFileSystemEntries(dirPath).Length == 0)
+                {
+                    Directory.Delete(dirPath, false);
+                }
+            }
+            catch { }
+        }
+
+        private static void SweepChildQuarantineDirectories(string fullBase, string normExclude, bool requireAdminOwner)
+        {
+            foreach (string childDir in Directory.GetDirectories(fullBase, "KeyKeyWin-PendingDelete-*", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    string candFull = Path.GetFullPath(childDir).TrimEnd('\\', '/');
+                    if (!string.IsNullOrEmpty(normExclude) &&
+                        string.Equals(candFull, normExclude, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    FileAttributes childAttrs = File.GetAttributes(candFull);
+                    if ((childAttrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    {
+                        continue;
+                    }
+                    if (requireAdminOwner)
+                    {
+                        string childReason;
+                        if (!IsStrictlyAdminAndSystemOwnedAndProtected(candFull, out childReason))
+                        {
+                            continue;
+                        }
+                    }
+                    foreach (string filePath in Directory.GetFiles(candFull, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        try
+                        {
+                            if ((File.GetAttributes(filePath) & FileAttributes.ReparsePoint) != 0)
+                            {
+                                continue;
+                            }
+                            try { File.SetAttributes(filePath, FileAttributes.Normal); } catch { }
+                            File.Delete(filePath);
+                        }
+                        catch { }
+                    }
+                    TryDeleteEmptyNonReparseDirectory(candFull);
+                }
+                catch { }
+            }
+        }
+
+        private static bool IsMissingDirectoryRetryable(string fullBase, IOException ex)
+        {
+            return !Directory.Exists(fullBase) ||
+                   (ex != null && ex.Message != null && ex.Message.IndexOf("(Win32 3)", StringComparison.Ordinal) >= 0);
+        }
+
+        private static void CreateOrAcceptTrustedDedicatedContainer(string fullBase)
+        {
+            bool created = false;
+            try
+            {
+                CreateAdminOnlyDirectory(fullBase);
+                created = true;
+            }
+            catch (IOException)
+            {
+                if (!Directory.Exists(fullBase))
+                {
+                    throw;
+                }
+            }
+            string reason;
+            if (IsStrictlyAdminAndSystemOwnedAndProtected(fullBase, out reason))
+            {
+                return;
+            }
+            if (!Directory.Exists(fullBase))
+            {
+                throw new DirectoryNotFoundException("Dedicated quarantine base '" + fullBase + "' disappeared during validation.");
+            }
+            if (created)
+            {
+                TryDeleteEmptyNonReparseDirectory(fullBase);
+            }
+            throw new UnauthorizedAccessException("Refusing dedicated quarantine base '" + fullBase + "': " + reason);
+        }
+
         // Creates (atomically via CreateDirectoryW) or validates an existing dedicated
         // KeyKeyWin-PendingDelete container, rejecting reparse points and any directory not
         // strictly owned by and locked to Builtin\Administrators or NT AUTHORITY\SYSTEM (CWE-282 / CWE-367).
+        // Safely upgrades an empty, non-reparse, trusted-admin-owned legacy (<= 1.0.8) inherited-ACL container
+        // by deleting it and atomically recreating it via CreateDirectoryW (never path-based SetAccessControl).
         public static void EnsureTrustedDedicatedQuarantineContainer(string qBase)
         {
             if (string.IsNullOrWhiteSpace(qBase))
@@ -1337,14 +1482,187 @@ namespace KeyKeyWinNative
             }
             if (!Directory.Exists(fullBase))
             {
-                CreateAdminOnlyDirectory(fullBase);
+                CreateOrAcceptTrustedDedicatedContainer(fullBase);
                 return;
             }
             string reason;
-            if (!IsStrictlyAdminAndSystemOwnedAndProtected(fullBase, out reason))
+            if (IsStrictlyAdminAndSystemOwnedAndProtected(fullBase, out reason))
             {
-                throw new UnauthorizedAccessException("Refusing dedicated quarantine base '" + fullBase + "': " + reason);
+                return;
             }
+            if (!Directory.Exists(fullBase))
+            {
+                throw new DirectoryNotFoundException("Dedicated quarantine base '" + fullBase + "' disappeared during validation.");
+            }
+            FileAttributes legacyAttrs = File.GetAttributes(fullBase);
+            if ((legacyAttrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory)
+            {
+                SecurityIdentifier legacyOwner = null;
+                try
+                {
+                    DirectorySecurity ownerAcl = Directory.GetAccessControl(fullBase, AccessControlSections.Owner);
+                    legacyOwner = ownerAcl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                }
+                catch
+                {
+                    if (!Directory.Exists(fullBase))
+                    {
+                        throw new DirectoryNotFoundException("Dedicated quarantine base '" + fullBase + "' disappeared while inspecting owner.");
+                    }
+                }
+                if (IsTrustedElevatedOrAdminOwnerSid(legacyOwner))
+                {
+                    try
+                    {
+                        SweepChildQuarantineDirectories(fullBase, "", true);
+                        if ((File.GetAttributes(fullBase) & FileAttributes.ReparsePoint) == 0 &&
+                            Directory.GetFileSystemEntries(fullBase).Length == 0)
+                        {
+                            Directory.Delete(fullBase, false);
+                            CreateOrAcceptTrustedDedicatedContainer(fullBase);
+                            return;
+                        }
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!Directory.Exists(fullBase))
+                        {
+                            if (ex is DirectoryNotFoundException)
+                            {
+                                throw;
+                            }
+                            throw new DirectoryNotFoundException("Dedicated quarantine base '" + fullBase + "' disappeared during legacy container upgrade.", ex);
+                        }
+                        string postReason;
+                        if (IsStrictlyAdminAndSystemOwnedAndProtected(fullBase, out postReason))
+                        {
+                            return;
+                        }
+                        reason = postReason + " (legacy upgrade failed: " + ex.Message + ")";
+                    }
+                }
+            }
+            throw new UnauthorizedAccessException("Refusing dedicated quarantine base '" + fullBase + "': " + reason);
+        }
+
+        // Canonical SSOT for creating a KeyKeyWin-PendingDelete-* child directory under baseDir.
+        // Retries up to 3 times if a concurrent sweep or detached cleanup worker deletes an empty
+        // dedicated container before child creation, then re-verifies baseDir while pinned non-empty.
+        public static string CreateProtectedQuarantineChildDirectory(string baseDir, bool applyAdminOnlyAcl = true)
+        {
+            if (string.IsNullOrWhiteSpace(baseDir))
+            {
+                throw new ArgumentException("Quarantine base path must not be empty.", "baseDir");
+            }
+            string fullBase = Path.GetFullPath(baseDir);
+            string baseLeaf = Path.GetFileName(fullBase.TrimEnd('\\', '/'));
+            bool isDedicatedContainer = string.Equals(baseLeaf, "KeyKeyWin-PendingDelete", StringComparison.OrdinalIgnoreCase);
+
+            for (int attempt = 0; attempt < 3; ++attempt)
+            {
+                try
+                {
+                    if (applyAdminOnlyAcl && isDedicatedContainer)
+                    {
+                        EnsureTrustedDedicatedQuarantineContainer(fullBase);
+                    }
+                    else
+                    {
+                        if (File.Exists(fullBase))
+                        {
+                            throw new IOException("Refusing quarantine base directory '" + fullBase + "' because a non-directory entry exists there.");
+                        }
+                        if (!Directory.Exists(fullBase))
+                        {
+                            Directory.CreateDirectory(fullBase);
+                        }
+                        FileAttributes baseAttrs = File.GetAttributes(fullBase);
+                        if ((baseAttrs & FileAttributes.Directory) == 0)
+                        {
+                            throw new IOException("Refusing quarantine base directory '" + fullBase + "' because a non-directory entry exists there.");
+                        }
+                        if ((baseAttrs & FileAttributes.ReparsePoint) != 0)
+                        {
+                            throw new IOException("Refusing quarantine base directory '" + fullBase + "' because it is a reparse point.");
+                        }
+                    }
+                }
+                catch (IOException ex)
+                {
+                    if (attempt < 2 && IsMissingDirectoryRetryable(fullBase, ex))
+                    {
+                        continue;
+                    }
+                    throw;
+                }
+
+                string qDir = Path.Combine(fullBase, "KeyKeyWin-PendingDelete-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    if (applyAdminOnlyAcl)
+                    {
+                        CreateAdminOnlyDirectory(qDir);
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(qDir);
+                        if ((File.GetAttributes(qDir) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            throw new IOException("Newly created quarantine directory is unexpectedly a reparse point: " + qDir);
+                        }
+                    }
+                }
+                catch (IOException ex)
+                {
+                    if (attempt < 2 && IsMissingDirectoryRetryable(fullBase, ex))
+                    {
+                        continue;
+                    }
+                    throw;
+                }
+
+                try
+                {
+                    if ((File.GetAttributes(fullBase) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        TryDeleteEmptyNonReparseDirectory(qDir);
+                        throw new UnauthorizedAccessException("Refusing quarantine base directory '" + fullBase + "' because it resolved to a reparse point.");
+                    }
+                    if (applyAdminOnlyAcl && isDedicatedContainer)
+                    {
+                        string pinnedReason;
+                        if (!IsStrictlyAdminAndSystemOwnedAndProtected(fullBase, out pinnedReason))
+                        {
+                            TryDeleteEmptyNonReparseDirectory(qDir);
+                            if (!Directory.Exists(fullBase))
+                            {
+                                if (attempt < 2)
+                                {
+                                    continue;
+                                }
+                                throw new DirectoryNotFoundException("Dedicated quarantine base '" + fullBase + "' disappeared during post-pin verification.");
+                            }
+                            throw new UnauthorizedAccessException("Refusing dedicated quarantine base '" + fullBase + "': " + pinnedReason);
+                        }
+                    }
+                }
+                catch (IOException ex)
+                {
+                    TryDeleteEmptyNonReparseDirectory(qDir);
+                    if (attempt < 2 && IsMissingDirectoryRetryable(fullBase, ex))
+                    {
+                        continue;
+                    }
+                    throw;
+                }
+                return qDir;
+            }
+
+            throw new IOException("Failed to create quarantine child directory under '" + fullBase + "' after retries.");
         }
 
         // Non-recursive, junction-safe stale KeyKeyWin-PendingDelete-* sweep shared by install and uninstall scripts.
@@ -1384,59 +1702,14 @@ namespace KeyKeyWinNative
                     ? ""
                     : Path.GetFullPath(excludeDir).TrimEnd('\\', '/');
 
-                foreach (string childDir in Directory.GetDirectories(fullBase, "KeyKeyWin-PendingDelete-*", SearchOption.TopDirectoryOnly))
-                {
-                    try
-                    {
-                        string candFull = Path.GetFullPath(childDir).TrimEnd('\\', '/');
-                        if (!string.IsNullOrEmpty(normExclude) &&
-                            string.Equals(candFull, normExclude, StringComparison.OrdinalIgnoreCase))
-                        {
-                            continue;
-                        }
-                        FileAttributes childAttrs = File.GetAttributes(candFull);
-                        if ((childAttrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                        {
-                            continue;
-                        }
-                        if (requireAdminOwner)
-                        {
-                            string childReason;
-                            if (!IsStrictlyAdminAndSystemOwnedAndProtected(candFull, out childReason))
-                            {
-                                continue;
-                            }
-                        }
-                        foreach (string filePath in Directory.GetFiles(candFull, "*", SearchOption.TopDirectoryOnly))
-                        {
-                            try
-                            {
-                                if ((File.GetAttributes(filePath) & FileAttributes.ReparsePoint) != 0)
-                                {
-                                    continue;
-                                }
-                                try { File.SetAttributes(filePath, FileAttributes.Normal); } catch { }
-                                File.Delete(filePath);
-                            }
-                            catch { }
-                        }
-                        if ((File.GetAttributes(candFull) & FileAttributes.ReparsePoint) == 0 &&
-                            Directory.GetFileSystemEntries(candFull).Length == 0)
-                        {
-                            Directory.Delete(candFull, false);
-                        }
-                    }
-                    catch { }
-                }
+                SweepChildQuarantineDirectories(fullBase, normExclude, requireAdminOwner);
 
                 if (isDedicatedContainer)
                 {
                     string outerReason;
-                    if ((!requireAdminOwner || IsStrictlyAdminAndSystemOwnedAndProtected(fullBase, out outerReason)) &&
-                        (File.GetAttributes(fullBase) & FileAttributes.ReparsePoint) == 0 &&
-                        Directory.GetFileSystemEntries(fullBase).Length == 0)
+                    if (!requireAdminOwner || IsStrictlyAdminAndSystemOwnedAndProtected(fullBase, out outerReason))
                     {
-                        Directory.Delete(fullBase, false);
+                        TryDeleteEmptyNonReparseDirectory(fullBase);
                     }
                 }
             }
@@ -1449,6 +1722,15 @@ namespace KeyKeyWinNative
         // preventing in-place Copy-Item overwrites of mapped files (such as top-level KeyKeyLexicon.klm).
         public static bool TryRetireLockedFileOnVolume(string filePath)
         {
+            return TryRetireLockedFileOnVolume(filePath, null, true, false);
+        }
+
+        public static bool TryRetireLockedFileOnVolume(
+            string filePath,
+            string overrideCrossDriveBaseForTest,
+            bool applyAdminOnlyAcl,
+            bool skipRebootScheduleForTest)
+        {
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             {
                 return true;
@@ -1456,62 +1738,95 @@ namespace KeyKeyWinNative
             try
             {
                 string fullPath = Path.GetFullPath(filePath);
-                string sysRoot = Environment.GetEnvironmentVariable("SystemRoot");
-                if (string.IsNullOrWhiteSpace(sysRoot)) sysRoot = @"C:\Windows";
-                string qBase = Path.Combine(sysRoot, "Temp");
-                string fileRoot = Path.GetPathRoot(fullPath);
-                string baseRoot = Path.GetPathRoot(qBase);
-                if (string.IsNullOrWhiteSpace(fileRoot))
+                string qBase;
+                bool isDedicatedCrossDriveBase;
+                if (!string.IsNullOrWhiteSpace(overrideCrossDriveBaseForTest))
                 {
-                    return false;
-                }
-                bool isDedicatedCrossDriveBase = !string.Equals(fileRoot, baseRoot, StringComparison.OrdinalIgnoreCase);
-                if (isDedicatedCrossDriveBase)
-                {
-                    if (!IsFixedReadyNtfsRoot(fileRoot))
-                    {
-                        return false;
-                    }
-                    // Same-volume fallback under file's own root when installed on a non-system ready fixed NTFS drive
-                    qBase = Path.Combine(fileRoot, "KeyKeyWin-PendingDelete");
-                    EnsureTrustedDedicatedQuarantineContainer(qBase);
+                    qBase = Path.GetFullPath(overrideCrossDriveBaseForTest);
+                    isDedicatedCrossDriveBase = true;
                 }
                 else
                 {
-                    if (!Directory.Exists(qBase))
-                    {
-                        Directory.CreateDirectory(qBase);
-                    }
-                    if ((File.GetAttributes(qBase) & FileAttributes.ReparsePoint) != 0)
+                    string sysRoot = Environment.GetEnvironmentVariable("SystemRoot");
+                    if (string.IsNullOrWhiteSpace(sysRoot)) sysRoot = @"C:\Windows";
+                    qBase = Path.Combine(sysRoot, "Temp");
+                    string fileRoot = Path.GetPathRoot(fullPath);
+                    string baseRoot = Path.GetPathRoot(qBase);
+                    if (string.IsNullOrWhiteSpace(fileRoot))
                     {
                         return false;
                     }
+                    isDedicatedCrossDriveBase = !string.Equals(fileRoot, baseRoot, StringComparison.OrdinalIgnoreCase);
+                    if (isDedicatedCrossDriveBase)
+                    {
+                        if (!IsFixedReadyNtfsRoot(fileRoot))
+                        {
+                            return false;
+                        }
+                        // Same-volume fallback under file's own root when installed on a non-system ready fixed NTFS drive
+                        qBase = Path.Combine(fileRoot, "KeyKeyWin-PendingDelete");
+                    }
                 }
-                string qDir = Path.Combine(qBase, "KeyKeyWin-PendingDelete-" + Guid.NewGuid().ToString("N"));
-                CreateAdminOnlyDirectory(qDir);
+
+                string qDir;
+                bool retiredIntoDedicatedBase = isDedicatedCrossDriveBase;
+                try
+                {
+                    qDir = CreateProtectedQuarantineChildDirectory(qBase, applyAdminOnlyAcl);
+                }
+                catch (Exception ex)
+                {
+                    if (!isDedicatedCrossDriveBase || !(ex is UnauthorizedAccessException || ex is IOException))
+                    {
+                        throw;
+                    }
+                    string parentDir = Path.GetDirectoryName(fullPath);
+                    if (string.IsNullOrWhiteSpace(parentDir) || !Directory.Exists(parentDir) ||
+                        (File.GetAttributes(parentDir) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        throw;
+                    }
+                    retiredIntoDedicatedBase = false;
+                    qBase = parentDir;
+                    string fallbackQDir = Path.Combine(parentDir, "KeyKeyWin-PendingDelete-" + Guid.NewGuid().ToString("N"));
+                    if (applyAdminOnlyAcl)
+                    {
+                        CreateAdminOnlyDirectory(fallbackQDir);
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(fallbackQDir);
+                        if ((File.GetAttributes(fallbackQDir) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            throw new IOException("Newly created fallback quarantine directory is unexpectedly a reparse point: " + fallbackQDir);
+                        }
+                    }
+                    qDir = fallbackQDir;
+                }
+
                 string destPath = Path.Combine(qDir, "locked-" + Path.GetFileName(fullPath) + ".pending");
                 try { File.SetAttributes(fullPath, FileAttributes.Normal); } catch { }
                 if (MoveFileExRename(fullPath, destPath, 0x1 /*MOVEFILE_REPLACE_EXISTING*/))
                 {
-                    MoveFileExDeleteOnReboot(destPath, IntPtr.Zero, 0x4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/);
-                    MoveFileExDeleteOnReboot(qDir, IntPtr.Zero, 0x4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/);
-                    if (isDedicatedCrossDriveBase)
+                    if (!skipRebootScheduleForTest)
                     {
-                        MoveFileExDeleteOnReboot(qBase, IntPtr.Zero, 0x4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/);
+                        MoveFileExDeleteOnReboot(destPath, IntPtr.Zero, 0x4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/);
+                        MoveFileExDeleteOnReboot(qDir, IntPtr.Zero, 0x4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/);
+                        if (retiredIntoDedicatedBase)
+                        {
+                            MoveFileExDeleteOnReboot(qBase, IntPtr.Zero, 0x4 /*MOVEFILE_DELAY_UNTIL_REBOOT*/);
+                        }
                     }
                     return true;
                 }
-                try { Directory.Delete(qDir, false); } catch { }
-                if (isDedicatedCrossDriveBase)
+                TryDeleteEmptyNonReparseDirectory(qDir);
+                if (retiredIntoDedicatedBase)
                 {
-                    try
+                    string outerReason;
+                    if (!applyAdminOnlyAcl || IsStrictlyAdminAndSystemOwnedAndProtected(qBase, out outerReason))
                     {
-                        if (Directory.GetFileSystemEntries(qBase).Length == 0)
-                        {
-                            Directory.Delete(qBase, false);
-                        }
+                        TryDeleteEmptyNonReparseDirectory(qBase);
                     }
-                    catch { }
                 }
             }
             catch { }
@@ -2114,10 +2429,27 @@ namespace KeyKeyWinNative
 
         public static DirectorySecurity BuildAdminOnlyDirectorySecurity()
         {
+            return BuildAdminOnlyDirectorySecurity(false);
+        }
+
+        public static DirectorySecurity BuildAdminOnlyDirectorySecurity(bool includeExplicitOwner)
+        {
             var sec = new DirectorySecurity();
             sec.SetAccessRuleProtection(true, false);
             var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
             var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            if (includeExplicitOwner)
+            {
+                bool isSystem = false;
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    if (id != null && id.User != null && id.User.Equals(system))
+                    {
+                        isSystem = true;
+                    }
+                }
+                sec.SetOwner(isSystem ? system : admins);
+            }
             sec.AddAccessRule(new FileSystemAccessRule(
                 admins,
                 FileSystemRights.FullControl,
@@ -2131,6 +2463,38 @@ namespace KeyKeyWinNative
                 PropagationFlags.None,
                 AccessControlType.Allow));
             return sec;
+        }
+
+        private static bool TryCreateNewDirectoryWithSecurity(string dirPath, DirectorySecurity security, out int win32Error)
+        {
+            win32Error = 0;
+            byte[] sdBytes = security.GetSecurityDescriptorBinaryForm();
+            IntPtr pSd = Marshal.AllocHGlobal(sdBytes.Length);
+            try
+            {
+                Marshal.Copy(sdBytes, 0, pSd, sdBytes.Length);
+                var sa = new SECURITY_ATTRIBUTES
+                {
+                    nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)),
+                    lpSecurityDescriptor = pSd,
+                    bInheritHandle = 0
+                };
+                if (!CreateDirectoryW(dirPath, ref sa))
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pSd);
+            }
+
+            if ((File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException("Newly created directory is unexpectedly a reparse point: " + dirPath);
+            }
+            return true;
         }
 
         // Atomically creates a brand-new directory via Win32 CreateDirectoryW with the supplied
@@ -2147,37 +2511,32 @@ namespace KeyKeyWinNative
             {
                 throw new ArgumentNullException("security");
             }
-            byte[] sdBytes = security.GetSecurityDescriptorBinaryForm();
-            IntPtr pSd = Marshal.AllocHGlobal(sdBytes.Length);
-            try
+            int err;
+            if (!TryCreateNewDirectoryWithSecurity(dirPath, security, out err))
             {
-                Marshal.Copy(sdBytes, 0, pSd, sdBytes.Length);
-                var sa = new SECURITY_ATTRIBUTES
-                {
-                    nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)),
-                    lpSecurityDescriptor = pSd,
-                    bInheritHandle = 0
-                };
-                if (!CreateDirectoryW(dirPath, ref sa))
-                {
-                    int err = Marshal.GetLastWin32Error();
-                    throw new IOException("CreateDirectoryW failed for '" + dirPath + "' (Win32 " + err + ").");
-                }
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(pSd);
-            }
-
-            if ((File.GetAttributes(dirPath) & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException("Newly created directory is unexpectedly a reparse point: " + dirPath);
+                throw new IOException("CreateDirectoryW failed for '" + dirPath + "' (Win32 " + err + ").");
             }
         }
 
         public static void CreateAdminOnlyDirectory(string dirPath)
         {
-            CreateNewDirectoryWithSecurity(dirPath, BuildAdminOnlyDirectorySecurity());
+            if (string.IsNullOrWhiteSpace(dirPath))
+            {
+                throw new ArgumentException("Directory path must not be empty.", "dirPath");
+            }
+            if (IsCurrentProcessElevatedAdminOrSystem())
+            {
+                int err;
+                if (TryCreateNewDirectoryWithSecurity(dirPath, BuildAdminOnlyDirectorySecurity(true), out err))
+                {
+                    return;
+                }
+                if (err != 1307 /*ERROR_INVALID_OWNER*/)
+                {
+                    throw new IOException("CreateDirectoryW failed for '" + dirPath + "' (Win32 " + err + ").");
+                }
+            }
+            CreateNewDirectoryWithSecurity(dirPath, BuildAdminOnlyDirectorySecurity(false));
         }
 
         // Canonical Win32 CommandLineToArgvW argument quoter (handles spaces, embedded quotes, and

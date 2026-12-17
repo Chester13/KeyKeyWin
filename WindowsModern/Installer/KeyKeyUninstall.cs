@@ -13,6 +13,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -562,7 +563,7 @@ namespace KeyKeyInstaller
         }
 
         private static void ScheduleSelfCleanup(
-            string stageDir, string quietSelfExe = null, string quietInstallDir = null, string quietSelfSha256 = null, string quarantineDir = null)
+            string stageDir, string quietSelfExe = null, string quietInstallDir = null, string quietSelfSha256 = null, string quarantineDir = null, bool requireQuarantineAdminAcl = true)
         {
             try
             {
@@ -579,12 +580,91 @@ namespace KeyKeyInstaller
                     return;
                 }
 
+                string qrTicksStr = "";
+                string qpDir = "";
+                string qpTicksStr = "";
+                if (!string.IsNullOrEmpty(fullQuarantineDir))
+                {
+                    try
+                    {
+                        bool qrValid = Directory.Exists(fullQuarantineDir) &&
+                                       (File.GetAttributes(fullQuarantineDir) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+                        if (qrValid && requireQuarantineAdminAcl)
+                        {
+                            string qrPreReason;
+                            qrValid = TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(fullQuarantineDir, out qrPreReason);
+                        }
+                        if (qrValid)
+                        {
+                            qrTicksStr = Directory.GetCreationTimeUtc(fullQuarantineDir).Ticks.ToString(CultureInfo.InvariantCulture);
+                            string candParent = Path.GetDirectoryName(fullQuarantineDir.TrimEnd('\\', '/'));
+                            if (!string.IsNullOrEmpty(candParent) &&
+                                string.Equals(Path.GetFileName(candParent.TrimEnd('\\', '/')), "KeyKeyWin-PendingDelete", StringComparison.OrdinalIgnoreCase))
+                            {
+                                bool qpValid = Directory.Exists(candParent) &&
+                                               (File.GetAttributes(candParent) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+                                if (qpValid && requireQuarantineAdminAcl)
+                                {
+                                    string qpPreReason;
+                                    qpValid = TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(candParent, out qpPreReason);
+                                }
+                                if (qpValid)
+                                {
+                                    qpDir = candParent;
+                                    qpTicksStr = Directory.GetCreationTimeUtc(candParent).Ticks.ToString(CultureInfo.InvariantCulture);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            fullQuarantineDir = null;
+                        }
+                    }
+                    catch
+                    {
+                        fullQuarantineDir = null;
+                        qrTicksStr = "";
+                        qpDir = "";
+                        qpTicksStr = "";
+                    }
+                }
+
                 // Launch powershell.exe directly (no cmd.exe / no AutoRun) using 100% pure .NET BCL calls
                 // and an empty PSModulePath so Windows PowerShell 5.1 never stalls on first-use module discovery
-                // across preinstalled runner modules; pass all paths via EnvironmentVariables so '&' works natively
-                // and quiet/caller EXE deletion remains bound to this uninstall's SHA-256 and Uninstall registry guard.
+                // across preinstalled runner modules; pass all paths via EnvironmentVariables so '&' works natively,
+                // quiet/caller EXE deletion remains bound to this uninstall's SHA-256 and Uninstall registry guard,
+                // and quarantine deletion enforces owner/protected-DACL + creation-time identity on every tick.
                 string psScript =
-                    "$s=$env:KK_CLEANUP_STAGE; $qe=$env:KK_CLEANUP_QUIET_EXE; $qd=$env:KK_CLEANUP_QUIET_DIR; $qh=$env:KK_CLEANUP_QUIET_SHA256; $qr=$env:KK_CLEANUP_QUARANTINE_DIR; $qdAllowed=[bool]($qd -and $qe -and $qh);" +
+                    "function Test-KkQDir([string]$p,[long]$tk,[bool]$adm){" +
+                    "  try{" +
+                    "    if((-not $p) -or (-not [IO.Directory]::Exists($p))){return $false}" +
+                    "    $da=[IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint;" +
+                    "    if(([IO.File]::GetAttributes($p) -band $da) -ne [IO.FileAttributes]::Directory){return $false}" +
+                    "    if(($tk -le 0) -or ([IO.Directory]::GetCreationTimeUtc($p).Ticks -ne $tk)){return $false}" +
+                    "    if($adm){" +
+                    "      $ba=New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid,$null);" +
+                    "      $sy=New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::LocalSystemSid,$null);" +
+                    "      $sec=[IO.Directory]::GetAccessControl($p,[Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access);" +
+                    "      $ow=$sec.GetOwner([Security.Principal.SecurityIdentifier]);" +
+                    "      if(($null -eq $ow) -or ((-not $ow.Equals($ba)) -and (-not $ow.Equals($sy)))){return $false}" +
+                    "      if(-not $sec.AreAccessRulesProtected){return $false}" +
+                    "      $ha=$false; $hs=$false;" +
+                    "      foreach($rr in $sec.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){" +
+                    "        $r=$rr -as [Security.AccessControl.FileSystemAccessRule];" +
+                    "        $sid=if($null -ne $rr){$rr.IdentityReference -as [Security.Principal.SecurityIdentifier]}else{$null};" +
+                    "        if(($null -eq $r) -or ($null -eq $sid) -or ($r.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) -or ((-not $sid.Equals($ba)) -and (-not $sid.Equals($sy)))){return $false}" +
+                    "        if((($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0) -and (($r.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl)){" +
+                    "          if($sid.Equals($ba)){$ha=$true}" +
+                    "          if($sid.Equals($sy)){$hs=$true}" +
+                    "        }" +
+                    "      }" +
+                    "      if((-not $ha) -or (-not $hs)){return $false}" +
+                    "      if(([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false}" +
+                    "    }" +
+                    "    return $true" +
+                    "  }catch{return $false}" +
+                    "}" +
+                    "$s=$env:KK_CLEANUP_STAGE; $qe=$env:KK_CLEANUP_QUIET_EXE; $qd=$env:KK_CLEANUP_QUIET_DIR; $qh=$env:KK_CLEANUP_QUIET_SHA256; $qr=$env:KK_CLEANUP_QUARANTINE_DIR; $qp=$env:KK_CLEANUP_QPARENT_DIR; $qAdm=($env:KK_CLEANUP_REQUIRE_QADMIN -eq '1'); $qrTk=[long]0; if($env:KK_CLEANUP_QUARANTINE_TICKS){[void][long]::TryParse($env:KK_CLEANUP_QUARANTINE_TICKS,[ref]$qrTk)}; $qpTk=[long]0; if($env:KK_CLEANUP_QPARENT_TICKS){[void][long]::TryParse($env:KK_CLEANUP_QPARENT_TICKS,[ref]$qpTk)}; $qdAllowed=[bool]($qd -and $qe -and $qh);" +
                     "for($i=0;$i -lt 40;$i++){" +
                     "  [Threading.Thread]::Sleep(250);" +
                     "  $reinstalled=$false;" +
@@ -619,12 +699,25 @@ namespace KeyKeyInstaller
                     "  }" +
                     "  if($qr -and [IO.Directory]::Exists($qr)){" +
                     "    try{" +
-                    "      if((([IO.File]::GetAttributes($qr) -band [IO.FileAttributes]::ReparsePoint) -eq 0)){" +
+                    "      if(-not (Test-KkQDir $qr $qrTk $qAdm)){$qr='';$qp=''}" +
+                    "      else{" +
                     "        foreach($f in [IO.Directory]::GetFiles($qr,'*',[IO.SearchOption]::TopDirectoryOnly)){if((([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReparsePoint) -eq 0)){try{[IO.File]::SetAttributes($f,[IO.FileAttributes]::Normal)}catch{}; try{[IO.File]::Delete($f)}catch{}}}" +
-                    "        if([IO.Directory]::GetFileSystemEntries($qr).Length -eq 0){[IO.Directory]::Delete($qr,$false)}" +
+                    "        if((([IO.File]::GetAttributes($qr) -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and ([IO.Directory]::GetFileSystemEntries($qr).Length -eq 0)){[IO.Directory]::Delete($qr,$false)}" +
+                    "        if(-not [IO.Directory]::Exists($qr)){$qr=''}" +
                     "      }" +
-                    "      if(-not [IO.Directory]::Exists($qr)){$qp=[IO.Path]::GetDirectoryName($qr.TrimEnd('\\','/')); if($qp -and [IO.Directory]::Exists($qp) -and (([IO.File]::GetAttributes($qp) -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and [string]::Equals([IO.Path]::GetFileName($qp.TrimEnd('\\','/')),'KeyKeyWin-PendingDelete',[StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::GetFileSystemEntries($qp).Length -eq 0){try{[IO.Directory]::Delete($qp,$false)}catch{}}}" +
                     "    }catch{}" +
+                    "  }" +
+                    "  $qpDone=$true;" +
+                    "  if($qp){" +
+                    "    if($qr -and [IO.Directory]::Exists($qr)){$qpDone=$false}" +
+                    "    elseif(-not [IO.Directory]::Exists($qp)){$qp='';$qpDone=$true}" +
+                    "    else{" +
+                    "      try{" +
+                    "        if(-not (Test-KkQDir $qp $qpTk $qAdm)){$qp='';$qpDone=$true}" +
+                    "        elseif([IO.Directory]::GetFileSystemEntries($qp).Length -gt 0){$qp='';$qpDone=$true}" +
+                    "        else{try{[IO.Directory]::Delete($qp,$false)}catch{}; $qpDone=(-not [IO.Directory]::Exists($qp)); if($qpDone){$qp=''}}" +
+                    "      }catch{$qpDone=(-not [IO.Directory]::Exists($qp))}" +
+                    "    }" +
                     "  }" +
                     "  if($s -and [IO.Directory]::Exists($s)){" +
                     "    try{" +
@@ -635,7 +728,7 @@ namespace KeyKeyInstaller
                     "  $sDone=(-not $s) -or (-not [IO.Directory]::Exists($s));" +
                     "  $qDone=(-not $qe) -or (-not [IO.File]::Exists($qe));" +
                     "  $qdDone=(-not $qdAllowed) -or (-not [IO.Directory]::Exists($qd));" +
-                    "  $qrDone=(-not $qr) -or (-not [IO.Directory]::Exists($qr));" +
+                    "  $qrDone=((-not $qr) -or (-not [IO.Directory]::Exists($qr))) -and $qpDone;" +
                     "  if($sDone -and $qDone -and $qdDone -and $qrDone){break}" +
                     "}";
                 string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
@@ -655,6 +748,10 @@ namespace KeyKeyInstaller
                 psi.EnvironmentVariables["KK_CLEANUP_QUIET_DIR"] = fullQuietDir ?? "";
                 psi.EnvironmentVariables["KK_CLEANUP_QUIET_SHA256"] = validSha256 ?? "";
                 psi.EnvironmentVariables["KK_CLEANUP_QUARANTINE_DIR"] = fullQuarantineDir ?? "";
+                psi.EnvironmentVariables["KK_CLEANUP_QUARANTINE_TICKS"] = qrTicksStr;
+                psi.EnvironmentVariables["KK_CLEANUP_QPARENT_DIR"] = qpDir;
+                psi.EnvironmentVariables["KK_CLEANUP_QPARENT_TICKS"] = qpTicksStr;
+                psi.EnvironmentVariables["KK_CLEANUP_REQUIRE_QADMIN"] = requireQuarantineAdminAcl ? "1" : "0";
                 using (Process p = Process.Start(psi))
                 {
                 }
@@ -830,6 +927,7 @@ namespace KeyKeyInstaller
                 if (sanitizedZhErr != "[Uninstall-KeyKeyWin] 中文錯誤訊息。")
                     throw new Exception("FormatCleanPowerShellError did not strip localized zh-TW PowerShell stack trace cleanly: " + sanitizedZhErr);
 
+                bool isElevSelfTest = IsAdministrator();
                 string testStageDir = Path.Combine(isolatedDir, "KeyKeyWin-Uninst-selftest");
                 string testQuietInstall = Path.Combine(isolatedDir, "Quiet & Install Sim");
                 string testQuietExe = Path.Combine(testQuietInstall, "KeyKeyUninstall.exe");
@@ -837,21 +935,79 @@ namespace KeyKeyInstaller
                 string testQuarantineDir = Path.Combine(testQuarantineOuter, "KeyKeyWin-PendingDelete-selftest");
                 Directory.CreateDirectory(testStageDir);
                 Directory.CreateDirectory(testQuietInstall);
-                Directory.CreateDirectory(testQuarantineDir);
+                if (isElevSelfTest)
+                {
+                    TsfHotSwapInterop.EnsureTrustedDedicatedQuarantineContainer(testQuarantineOuter);
+                    TsfHotSwapInterop.CreateAdminOnlyDirectory(testQuarantineDir);
+                }
+                else
+                {
+                    Directory.CreateDirectory(testQuarantineDir);
+                }
                 File.WriteAllText(Path.Combine(testStageDir, "dummy.txt"), "stage", new UTF8Encoding(false));
                 File.WriteAllText(testQuietExe, "exe-v1", new UTF8Encoding(false));
                 File.WriteAllText(Path.Combine(testQuarantineDir, "locked-0-KeyKeyUninstall.exe.pending"), "pending", new UTF8Encoding(false));
                 string exeHash = ComputeFileSha256Hex(testQuietExe);
                 if (string.IsNullOrEmpty(exeHash))
                     throw new Exception("ComputeFileSha256Hex returned empty for testQuietExe.");
-                ScheduleSelfCleanup(testStageDir, testQuietExe, testQuietInstall, exeHash, testQuarantineDir);
+                // Hold a directory handle without FILE_SHARE_DELETE on testQuarantineOuter until testQuarantineDir
+                // is removed, deterministically proving ScheduleSelfCleanup retries empty outer-container removal
+                // after a transient failure once the child directory is already gone.
+                IntPtr hOuterLock = SelfTestNative.CreateFileW(
+                    testQuarantineOuter,
+                    0x00100001u /*FILE_LIST_DIRECTORY | SYNCHRONIZE*/,
+                    0x00000003u /*FILE_SHARE_READ | FILE_SHARE_WRITE (no FILE_SHARE_DELETE)*/,
+                    IntPtr.Zero,
+                    3u /*OPEN_EXISTING*/,
+                    0x02000000u /*FILE_FLAG_BACKUP_SEMANTICS*/,
+                    IntPtr.Zero);
+                if (hOuterLock == IntPtr.Zero || hOuterLock == new IntPtr(-1))
+                    throw new Exception("Failed to open directory lock handle on testQuarantineOuter (Win32 " + Marshal.GetLastWin32Error() + ").");
+                try
+                {
+                    ScheduleSelfCleanup(testStageDir, testQuietExe, testQuietInstall, exeHash, testQuarantineDir, isElevSelfTest);
+                    var childSw = Stopwatch.StartNew();
+                    while (childSw.ElapsedMilliseconds < 15000 && Directory.Exists(testQuarantineDir))
+                    {
+                        Thread.Sleep(100);
+                    }
+                    if (Directory.Exists(testQuarantineDir))
+                        throw new Exception("ScheduleSelfCleanup did not remove testQuarantineDir within 15s while outer parent handle was held.");
+                    if (!Directory.Exists(testQuarantineOuter))
+                        throw new Exception("Expected testQuarantineOuter to remain locked while held without FILE_SHARE_DELETE.");
+                    Thread.Sleep(350);
+                }
+                finally
+                {
+                    SelfTestNative.CloseHandle(hOuterLock);
+                }
                 var cleanupSw = Stopwatch.StartNew();
                 while (cleanupSw.ElapsedMilliseconds < 25000 && (Directory.Exists(testStageDir) || Directory.Exists(testQuietInstall) || Directory.Exists(testQuarantineDir) || Directory.Exists(testQuarantineOuter)))
                 {
                     Thread.Sleep(150);
                 }
                 if (Directory.Exists(testStageDir) || Directory.Exists(testQuietInstall) || Directory.Exists(testQuarantineDir) || Directory.Exists(testQuarantineOuter))
-                    throw new Exception("ScheduleSelfCleanup did not remove testStageDir, '&'-containing empty testQuietInstall, unlocked testQuarantineDir, and empty outer KeyKeyWin-PendingDelete within 25s (stageExists=" + Directory.Exists(testStageDir) + ", quietInstallExists=" + Directory.Exists(testQuietInstall) + ", quietExeExists=" + File.Exists(testQuietExe) + ", quarantineExists=" + Directory.Exists(testQuarantineDir) + ", quarantineOuterExists=" + Directory.Exists(testQuarantineOuter) + ").");
+                    throw new Exception("ScheduleSelfCleanup did not remove testStageDir, '&'-containing empty testQuietInstall, unlocked testQuarantineDir, and retried empty outer KeyKeyWin-PendingDelete within 25s (stageExists=" + Directory.Exists(testStageDir) + ", quietInstallExists=" + Directory.Exists(testQuietInstall) + ", quietExeExists=" + File.Exists(testQuietExe) + ", quarantineExists=" + Directory.Exists(testQuarantineDir) + ", quarantineOuterExists=" + Directory.Exists(testQuarantineOuter) + ").");
+
+                // Verify ScheduleSelfCleanup with requireQuarantineAdminAcl=true refuses to delete an untrusted inherited-ACL quarantine dir.
+                string testStageDir3 = Path.Combine(isolatedDir, "KeyKeyWin-Uninst-untrustedq");
+                string untrustedQOuter = Path.Combine(isolatedDir, "UntrustedQParent", "KeyKeyWin-PendingDelete");
+                string untrustedQChild = Path.Combine(untrustedQOuter, "KeyKeyWin-PendingDelete-untrusted");
+                string untrustedQFile = Path.Combine(untrustedQChild, "keep.txt");
+                Directory.CreateDirectory(testStageDir3);
+                Directory.CreateDirectory(untrustedQChild);
+                File.WriteAllText(untrustedQFile, "keep", new UTF8Encoding(false));
+                ScheduleSelfCleanup(testStageDir3, null, null, null, untrustedQChild, true);
+                var untrustedSw = Stopwatch.StartNew();
+                while (untrustedSw.ElapsedMilliseconds < 25000 && Directory.Exists(testStageDir3))
+                {
+                    Thread.Sleep(150);
+                }
+                Thread.Sleep(400);
+                if (Directory.Exists(testStageDir3))
+                    throw new Exception("ScheduleSelfCleanup did not remove testStageDir3 within 25s.");
+                if (!File.Exists(untrustedQFile) || !Directory.Exists(untrustedQChild))
+                    throw new Exception("ScheduleSelfCleanup erroneously deleted an untrusted inherited-ACL quarantine directory when requireQuarantineAdminAcl=true.");
 
                 // Verify SHA-256 identity guard refuses to delete a newly reinstalled replacement KeyKeyUninstall.exe.
                 string testStageDir2 = Path.Combine(isolatedDir, "KeyKeyWin-Uninst-reinstallguard");
@@ -891,18 +1047,95 @@ namespace KeyKeyInstaller
                 if (!rejectedDup)
                     throw new Exception("TsfHotSwapInterop.CreateNewDirectoryWithSecurity accepted an already-existing directory.");
 
+                var adminsSidCheck = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var systemSidCheck = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                DirectorySecurity daclOnlySec = TsfHotSwapInterop.BuildAdminOnlyDirectorySecurity();
+                if (daclOnlySec.GetOwner(typeof(SecurityIdentifier)) != null)
+                    throw new Exception("Parameterless BuildAdminOnlyDirectorySecurity() must remain DACL-only for KeyKeySetup compatibility.");
+                DirectorySecurity explicitOwnerSec = TsfHotSwapInterop.BuildAdminOnlyDirectorySecurity(true);
+                string explicitSddl = explicitOwnerSec.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access);
+                if (!explicitSddl.StartsWith("O:BAD:P", StringComparison.Ordinal) && !explicitSddl.StartsWith("O:SYD:P", StringComparison.Ordinal))
+                    throw new Exception("BuildAdminOnlyDirectorySecurity(true) missing explicit BA/SY owner or protected DACL: " + explicitSddl);
+                string secReason;
+                if (!TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtectedSecurity(explicitOwnerSec, out secReason))
+                    throw new Exception("IsStrictlyAdminAndSystemOwnedAndProtectedSecurity rejected BuildAdminOnlyDirectorySecurity(true): " + secReason);
+
+                var inheritOnlySec = new DirectorySecurity();
+                inheritOnlySec.SetAccessRuleProtection(true, false);
+                inheritOnlySec.SetOwner(adminsSidCheck);
+                inheritOnlySec.AddAccessRule(new FileSystemAccessRule(
+                    systemSidCheck, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+                inheritOnlySec.AddAccessRule(new FileSystemAccessRule(
+                    adminsSidCheck, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.InheritOnly, AccessControlType.Allow));
+                if (TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtectedSecurity(inheritOnlySec, out secReason))
+                    throw new Exception("IsStrictlyAdminAndSystemOwnedAndProtectedSecurity accepted an InheritOnly Administrators FullControl rule.");
+
+                var badOwnerSec = TsfHotSwapInterop.BuildAdminOnlyDirectorySecurity(false);
+                badOwnerSec.SetOwner(new SecurityIdentifier("S-1-5-21-1-2-3-1001"));
+                if (TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtectedSecurity(badOwnerSec, out secReason))
+                    throw new Exception("IsStrictlyAdminAndSystemOwnedAndProtectedSecurity accepted a non-admin owner SID.");
+
+                string missingDedBase = Path.Combine(isolatedDir, "MissingDedParent", "KeyKeyWin-PendingDelete");
+                string createdDedChild = TsfHotSwapInterop.CreateProtectedQuarantineChildDirectory(missingDedBase, false);
+                if (!Directory.Exists(createdDedChild) || !Path.GetFileName(createdDedChild).StartsWith("KeyKeyWin-PendingDelete-", StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("CreateProtectedQuarantineChildDirectory failed to create missing base and child directory.");
+
+                string retireSimDir = Path.Combine(isolatedDir, "RetireFallbackSim", "Databases");
+                Directory.CreateDirectory(retireSimDir);
+                string retireTarget = Path.Combine(retireSimDir, "KeyKeyLexicon.klm");
+                File.WriteAllText(retireTarget, "klm-data", new UTF8Encoding(false));
+                string blockedBaseFile = Path.Combine(isolatedDir, "RetireFallbackSim", "KeyKeyWin-PendingDelete");
+                File.WriteAllText(blockedBaseFile, "blocker", new UTF8Encoding(false));
+                if (!TsfHotSwapInterop.TryRetireLockedFileOnVolume(retireTarget, blockedBaseFile, false, true) || File.Exists(retireTarget))
+                    throw new Exception("TryRetireLockedFileOnVolume failed to fall back to same-volume parent directory when dedicated container was blocked.");
+                if (!File.Exists(blockedBaseFile) || Directory.GetDirectories(retireSimDir, "KeyKeyWin-PendingDelete-*").Length != 1)
+                    throw new Exception("TryRetireLockedFileOnVolume fallback did not preserve blocked base or create a single sibling quarantine dir.");
+
                 string inhDir = Path.Combine(isolatedDir, "InheritedAclDir");
                 Directory.CreateDirectory(inhDir);
                 string inhReason;
                 if (TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(inhDir, out inhReason))
                     throw new Exception("TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected accepted a directory with inherited ACL.");
-                if (IsAdministrator())
+                if (isElevSelfTest)
                 {
                     string strictDir = Path.Combine(isolatedDir, "StrictAdminDir");
                     TsfHotSwapInterop.CreateAdminOnlyDirectory(strictDir);
+                    IdentityReference strictOwner = Directory.GetAccessControl(strictDir, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
+                    if (strictOwner == null || (!strictOwner.Equals(adminsSidCheck) && !strictOwner.Equals(systemSidCheck)))
+                        throw new Exception("CreateAdminOnlyDirectory did not assign Administrators/SYSTEM owner on disk: " + (strictOwner != null ? strictOwner.Value : "null"));
                     string strictReason;
                     if (!TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(strictDir, out strictReason))
                         throw new Exception("TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected rejected CreateAdminOnlyDirectory: " + strictReason);
+
+                    string legacyOuter = Path.Combine(isolatedDir, "LegacyUpgrade", "KeyKeyWin-PendingDelete");
+                    Directory.CreateDirectory(legacyOuter);
+                    string legacyReason;
+                    if (TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(legacyOuter, out legacyReason))
+                        throw new Exception("Expected newly created inherited-ACL legacyOuter to fail strict check before upgrade.");
+                    TsfHotSwapInterop.EnsureTrustedDedicatedQuarantineContainer(legacyOuter);
+                    if (!TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(legacyOuter, out legacyReason))
+                        throw new Exception("EnsureTrustedDedicatedQuarantineContainer did not atomically upgrade empty inherited-ACL legacyOuter: " + legacyReason);
+
+                    string legacyBusyOuter = Path.Combine(isolatedDir, "LegacyBusy", "KeyKeyWin-PendingDelete");
+                    Directory.CreateDirectory(legacyBusyOuter);
+                    string legacyStray = Path.Combine(legacyBusyOuter, "stray.txt");
+                    File.WriteAllText(legacyStray, "keep", new UTF8Encoding(false));
+                    string legacyBusyDb = Path.Combine(isolatedDir, "LegacyBusy", "Databases");
+                    Directory.CreateDirectory(legacyBusyDb);
+                    string legacyBusyKlm = Path.Combine(legacyBusyDb, "KeyKeyLexicon.klm");
+                    File.WriteAllText(legacyBusyKlm, "klm", new UTF8Encoding(false));
+                    if (!TsfHotSwapInterop.TryRetireLockedFileOnVolume(legacyBusyKlm, legacyBusyOuter, true, true) || File.Exists(legacyBusyKlm))
+                        throw new Exception("TryRetireLockedFileOnVolume failed elevated fallback when legacy dedicated container was non-empty.");
+                    if (!File.Exists(legacyStray))
+                        throw new Exception("TryRetireLockedFileOnVolume disturbed non-empty legacy dedicated container during fallback.");
+                    string[] fallbackDirs = Directory.GetDirectories(legacyBusyDb, "KeyKeyWin-PendingDelete-*");
+                    if (fallbackDirs.Length != 1 || !TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(fallbackDirs[0], out legacyReason) ||
+                        !File.Exists(Path.Combine(fallbackDirs[0], "locked-KeyKeyLexicon.klm.pending")))
+                        throw new Exception("TryRetireLockedFileOnVolume elevated fallback did not create strict admin-only sibling quarantine directory.");
                 }
 
                 EventWaitHandleSecurity evSec = TsfHotSwapInterop.BuildCrossSessionEvictEventSecurity();
@@ -981,6 +1214,42 @@ namespace KeyKeyInstaller
                     "public static extern System.IntPtr LoadLibraryW(string lpLibFileName);\r\n" +
                     "[System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)]\r\n" +
                     "public static extern bool FreeLibrary(System.IntPtr hLibModule);\r\n" +
+                    "[System.Runtime.InteropServices.DllImport(\"kernel32.dll\", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]\r\n" +
+                    "public static extern System.IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, System.IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, System.IntPtr hTemplateFile);\r\n" +
+                    "[System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)]\r\n" +
+                    "public static extern bool CloseHandle(System.IntPtr hObject);\r\n" +
+                    "[System.Runtime.InteropServices.DllImport(\"kernel32.dll\", SetLastError = true)]\r\n" +
+                    "public static extern bool DeviceIoControl(System.IntPtr hDevice, uint dwIoControlCode, byte[] lpInBuffer, int nInBufferSize, System.IntPtr lpOutBuffer, int nOutBufferSize, out int lpBytesReturned, System.IntPtr lpOverlapped);\r\n" +
+                    "public static void CreateJunction(string junctionPath, string targetDir) {\r\n" +
+                    "  string printName = System.IO.Path.GetFullPath(targetDir).TrimEnd((char)92);\r\n" +
+                    "  if (printName.Length == 2 && printName[1] == ':') printName += (char)92;\r\n" +
+                    "  string subName = \"\\\\??\\\\\" + printName;\r\n" +
+                    "  byte[] subBytes = System.Text.Encoding.Unicode.GetBytes(subName);\r\n" +
+                    "  byte[] printBytes = System.Text.Encoding.Unicode.GetBytes(printName);\r\n" +
+                    "  int totalLen = 16 + subBytes.Length + 2 + printBytes.Length + 2;\r\n" +
+                    "  byte[] buf = new byte[totalLen];\r\n" +
+                    "  System.Array.Copy(System.BitConverter.GetBytes((uint)0xA0000003), 0, buf, 0, 4);\r\n" +
+                    "  System.Array.Copy(System.BitConverter.GetBytes((ushort)(totalLen - 8)), 0, buf, 4, 2);\r\n" +
+                    "  System.Array.Copy(System.BitConverter.GetBytes((ushort)0), 0, buf, 8, 2);\r\n" +
+                    "  System.Array.Copy(System.BitConverter.GetBytes((ushort)subBytes.Length), 0, buf, 10, 2);\r\n" +
+                    "  System.Array.Copy(System.BitConverter.GetBytes((ushort)(subBytes.Length + 2)), 0, buf, 12, 2);\r\n" +
+                    "  System.Array.Copy(System.BitConverter.GetBytes((ushort)printBytes.Length), 0, buf, 14, 2);\r\n" +
+                    "  System.Array.Copy(subBytes, 0, buf, 16, subBytes.Length);\r\n" +
+                    "  System.Array.Copy(printBytes, 0, buf, 16 + subBytes.Length + 2, printBytes.Length);\r\n" +
+                    "  System.IO.Directory.CreateDirectory(junctionPath);\r\n" +
+                    "  System.IntPtr hDir = CreateFileW(junctionPath, 0x40000000u, 0u, System.IntPtr.Zero, 3u, 0x02200000u, System.IntPtr.Zero);\r\n" +
+                    "  if (hDir == System.IntPtr.Zero || hDir == new System.IntPtr(-1)) {\r\n" +
+                    "    throw new System.IO.IOException(\"CreateFileW failed for junction '\" + junctionPath + \"' (Win32 \" + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + \")\");\r\n" +
+                    "  }\r\n" +
+                    "  try {\r\n" +
+                    "    int returned;\r\n" +
+                    "    if (!DeviceIoControl(hDir, 0x000900A4u, buf, buf.Length, System.IntPtr.Zero, 0, out returned, System.IntPtr.Zero)) {\r\n" +
+                    "      throw new System.IO.IOException(\"FSCTL_SET_REPARSE_POINT failed for junction '\" + junctionPath + \"' (Win32 \" + System.Runtime.InteropServices.Marshal.GetLastWin32Error() + \")\");\r\n" +
+                    "    }\r\n" +
+                    "  } finally {\r\n" +
+                    "    CloseHandle(hDir);\r\n" +
+                    "  }\r\n" +
+                    "}\r\n" +
                     "public static string ReadSddl(string path, uint secInfo) {\r\n" +
                     "  System.IntPtr sd = System.IntPtr.Zero;\r\n" +
                     "  if (GetNamedSecurityInfoW(path, 1, secInfo, System.IntPtr.Zero, System.IntPtr.Zero, System.IntPtr.Zero, System.IntPtr.Zero, out sd) != 0 || sd == System.IntPtr.Zero) return \"\";\r\n" +
@@ -1357,18 +1626,19 @@ namespace KeyKeyInstaller
                     "  Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $simDedBase -RequireAdminOwner:$false\r\n" +
                     "  if ((Test-Path -LiteralPath $simDedChild) -or (Test-Path -LiteralPath $simDedBase)) { throw 'Clear-StaleKeyKeyPendingDeleteDirs failed to remove empty outer KeyKeyWin-PendingDelete container' }\r\n" +
                     "\r\n" +
-                    "  # 6c. Child directory junction skip (CWE-59) & untrusted pre-created owner rejection (CWE-282)\r\n" +
-                    "  $victimDir = Join-Path $lockBase 'JunctionVictim'\r\n" +
+                    "  # 6c. Child directory junction skip (CWE-59, literal %USERNAME% path via FSCTL_SET_REPARSE_POINT) & untrusted pre-created owner rejection (CWE-282)\r\n" +
+                    "  $juncLitBase = Join-Path $lockBase 'Junc%USERNAME%Lit'\r\n" +
+                    "  $victimDir = Join-Path $juncLitBase 'JunctionVictim'\r\n" +
                     "  New-Item -ItemType Directory -Path $victimDir -Force | Out-Null\r\n" +
                     "  $victimFile = Join-Path $victimDir 'keep.txt'\r\n" +
                     "  [IO.File]::WriteAllText($victimFile, 'secret')\r\n" +
-                    "  $juncOuter = Join-Path $lockBase 'KeyKeyWin-PendingDelete'\r\n" +
+                    "  $juncOuter = Join-Path $juncLitBase 'KeyKeyWin-PendingDelete'\r\n" +
                     "  New-Item -ItemType Directory -Path $juncOuter -Force | Out-Null\r\n" +
                     "  $juncChild = Join-Path $juncOuter 'KeyKeyWin-PendingDelete-junc'\r\n" +
                     "  try {\r\n" +
-                    "    $mkProc = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/d /c mklink /J \"' + $juncChild + '\" \"' + $victimDir + '\" >nul') -Wait -PassThru -NoNewWindow\r\n" +
-                    "    if ($mkProc.ExitCode -ne 0 -or (([IO.File]::GetAttributes($juncChild) -band [IO.FileAttributes]::ReparsePoint) -eq 0)) {\r\n" +
-                    "      throw ('Failed to create test directory junction via mklink /J (exit=' + $mkProc.ExitCode + ')')\r\n" +
+                    "    [KKSecTest.SddlProbe]::CreateJunction($juncChild, $victimDir)\r\n" +
+                    "    if ((([IO.File]::GetAttributes($juncChild) -band [IO.FileAttributes]::ReparsePoint) -eq 0) -or (-not [IO.File]::Exists((Join-Path $juncChild 'keep.txt')))) {\r\n" +
+                    "      throw 'Failed to create or resolve literal-path test directory junction via FSCTL_SET_REPARSE_POINT'\r\n" +
                     "    }\r\n" +
                     "    Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $juncOuter -RequireAdminOwner:$false\r\n" +
                     "    if (-not (Test-Path -LiteralPath $victimFile)) { throw 'Clear-StaleKeyKeyPendingDeleteDirs traversed child junction and deleted victim file!' }\r\n" +
@@ -1463,6 +1733,17 @@ namespace KeyKeyInstaller
                 Console.Error.WriteLine("KeyKeyUninstall self-test FAILED: " + ex);
                 return 1;
             }
+        }
+
+        private static class SelfTestNative
+        {
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            internal static extern IntPtr CreateFileW(
+                string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
+                uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            internal static extern bool CloseHandle(IntPtr hObject);
         }
 
         private sealed class UninstallDialog : SimulatedTestAwareForm
