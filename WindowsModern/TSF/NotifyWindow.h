@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "ThemeHelper.h"
+
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -30,7 +32,7 @@ public:
     HWND hwnd() const { return m_hwnd; }
     bool getRenderTargetDpi(float& dpiX, float& dpiY) const;
     void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
-    bool hasRenderTargetForTest() const { return m_renderTarget != nullptr; }
+    bool hasRenderTargetForTest() const { return m_presenter.hasTarget(); }
     UINT layoutDpiForTest() const { return m_layoutDpi; }
     void configureForRenderAudit(const std::wstring& title,
                                  const std::wstring& message,
@@ -46,13 +48,14 @@ public:
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
-    LRESULT handleMessage(UINT msg, WPARAM wp, LPARAM lp);
+    LRESULT handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void computeToastSize(UINT dpi, int& outWidthPx, int& outHeightPx);
-    void render();
+    void render(HDC paintDc = nullptr);
     void ensureD2DResources();
     void discardD2DResources();
 
     HWND m_hwnd = nullptr;
+    bool m_creatingHwnd = false;
     std::wstring m_title;
     std::wstring m_message;
     std::string m_themeMode = "Auto";
@@ -65,7 +68,7 @@ private:
 
     ID2D1Factory* m_d2dFactory = nullptr;
     IDWriteFactory* m_dwriteFactory = nullptr;
-    ID2D1HwndRenderTarget* m_renderTarget = nullptr;
+    PopupD2DPresenter m_presenter;
 };
 
 } // namespace KeyKeyWin

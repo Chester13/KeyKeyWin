@@ -95,17 +95,28 @@ CandidateWindow::~CandidateWindow() {
 }
 
 bool CandidateWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
+    if (m_creatingHwnd) {
+        return false;
+    }
     if (m_hwnd && IsWindow(m_hwnd)) {
         if (!NeedsPopupOwnerOrBandRebind(m_hwnd, ownerHwnd)) {
             return true;
         }
+    }
+    struct CreatingGuard {
+        bool& flag;
+        explicit CreatingGuard(bool& f) : flag(f) { flag = true; }
+        ~CreatingGuard() { flag = false; }
+    } creatingGuard(m_creatingHwnd);
+
+    if (m_hwnd && IsWindow(m_hwnd)) {
         discardD2DResources();
         HWND oldHwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
         if (GetCapture() == oldHwnd) {
             ReleaseCapture();
         }
-        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
         DestroyWindow(oldHwnd);
         m_mouseDown = false;
         m_dragging = false;
@@ -116,18 +127,25 @@ bool CandidateWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
     if (!RegisterCandidateClass(effectiveInst)) {
         return false;
     }
-    m_hwnd = CreateOwnedTopmostPopupWindow(
+    HWND createdHwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
         kCandidateWindowClass,
         L"",
         WS_POPUP,
         0, 0, 160, 200,
         ownerHwnd, effectiveInst, nullptr);
-    if (!m_hwnd) {
+    if (!createdHwnd) {
         return false;
     }
-    SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-    SetWindowLongPtrW(m_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&CandidateWindow::WndProc));
+    if (m_hwnd && m_hwnd != createdHwnd && IsWindow(m_hwnd)) {
+        HWND stray = m_hwnd;
+        m_hwnd = nullptr;
+        SetWindowLongPtrW(stray, GWLP_USERDATA, 0);
+        DestroyWindow(stray);
+    }
+    m_hwnd = createdHwnd;
+    SetWindowLongPtrW(createdHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    SetWindowLongPtrW(createdHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&CandidateWindow::WndProc));
     return true;
 }
 
@@ -144,10 +162,10 @@ void CandidateWindow::destroy() {
     if (m_hwnd) {
         HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         if (GetCapture() == hwnd) {
             ReleaseCapture();
         }
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         DestroyWindow(hwnd);
     }
     m_mouseDown = false;
@@ -167,37 +185,17 @@ void CandidateWindow::ensureD2DResources() {
     if (!m_dwriteFactory) {
         m_dwriteFactory = AcquireSharedDWriteFactory();
     }
-    if (m_d2dFactory && m_hwnd && !m_renderTarget) {
-        RECT rc = {};
-        GetClientRect(m_hwnd, &rc);
-        D2D1_SIZE_U sz = D2D1::SizeU(static_cast<UINT32>((std::max)(1L, rc.right - rc.left)),
-                                     static_cast<UINT32>((std::max)(1L, rc.bottom - rc.top)));
-        if (SUCCEEDED(m_d2dFactory->CreateHwndRenderTarget(
-                D2D1::RenderTargetProperties(
-                    D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                    D2D1::PixelFormat(),
-                    96.0f,
-                    96.0f),
-                D2D1::HwndRenderTargetProperties(m_hwnd, sz),
-                &m_renderTarget)) && m_renderTarget) {
-            m_renderTarget->SetDpi(96.0f, 96.0f);
-        }
+    if (m_d2dFactory && m_hwnd && !m_presenter.hasTarget()) {
+        m_presenter.ensureTarget(m_d2dFactory);
     }
 }
 
 bool CandidateWindow::getRenderTargetDpi(float& dpiX, float& dpiY) const {
-    if (!m_renderTarget) {
-        return false;
-    }
-    m_renderTarget->GetDpi(&dpiX, &dpiY);
-    return true;
+    return m_presenter.getDpi(dpiX, dpiY);
 }
 
 void CandidateWindow::discardD2DResources() {
-    if (m_renderTarget) {
-        m_renderTarget->Release();
-        m_renderTarget = nullptr;
-    }
+    m_presenter.discard();
 }
 
 void CandidateWindow::computeLayout(UINT dpi, int maxWorkWidth, int& outWidth, int& outHeight) {
@@ -407,14 +405,6 @@ void CandidateWindow::updateAndShow(const CandidateWindowData& data, const RECT&
     m_hasNativeDwmBorder = ApplyWin11WindowChrome(m_hwnd, pal.isDark, &pal.border);
 
     SetWindowPos(m_hwnd, HWND_TOPMOST, pos.x, pos.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (m_renderTarget) {
-        HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
-            static_cast<UINT32>((std::max)(1, w)),
-            static_cast<UINT32>((std::max)(1, h))));
-        if (hrResize == D2DERR_RECREATE_TARGET) {
-            discardD2DResources();
-        }
-    }
     InvalidateRect(m_hwnd, nullptr, FALSE);
     UpdateWindow(m_hwnd);
 }
@@ -438,35 +428,47 @@ bool CandidateWindow::isVisible() const {
 
 LRESULT CALLBACK CandidateWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* self = reinterpret_cast<CandidateWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (self) {
-        return self->handleMessage(msg, wp, lp);
+    if (!self) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    return DefWindowProcW(hwnd, msg, wp, lp);
+    if (self->m_hwnd != hwnd) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if (msg != WM_DESTROY && msg != WM_NCDESTROY && IsWindow(hwnd)) {
+            ShowWindow(hwnd, SW_HIDE);
+            DestroyWindow(hwnd);
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    return self->handleMessage(hwnd, msg, wp, lp);
 }
 
-LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT CandidateWindow::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_POINTERACTIVATE:
             return PA_NOACTIVATE;
         case WM_WINDOWPOSCHANGED:
-            NotifyImePopupWindowPosChanged(m_hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
-            return DefWindowProcW(m_hwnd, msg, wp, lp);
+            NotifyImePopupWindowPosChanged(hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
+            return DefWindowProcW(hwnd, msg, wp, lp);
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
             PAINTSTRUCT ps = {};
-            BeginPaint(m_hwnd, &ps);
-            render();
-            EndPaint(m_hwnd, &ps);
+            BeginPaint(hwnd, &ps);
+            render(ps.hdc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_PRINTCLIENT: {
+            render(reinterpret_cast<HDC>(wp));
             return 0;
         }
         case WM_DPICHANGED: {
             UINT newDpi = HIWORD(wp);
             if (newDpi >= 72 && newDpi != m_layoutDpi && !m_data.candidates.empty()) {
                 RECT curRc = {};
-                GetWindowRect(m_hwnd, &curRc);
+                GetWindowRect(hwnd, &curRc);
                 const RECT* suggested = reinterpret_cast<const RECT*>(lp);
                 int posX = suggested ? suggested->left : curRc.left;
                 int posY = suggested ? suggested->top : curRc.top;
@@ -475,16 +477,8 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     : QueryMonitorWorkWidth(POINT{posX, posY});
                 int w = 0, h = 0;
                 computeLayout(newDpi, maxWorkW, w, h);
-                SetWindowPos(m_hwnd, HWND_TOPMOST, posX, posY, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
-                if (m_renderTarget) {
-                    HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
-                        static_cast<UINT32>((std::max)(1, w)),
-                        static_cast<UINT32>((std::max)(1, h))));
-                    if (hrResize == D2DERR_RECREATE_TARGET) {
-                        discardD2DResources();
-                    }
-                }
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                SetWindowPos(hwnd, HWND_TOPMOST, posX, posY, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
@@ -494,8 +488,10 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_dragging = false;
             m_trackingMouseLeave = false;
             m_hoverIndex = -1;
-            SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
-            m_hwnd = nullptr;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            if (m_hwnd == hwnd) {
+                m_hwnd = nullptr;
+            }
             return 0;
         case WM_CAPTURECHANGED:
             m_mouseDown = false;
@@ -505,26 +501,26 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_mouseDown = true;
             m_dragging = false;
             m_dragStartScreen = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            ClientToScreen(m_hwnd, &m_dragStartScreen);
+            ClientToScreen(hwnd, &m_dragStartScreen);
             RECT winRc = {};
-            GetWindowRect(m_hwnd, &winRc);
+            GetWindowRect(hwnd, &winRc);
             m_dragWinStart = {winRc.left, winRc.top};
-            SetCapture(m_hwnd);
+            SetCapture(hwnd);
             return 0;
         }
         case WM_MOUSEMOVE: {
-            if (!m_trackingMouseLeave && m_hwnd) {
+            if (!m_trackingMouseLeave && hwnd) {
                 TRACKMOUSEEVENT tme = {};
                 tme.cbSize = sizeof(tme);
                 tme.dwFlags = TME_LEAVE;
-                tme.hwndTrack = m_hwnd;
+                tme.hwndTrack = hwnd;
                 if (TrackMouseEvent(&tme)) {
                     m_trackingMouseLeave = true;
                 }
             }
             if (m_mouseDown) {
                 POINT curScreen = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-                ClientToScreen(m_hwnd, &curScreen);
+                ClientToScreen(hwnd, &curScreen);
                 int dx = curScreen.x - m_dragStartScreen.x;
                 int dy = curScreen.y - m_dragStartScreen.y;
                 if (!m_dragging && (std::abs(dx) >= kDragThresholdPx || std::abs(dy) >= kDragThresholdPx)) {
@@ -532,7 +528,7 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (m_dragging) {
                     RECT wr = {};
-                    GetWindowRect(m_hwnd, &wr);
+                    GetWindowRect(hwnd, &wr);
                     int winW = (std::max)(1, static_cast<int>(wr.right - wr.left));
                     int winH = (std::max)(1, static_cast<int>(wr.bottom - wr.top));
                     HMONITOR mon = MonitorFromPoint(curScreen, MONITOR_DEFAULTTONEAREST);
@@ -547,7 +543,7 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     int maxY = (std::max)(static_cast<int>(work.top), static_cast<int>(work.bottom) - winH);
                     int nx = (std::clamp)(static_cast<int>(m_dragWinStart.x) + dx, static_cast<int>(work.left), maxX);
                     int ny = (std::clamp)(static_cast<int>(m_dragWinStart.y) + dy, static_cast<int>(work.top), maxY);
-                    SetWindowPos(m_hwnd, HWND_TOPMOST,
+                    SetWindowPos(hwnd, HWND_TOPMOST,
                                  nx, ny,
                                  0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
                     return 0;
@@ -563,7 +559,7 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (newHover != m_hoverIndex) {
                 m_hoverIndex = newHover;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
@@ -571,18 +567,19 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_trackingMouseLeave = false;
             if (m_hoverIndex != -1) {
                 m_hoverIndex = -1;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
         case WM_LBUTTONUP: {
+            const bool hadMouseDown = m_mouseDown;
             const bool wasDragging = m_dragging;
             m_mouseDown = false;
             m_dragging = false;
-            if (GetCapture() == m_hwnd) {
+            if (GetCapture() == hwnd) {
                 ReleaseCapture();
             }
-            if (wasDragging) {
+            if (!hadMouseDown || wasDragging) {
                 return 0;
             }
             POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -610,29 +607,24 @@ LRESULT CandidateWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         default:
-            return DefWindowProcW(m_hwnd, msg, wp, lp);
+            return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 
-void CandidateWindow::render() {
+void CandidateWindow::render(HDC paintDc) {
     ensureD2DResources();
-    if (!m_renderTarget || !m_dwriteFactory) {
+    if (!m_d2dFactory || !m_dwriteFactory || !m_hwnd) {
         return;
     }
-    RECT rc = {};
-    GetClientRect(m_hwnd, &rc);
-    float w = static_cast<float>(rc.right - rc.left);
-    float h = static_cast<float>(rc.bottom - rc.top);
     UINT dpi = (m_layoutDpi >= 72) ? m_layoutDpi : GetWindowDpiSafe(m_hwnd);
-    m_deviceLostDuringRender = false;
-    renderToTarget(m_renderTarget, w, h, dpi, !m_hasNativeDwmBorder);
-    if (m_deviceLostDuringRender) {
-        m_deviceLostDuringRender = false;
-        ensureD2DResources();
-        if (m_renderTarget) {
-            renderToTarget(m_renderTarget, w, h, dpi, !m_hasNativeDwmBorder);
-        }
-    }
+    m_presenter.present(
+        m_hwnd,
+        paintDc,
+        m_d2dFactory,
+        m_deviceLostDuringRender,
+        [&](ID2D1RenderTarget* rt, float w, float h) {
+            renderToTarget(rt, w, h, dpi, !m_hasNativeDwmBorder);
+        });
 }
 
 void CandidateWindow::renderToTarget(ID2D1RenderTarget* rt,
@@ -831,11 +823,12 @@ void CandidateWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (secondaryBrush) secondaryBrush->Release();
 
     HRESULT hr = rt->EndDraw();
-    if (rt == m_renderTarget && m_forceRecreateTargetOnceForTest) {
+    ID2D1RenderTarget* presenterTarget = m_presenter.target();
+    if (rt == presenterTarget && m_forceRecreateTargetOnceForTest) {
         m_forceRecreateTargetOnceForTest = false;
         hr = D2DERR_RECREATE_TARGET;
     }
-    if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
+    if (hr == D2DERR_RECREATE_TARGET && rt == presenterTarget) {
         discardD2DResources();
         m_deviceLostDuringRender = true;
     }

@@ -4,7 +4,6 @@
 //
 
 #include "FloatingBarWindow.h"
-#include "../Core/KeyKeyEngine.h"
 #include "ThemeHelper.h"
 
 #include <windowsx.h>
@@ -20,10 +19,10 @@ constexpr int kDragThresholdPx = 4;
 enum class BarLang { ZhHk, ZhCn, En };
 
 BarLang ResolveBarLang(const std::string& raw) {
-    if (KeyKeyEngineRuntime::IsEnglishUiLocaleTag(raw)) {
+    if (IsEnglishUiLocaleTagInline(raw)) {
         return BarLang::En;
     }
-    if (KeyKeyEngineRuntime::IsSimplifiedChineseUiLocaleTag(raw)) {
+    if (IsSimplifiedChineseUiLocaleTagInline(raw)) {
         return BarLang::ZhCn;
     }
     return BarLang::ZhHk;
@@ -100,7 +99,9 @@ BOOL CALLBACK DismissSiblingBarProc(HWND hwnd, LPARAM lp) {
     wchar_t cls[64] = {};
     if (GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) > 0 &&
         wcscmp(cls, FloatingBarWindow::kWindowClassName) == 0) {
-        PostMessageW(hwnd, FloatingBarWindow::kMsgHideSiblingBar, static_cast<WPARAM>(GetCurrentProcessId()), 0);
+        PostMessageW(hwnd, FloatingBarWindow::kMsgHideSiblingBar,
+                     static_cast<WPARAM>(GetCurrentProcessId()),
+                     reinterpret_cast<LPARAM>(self));
     }
     return TRUE;
 }
@@ -118,18 +119,29 @@ FloatingBarWindow::~FloatingBarWindow() {
 }
 
 bool FloatingBarWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
+    if (m_creatingHwnd) {
+        return false;
+    }
     if (m_hwnd && IsWindow(m_hwnd)) {
         if (!NeedsPopupOwnerOrBandRebind(m_hwnd, ownerHwnd)) {
             return true;
         }
+    }
+    struct CreatingGuard {
+        bool& flag;
+        explicit CreatingGuard(bool& f) : flag(f) { flag = true; }
+        ~CreatingGuard() { flag = false; }
+    } creatingGuard(m_creatingHwnd);
+
+    if (m_hwnd && IsWindow(m_hwnd)) {
         stopTimers();
         discardD2DResources();
         HWND oldHwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
         if (GetCapture() == oldHwnd) {
             ReleaseCapture();
         }
-        SetWindowLongPtrW(oldHwnd, GWLP_USERDATA, 0);
         DestroyWindow(oldHwnd);
         m_mouseDown = false;
         m_dragging = false;
@@ -142,19 +154,26 @@ bool FloatingBarWindow::ensureCreated(HINSTANCE hInst, HWND ownerHwnd) {
     if (!RegisterFloatingBarClass(effectiveInst)) {
         return false;
     }
-    m_hwnd = CreateOwnedTopmostPopupWindow(
+    HWND createdHwnd = CreateOwnedTopmostPopupWindow(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
         kWindowClassName,
         L"KeyKey",
         WS_POPUP,
         0, 0, 260, 34,
         ownerHwnd, effectiveInst, nullptr);
-    if (!m_hwnd) {
+    if (!createdHwnd) {
         return false;
     }
-    SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-    SetWindowLongPtrW(m_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&FloatingBarWindow::WndProc));
-    ChangeWindowMessageFilterEx(m_hwnd, kMsgHideSiblingBar, MSGFLT_ALLOW, nullptr);
+    if (m_hwnd && m_hwnd != createdHwnd && IsWindow(m_hwnd)) {
+        HWND stray = m_hwnd;
+        m_hwnd = nullptr;
+        SetWindowLongPtrW(stray, GWLP_USERDATA, 0);
+        DestroyWindow(stray);
+    }
+    m_hwnd = createdHwnd;
+    SetWindowLongPtrW(createdHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    SetWindowLongPtrW(createdHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&FloatingBarWindow::WndProc));
+    ChangeWindowMessageFilterEx(createdHwnd, kMsgHideSiblingBar, MSGFLT_ALLOW, nullptr);
     return true;
 }
 
@@ -172,10 +191,10 @@ void FloatingBarWindow::destroy() {
     if (m_hwnd) {
         HWND hwnd = m_hwnd;
         m_hwnd = nullptr;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         if (GetCapture() == hwnd) {
             ReleaseCapture();
         }
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         DestroyWindow(hwnd);
     }
     m_mouseDown = false;
@@ -234,42 +253,21 @@ void FloatingBarWindow::ensureD2DResources() {
     if (!m_dwriteFactory) {
         m_dwriteFactory = AcquireSharedDWriteFactory();
     }
-    if (m_d2dFactory && m_hwnd && !m_renderTarget) {
-        RECT rc = {};
-        GetClientRect(m_hwnd, &rc);
-        D2D1_SIZE_U sz = D2D1::SizeU(
-            static_cast<UINT32>((std::max)(1L, rc.right - rc.left)),
-            static_cast<UINT32>((std::max)(1L, rc.bottom - rc.top)));
-        if (SUCCEEDED(m_d2dFactory->CreateHwndRenderTarget(
-                D2D1::RenderTargetProperties(
-                    D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                    D2D1::PixelFormat(),
-                    96.0f,
-                    96.0f),
-                D2D1::HwndRenderTargetProperties(m_hwnd, sz),
-                &m_renderTarget)) && m_renderTarget) {
-            m_renderTarget->SetDpi(96.0f, 96.0f);
-        }
+    if (m_d2dFactory && m_hwnd && !m_presenter.hasTarget()) {
+        m_presenter.ensureTarget(m_d2dFactory);
     }
 }
 
 void FloatingBarWindow::discardD2DResources() {
-    if (m_renderTarget) {
-        m_renderTarget->Release();
-        m_renderTarget = nullptr;
-    }
+    m_presenter.discard();
 }
 
 bool FloatingBarWindow::getRenderTargetDpi(float& dpiX, float& dpiY) const {
-    if (!m_renderTarget) {
-        return false;
-    }
-    m_renderTarget->GetDpi(&dpiX, &dpiY);
-    return true;
+    return m_presenter.getDpi(dpiX, dpiY);
 }
 
 void FloatingBarWindow::dismissSiblingFloatingBars() const {
-    if (!m_hwnd) {
+    if (!m_hwnd || IsPopupRestrictedOrSelfCloaked(m_hwnd)) {
         return;
     }
     EnumWindows(&DismissSiblingBarProc, reinterpret_cast<LPARAM>(m_hwnd));
@@ -283,7 +281,9 @@ void FloatingBarWindow::dismissSiblingFloatingBars() const {
             break;
         }
         if (found != m_hwnd && IsWindowVisible(found)) {
-            PostMessageW(found, kMsgHideSiblingBar, static_cast<WPARAM>(selfPid), 0);
+            PostMessageW(found, kMsgHideSiblingBar,
+                         static_cast<WPARAM>(selfPid),
+                         reinterpret_cast<LPARAM>(m_hwnd));
         }
         prev = found;
     }
@@ -497,7 +497,9 @@ void FloatingBarWindow::show(const FloatingBarState& state, int savedPosX, int s
     SetWindowPos(m_hwnd, HWND_TOPMOST, pos.x, pos.y, widthPx, heightPx,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
     applyOpacity();
-    SetTimer(m_hwnd, kTimerForegroundWatch, 250, nullptr);
+    if (!m_managedByUiHost) {
+        SetTimer(m_hwnd, kTimerForegroundWatch, 250, nullptr);
+    }
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
@@ -701,43 +703,19 @@ void FloatingBarWindow::configureForRenderAudit(const FloatingBarState& state,
     computeLayoutForDpi(dpi, outWidthPx, outHeightPx);
 }
 
-void FloatingBarWindow::render() {
+void FloatingBarWindow::render(HDC paintDc) {
     ensureD2DResources();
-    if (!m_renderTarget || !m_dwriteFactory || !m_hwnd) {
+    if (!m_d2dFactory || !m_dwriteFactory || !m_hwnd) {
         return;
     }
-    RECT rc = {};
-    GetClientRect(m_hwnd, &rc);
-    const UINT32 w = static_cast<UINT32>((std::max)(1L, rc.right - rc.left));
-    const UINT32 h = static_cast<UINT32>((std::max)(1L, rc.bottom - rc.top));
-    D2D1_SIZE_U curSize = m_renderTarget->GetPixelSize();
-    if (curSize.width != w || curSize.height != h) {
-        HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(w, h));
-        if (hrResize == D2DERR_RECREATE_TARGET) {
-            discardD2DResources();
-            ensureD2DResources();
-            if (!m_renderTarget) {
-                return;
-            }
-        }
-    }
-    m_deviceLostDuringRender = false;
-    renderToTarget(m_renderTarget,
-                   static_cast<float>(w),
-                   static_cast<float>(h),
-                   m_layoutDpi,
-                   !m_hasNativeDwmBorder);
-    if (m_deviceLostDuringRender) {
-        m_deviceLostDuringRender = false;
-        ensureD2DResources();
-        if (m_renderTarget) {
-            renderToTarget(m_renderTarget,
-                           static_cast<float>(w),
-                           static_cast<float>(h),
-                           m_layoutDpi,
-                           !m_hasNativeDwmBorder);
-        }
-    }
+    m_presenter.present(
+        m_hwnd,
+        paintDc,
+        m_d2dFactory,
+        m_deviceLostDuringRender,
+        [&](ID2D1RenderTarget* rt, float w, float h) {
+            renderToTarget(rt, w, h, m_layoutDpi, !m_hasNativeDwmBorder);
+        });
 }
 
 void FloatingBarWindow::renderToTarget(ID2D1RenderTarget* rt,
@@ -934,11 +912,12 @@ void FloatingBarWindow::renderToTarget(ID2D1RenderTarget* rt,
     if (bgBrush) bgBrush->Release();
 
     HRESULT hr = rt->EndDraw();
-    if (rt == m_renderTarget && m_forceRecreateTargetOnceForTest) {
+    ID2D1RenderTarget* presenterTarget = m_presenter.target();
+    if (rt == presenterTarget && m_forceRecreateTargetOnceForTest) {
         m_forceRecreateTargetOnceForTest = false;
         hr = D2DERR_RECREATE_TARGET;
     }
-    if (hr == D2DERR_RECREATE_TARGET && rt == m_renderTarget) {
+    if (hr == D2DERR_RECREATE_TARGET && rt == presenterTarget) {
         discardD2DResources();
         m_deviceLostDuringRender = true;
     }
@@ -946,13 +925,21 @@ void FloatingBarWindow::renderToTarget(ID2D1RenderTarget* rt,
 
 LRESULT CALLBACK FloatingBarWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* self = reinterpret_cast<FloatingBarWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (self) {
-        return self->handleMessage(msg, wp, lp);
+    if (!self) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
-    return DefWindowProcW(hwnd, msg, wp, lp);
+    if (self->m_hwnd != hwnd) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if (msg != WM_DESTROY && msg != WM_NCDESTROY && IsWindow(hwnd)) {
+            ShowWindow(hwnd, SW_HIDE);
+            DestroyWindow(hwnd);
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    return self->handleMessage(hwnd, msg, wp, lp);
 }
 
-LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT FloatingBarWindow::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
@@ -961,18 +948,32 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return PA_NOACTIVATE;
 
         case WM_WINDOWPOSCHANGED:
-            NotifyImePopupWindowPosChanged(m_hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
-            return DefWindowProcW(m_hwnd, msg, wp, lp);
+            NotifyImePopupWindowPosChanged(hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
+            return DefWindowProcW(hwnd, msg, wp, lp);
 
         case WM_ERASEBKGND:
             return 1;
 
         case kMsgHideSiblingBar: {
-            const DWORD senderPid = static_cast<DWORD>(wp);
-            // Ignore stale cross-process hide messages when focus has already bounced back to our process;
-            // same-process sibling bars (senderPid == GetCurrentProcessId() or legacy wp == 0) always dismiss.
-            if (senderPid != 0 && senderPid != GetCurrentProcessId() && isCurrentProcessForegroundEffective()) {
-                return 0;
+            HWND senderHwnd = reinterpret_cast<HWND>(lp);
+            bool verifiedSameProcess = false;
+            if (senderHwnd && IsWindow(senderHwnd) && senderHwnd != hwnd) {
+                DWORD actualSenderPid = 0;
+                GetWindowThreadProcessId(senderHwnd, &actualSenderPid);
+                if (actualSenderPid == GetCurrentProcessId()) {
+                    verifiedSameProcess = true;
+                }
+            }
+            if (!verifiedSameProcess) {
+                // Verify foreground loss on cross-process / cross-integrity hide messages
+                // (never trust unverified wParam PID or wp == 0 while our bar is actively foreground).
+                if (isCurrentProcessForegroundEffective() || m_inPopupMenu || m_dragging) {
+                    return 0;
+                }
+                if (senderHwnd && IsWindow(senderHwnd) &&
+                    (!IsWindowVisible(senderHwnd) || IsPopupRestrictedOrSelfCloaked(senderHwnd))) {
+                    return 0;
+                }
             }
             hide();
             return 0;
@@ -980,14 +981,15 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_TIMER:
             if (wp == kTimerForegroundWatch) {
-                if (!m_inPopupMenu && !m_dragging && isVisible() && !isCurrentProcessForegroundEffective()) {
+                if (!m_managedByUiHost && !m_inPopupMenu && !m_dragging && isVisible() &&
+                    !isCurrentProcessForegroundEffective()) {
                     hide();
                 }
                 return 0;
             }
             if (wp == kTimerDeferredShow) {
                 if (!m_deferredShowPending) {
-                    KillTimer(m_hwnd, kTimerDeferredShow);
+                    KillTimer(hwnd, kTimerDeferredShow);
                     return 0;
                 }
                 if (isCurrentProcessForegroundEffective()) {
@@ -996,9 +998,9 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 ++m_deferredShowElapsedTicks;
                 if (m_deferredShowElapsedTicks == kDeferredFastTicks) {
-                    SetTimer(m_hwnd, kTimerDeferredShow, kDeferredSlowIntervalMs, nullptr);
+                    SetTimer(hwnd, kTimerDeferredShow, kDeferredSlowIntervalMs, nullptr);
                 } else if (m_deferredShowElapsedTicks >= (kDeferredFastTicks + kDeferredSlowTicks)) {
-                    KillTimer(m_hwnd, kTimerDeferredShow);
+                    KillTimer(hwnd, kTimerDeferredShow);
                     m_deferredShowPending = false;
                     m_deferredShowElapsedTicks = 0;
                 }
@@ -1008,9 +1010,14 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
 
         case WM_PAINT: {
             PAINTSTRUCT ps = {};
-            BeginPaint(m_hwnd, &ps);
-            render();
-            EndPaint(m_hwnd, &ps);
+            BeginPaint(hwnd, &ps);
+            render(ps.hdc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_PRINTCLIENT: {
+            render(reinterpret_cast<HDC>(wp));
             return 0;
         }
 
@@ -1025,16 +1032,8 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     : resolveClampedPosition(w, h, newDpi, m_currentX, m_currentY);
                 m_currentX = pos.x;
                 m_currentY = pos.y;
-                SetWindowPos(m_hwnd, HWND_TOPMOST, pos.x, pos.y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
-                if (m_renderTarget) {
-                    HRESULT hrResize = m_renderTarget->Resize(D2D1::SizeU(
-                        static_cast<UINT32>((std::max)(1, w)),
-                        static_cast<UINT32>((std::max)(1, h))));
-                    if (hrResize == D2DERR_RECREATE_TARGET) {
-                        discardD2DResources();
-                    }
-                }
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                SetWindowPos(hwnd, HWND_TOPMOST, pos.x, pos.y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
@@ -1047,15 +1046,17 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_inPopupMenu = false;
             m_hoverPart = FloatingBarPart::None;
             m_pressedPart = FloatingBarPart::None;
-            SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
-            m_hwnd = nullptr;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            if (m_hwnd == hwnd) {
+                m_hwnd = nullptr;
+            }
             return 0;
 
         case WM_SETCURSOR: {
             if (LOWORD(lp) == HTCLIENT) {
                 POINT pt = {};
                 GetCursorPos(&pt);
-                ScreenToClient(m_hwnd, &pt);
+                ScreenToClient(hwnd, &pt);
                 FloatingBarPart p = hitTest(pt.x, pt.y);
                 if (p == FloatingBarPart::Grip || p == FloatingBarPart::None) {
                     SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
@@ -1074,7 +1075,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 TRACKMOUSEEVENT tme = {};
                 tme.cbSize = sizeof(tme);
                 tme.dwFlags = TME_LEAVE;
-                tme.hwndTrack = m_hwnd;
+                tme.hwndTrack = hwnd;
                 if (TrackMouseEvent(&tme)) {
                     m_trackingMouseLeave = true;
                     applyOpacity();
@@ -1082,7 +1083,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (m_mouseDown && (m_pressedPart == FloatingBarPart::Grip || m_pressedPart == FloatingBarPart::None)) {
                 POINT screenPt = {cx, cy};
-                ClientToScreen(m_hwnd, &screenPt);
+                ClientToScreen(hwnd, &screenPt);
                 int dx = screenPt.x - m_dragStartScreen.x;
                 int dy = screenPt.y - m_dragStartScreen.y;
                 if (!m_dragging && (std::abs(dx) >= kDragThresholdPx || std::abs(dy) >= kDragThresholdPx)) {
@@ -1091,7 +1092,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (m_dragging) {
                     RECT wr = {};
-                    GetWindowRect(m_hwnd, &wr);
+                    GetWindowRect(hwnd, &wr);
                     int w = wr.right - wr.left;
                     int h = wr.bottom - wr.top;
                     int prevX = m_currentX;
@@ -1101,7 +1102,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     m_currentX = clamped.x;
                     m_currentY = clamped.y;
                     m_hasUserMovedPos = true;
-                    SetWindowPos(m_hwnd, HWND_TOPMOST, clamped.x, clamped.y, 0, 0,
+                    SetWindowPos(hwnd, HWND_TOPMOST, clamped.x, clamped.y, 0, 0,
                                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                     if (m_callbacks.onDraggingDelta && (clamped.x != prevX || clamped.y != prevY)) {
                         m_callbacks.onDraggingDelta(clamped.x - prevX, clamped.y - prevY);
@@ -1112,7 +1113,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             FloatingBarPart hit = hitTest(cx, cy);
             if (hit != m_hoverPart) {
                 m_hoverPart = hit;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
         }
@@ -1121,7 +1122,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_trackingMouseLeave = false;
             if (m_hoverPart != FloatingBarPart::None) {
                 m_hoverPart = FloatingBarPart::None;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                InvalidateRect(hwnd, nullptr, FALSE);
             }
             applyOpacity();
             return 0;
@@ -1134,12 +1135,12 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_dragging = false;
             m_pressedPart = hit;
             m_dragStartScreen = {cx, cy};
-            ClientToScreen(m_hwnd, &m_dragStartScreen);
+            ClientToScreen(hwnd, &m_dragStartScreen);
             RECT wr = {};
-            GetWindowRect(m_hwnd, &wr);
+            GetWindowRect(hwnd, &wr);
             m_dragWinStart = {wr.left, wr.top};
-            SetCapture(m_hwnd);
-            InvalidateRect(m_hwnd, nullptr, FALSE);
+            SetCapture(hwnd);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
 
@@ -1151,10 +1152,10 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_mouseDown = false;
             m_dragging = false;
             m_pressedPart = FloatingBarPart::None;
-            if (GetCapture() == m_hwnd) {
+            if (GetCapture() == hwnd) {
                 ReleaseCapture();
             }
-            InvalidateRect(m_hwnd, nullptr, FALSE);
+            InvalidateRect(hwnd, nullptr, FALSE);
             if (wasDragging) {
                 if (m_callbacks.onPositionChanged) {
                     m_callbacks.onPositionChanged(m_currentX, m_currentY);
@@ -1183,7 +1184,7 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_RBUTTONUP: {
             if (m_callbacks.onRightClick) {
                 POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-                ClientToScreen(m_hwnd, &pt);
+                ClientToScreen(hwnd, &pt);
                 RECT work = QueryActiveMonitorWorkArea(pt, true);
                 bool openAbove = (pt.y > (work.top + work.bottom) / 2);
                 m_callbacks.onRightClick(pt, openAbove);
@@ -1195,13 +1196,13 @@ LRESULT FloatingBarWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
             m_mouseDown = false;
             m_dragging = false;
             m_pressedPart = FloatingBarPart::None;
-            InvalidateRect(m_hwnd, nullptr, FALSE);
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
 
         default:
             break;
     }
-    return DefWindowProcW(m_hwnd, msg, wp, lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 } // namespace KeyKeyWin

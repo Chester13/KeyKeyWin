@@ -842,20 +842,11 @@ std::string KeyKeyEngineRuntime::WideToUtf8(const std::wstring& wide) {
 }
 
 bool KeyKeyEngineRuntime::IsEnglishUiLocaleTag(const std::string& tag) {
-    std::string t = TrimAscii(tag);
-    return AsciiEqualsIgnoreCase(t, "en") ||
-           AsciiStartsWithIgnoreCase(t, "en-") ||
-           AsciiStartsWithIgnoreCase(t, "en_");
+    return IsEnglishUiLocaleTagInline(tag);
 }
 
 bool KeyKeyEngineRuntime::IsSimplifiedChineseUiLocaleTag(const std::string& tag) {
-    std::string t = TrimAscii(tag);
-    return AsciiEqualsIgnoreCase(t, "zh-CN") ||
-           AsciiEqualsIgnoreCase(t, "zh_CN") ||
-           AsciiEqualsIgnoreCase(t, "zh-SG") ||
-           AsciiEqualsIgnoreCase(t, "zh_SG") ||
-           AsciiStartsWithIgnoreCase(t, "zh-Hans") ||
-           AsciiStartsWithIgnoreCase(t, "zh_Hans");
+    return IsSimplifiedChineseUiLocaleTagInline(tag);
 }
 
 std::wstring KeyKeyEngineRuntime::ResolveCanonicalRoamingAppData() {
@@ -1162,19 +1153,152 @@ bool KeyKeyEngineRuntime::EnsureDirectoryAppContainerAccessible(const std::wstri
     return ConfigureUserDirectoryAppContainerAccess(dirPath);
 }
 
+bool IsRuntimeDirEvicted(const std::wstring& dirPath) {
+    if (dirPath.empty()) {
+        return true;
+    }
+    std::wstring trimmed = dirPath;
+    while (trimmed.size() > 3 && (trimmed.back() == L'\\' || trimmed.back() == L'/')) {
+        trimmed.pop_back();
+    }
+    if (FileExistsW(JoinPathW(trimmed, kRuntimeEvictedMarkerFileName))) {
+        return true;
+    }
+    size_t slash = trimmed.find_last_of(L"\\/");
+    std::wstring leaf = (slash != std::wstring::npos) ? trimmed.substr(slash + 1) : trimmed;
+    for (wchar_t& ch : leaf) {
+        if (ch >= L'A' && ch <= L'Z') {
+            ch = static_cast<wchar_t>(ch - L'A' + L'a');
+        }
+    }
+    return leaf.rfind(L"keykeywin-pendingdelete-", 0) == 0;
+}
+
+std::wstring TrimTrailingSlashesW(std::wstring p) {
+    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) {
+        p.pop_back();
+    }
+    return p;
+}
+
+std::wstring FindNewestNonEvictedRuntimeWithLexicon(const std::wstring& baseDir) {
+    if (baseDir.empty() || IsRuntimeDirEvicted(baseDir)) {
+        return L"";
+    }
+    std::wstring pattern = JoinPathW(baseDir, L"runtime-*");
+    WIN32_FIND_DATAW fd = {};
+    HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        return L"";
+    }
+    std::wstring bestName;
+    std::wstring bestDir;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
+        std::wstring name(fd.cFileName);
+        std::wstring cand = JoinPathW(baseDir, name);
+        if (IsRuntimeDirEvicted(cand) || !HasLexiconAtDir(cand)) continue;
+        if (bestName.empty() || name > bestName) {
+            bestName = name;
+            bestDir = cand;
+        }
+    } while (FindNextFileW(hFind, &fd));
+    FindClose(hFind);
+    return bestDir;
+}
+
+std::wstring ReadHklmStringW(const wchar_t* subKey, const wchar_t* valueName, REGSAM sam) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subKey, 0, sam, &hKey) != ERROR_SUCCESS || !hKey) {
+        return L"";
+    }
+    std::wstring val;
+    ReadRegStringValueRaw(hKey, valueName, val);
+    RegCloseKey(hKey);
+    return val;
+}
+
+std::wstring ResolveInstalledActiveRuntimeDirWithLexicon() {
+    std::wstring activeRt = TrimTrailingSlashesW(ReadHklmStringW(
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KeyKeyWin",
+        L"ActiveRuntimeDir",
+        KEY_READ | KEY_WOW64_64KEY));
+    if (!activeRt.empty() && !IsRuntimeDirEvicted(activeRt) && HasLexiconAtDir(activeRt)) {
+        return activeRt;
+    }
+
+    // HKLM\SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32 is guaranteed readable even inside LPAC.
+    std::wstring inprocDll = ReadHklmStringW(
+        L"SOFTWARE\\Classes\\CLSID\\{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}\\InprocServer32",
+        L"",
+        KEY_READ | KEY_WOW64_64KEY);
+    if (inprocDll.empty()) {
+        inprocDll = ReadHklmStringW(
+            L"SOFTWARE\\Classes\\CLSID\\{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}\\InprocServer32",
+            L"",
+            KEY_READ);
+    }
+    if (!inprocDll.empty()) {
+        std::wstring inprocDir = TrimTrailingSlashesW(ParentDirW(inprocDll));
+        if (!inprocDir.empty() && !IsRuntimeDirEvicted(inprocDir) && HasLexiconAtDir(inprocDir)) {
+            return inprocDir;
+        }
+    }
+
+    std::wstring installLoc = TrimTrailingSlashesW(ReadHklmStringW(
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KeyKeyWin",
+        L"InstallLocation",
+        KEY_READ | KEY_WOW64_64KEY));
+    if (!installLoc.empty() && !IsRuntimeDirEvicted(installLoc)) {
+        if (HasLexiconAtDir(installLoc)) {
+            return installLoc;
+        }
+        std::wstring newest = FindNewestNonEvictedRuntimeWithLexicon(installLoc);
+        if (!newest.empty()) {
+            return newest;
+        }
+    }
+    return L"";
+}
+
 std::wstring KeyKeyEngineRuntime::ResolveDefaultDataDirectory(HMODULE moduleHandle) {
     std::wstring envDir = GetEnvVarW(L"KEYKEYWIN_DATA_DIR");
     if (!envDir.empty()) return envDir;
 
     std::wstring modPath = GetModuleFilePathDynamic(moduleHandle);
+    std::wstring dir;
+    std::wstring parent;
     if (!modPath.empty()) {
-        std::wstring dir = ParentDirW(modPath);
-        if (HasLexiconAtDir(dir)) return dir;
-        std::wstring parent = ParentDirW(dir);
-        if (!parent.empty() && HasLexiconAtDir(parent)) return parent;
-        return dir;
+        dir = ParentDirW(modPath);
+        if (!IsRuntimeDirEvicted(dir) && HasLexiconAtDir(dir)) return dir;
+        parent = ParentDirW(dir);
+        if (!parent.empty() && !IsRuntimeDirEvicted(parent) && HasLexiconAtDir(parent)) return parent;
     }
 
+    std::wstring overrideRt = TrimTrailingSlashesW(GetEnvVarW(L"KEYKEYWIN_ACTIVE_RUNTIME_OVERRIDE"));
+    if (!overrideRt.empty() && !IsRuntimeDirEvicted(overrideRt) && HasLexiconAtDir(overrideRt)) {
+        return overrideRt;
+    }
+
+    const bool isolatedTestEnv = overrideRt.empty() && !GetEnvVarW(L"KEYKEYWIN_USER_DIR").empty();
+    if (!isolatedTestEnv) {
+        std::wstring installedRt = ResolveInstalledActiveRuntimeDirWithLexicon();
+        if (!installedRt.empty()) {
+            return installedRt;
+        }
+    }
+
+    if (!parent.empty()) {
+        std::wstring newestSibling = FindNewestNonEvictedRuntimeWithLexicon(parent);
+        if (!newestSibling.empty()) {
+            return newestSibling;
+        }
+    }
+
+    if (!dir.empty()) {
+        return dir;
+    }
     return L"C:\\Program Files\\KeyKeyWin";
 }
 
@@ -1285,7 +1409,9 @@ void KeyKeyEngineRuntime::SignalConfigReloadEvent() {
 
 bool KeyKeyEngineRuntime::IsEvictionSignaled(HMODULE moduleHandle) {
     // 1. Fast in-session desktop & OTS named event check (strictly lock-free wrt SharedRuntimeCache::mutex).
-    HANDLE hEv = OpenEventW(SYNCHRONIZE, FALSE, kRuntimeEvictEventName);
+    std::wstring overrideEvict = GetEnvVarW(L"KEYKEYWIN_EVICT_EVENT_NAME");
+    const wchar_t* evictEventName = overrideEvict.empty() ? kRuntimeEvictEventName : overrideEvict.c_str();
+    HANDLE hEv = OpenEventW(SYNCHRONIZE, FALSE, evictEventName);
     if (hEv) {
         const bool signaled = (WaitForSingleObject(hEv, 0) == WAIT_OBJECT_0);
         CloseHandle(hEv);
@@ -1294,13 +1420,29 @@ bool KeyKeyEngineRuntime::IsEvictionSignaled(HMODULE moduleHandle) {
         }
     }
 
-    // 2. Per-runtime permanent retirement marker (<moduleDir>\.keykey_evicted), readable from AppContainers
-    //    (where Local\ maps to \AppContainerNamedObjects\<PackageSid>\ and never sees desktop events).
+    // 2. Per-runtime permanent retirement checks (readable from AppContainers where Local\ maps
+    //    to \AppContainerNamedObjects\<PackageSid>\ and never sees desktop events):
+    //    (a) <moduleDir>\.keykey_evicted marker written on retirement;
+    //    (b) module leaf directory itself is a KeyKeyWin-PendingDelete-* quarantine folder.
     if (moduleHandle != nullptr) {
         std::wstring modPath = GetModuleFilePathDynamic(moduleHandle);
-        std::wstring modDir = ParentDirW(modPath);
-        if (!modDir.empty() && FileExistsW(JoinPathW(modDir, kRuntimeEvictedMarkerFileName))) {
-            return true;
+        if (!modPath.empty()) {
+            std::wstring modDir = ParentDirW(modPath);
+            if (!modDir.empty()) {
+                if (FileExistsW(JoinPathW(modDir, kRuntimeEvictedMarkerFileName))) {
+                    return true;
+                }
+                size_t slash = modDir.find_last_of(L"\\/");
+                std::wstring leafDir = (slash != std::wstring::npos) ? modDir.substr(slash + 1) : modDir;
+                for (wchar_t& ch : leafDir) {
+                    if (ch >= L'A' && ch <= L'Z') {
+                        ch = static_cast<wchar_t>(ch - L'A' + L'a');
+                    }
+                }
+                if (leafDir.rfind(L"keykeywin-pendingdelete-", 0) == 0) {
+                    return true;
+                }
+            }
         }
     }
 
@@ -1312,6 +1454,10 @@ bool KeyKeyEngineRuntime::IsEvictionSignaled(HMODULE moduleHandle) {
     }
 
     return false;
+}
+
+bool KeyKeyEngineRuntime::IsDataDirectoryHealthy(const std::wstring& dirPath) {
+    return !dirPath.empty() && !IsRuntimeDirEvicted(dirPath) && HasLexiconAtDir(dirPath);
 }
 
 void KeyKeyEngineRuntime::EvictSharedInstance() {

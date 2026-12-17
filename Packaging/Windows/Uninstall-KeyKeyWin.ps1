@@ -231,9 +231,9 @@ function Get-KeyKeyOwnedUserProfileLangSubKeys {
     param(
         [Parameter(Mandatory = $true)]
         [Microsoft.Win32.RegistryKey]$UserHiveRoot,
-        [Parameter(Mandatory = $true)]
-        [string]$TipClsid
+        [string]$TipClsid = ""
     )
+    $kkClsidPattern = '\{B87C6A12-3D49-(?:4B7E-9A51-7F2B4E91C101|4F52-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}'
     $owned = New-Object System.Collections.Generic.List[string]
     $upKey = $UserHiveRoot.OpenSubKey("Control Panel\International\User Profile", $false)
     if (-not $upKey) {
@@ -250,7 +250,8 @@ function Get-KeyKeyOwnedUserProfileLangSubKeys {
             if ($langSub) {
                 try {
                     foreach ($valName in @($langSub.GetValueNames())) {
-                        if ($valName.IndexOf($TipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                        $matchesExplicit = (-not [string]::IsNullOrWhiteSpace($TipClsid)) -and ($valName.IndexOf($TipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+                        if ($matchesExplicit -or ($valName -match $kkClsidPattern)) {
                             $owned.Add($subName)
                             break
                         }
@@ -270,8 +271,7 @@ function Repair-KeyKeyUserHiveLanguageState {
     param(
         [Parameter(Mandatory = $true)]
         [Microsoft.Win32.RegistryKey]$UserHiveRoot,
-        [Parameter(Mandatory = $true)]
-        [string]$TipClsid,
+        [string]$TipClsid = "",
         [int]$AddedZhHk = 0,
         [int]$AddedZhTw = 0,
         [string]$FallbackHkTip = "",
@@ -281,10 +281,34 @@ function Repair-KeyKeyUserHiveLanguageState {
         [string[]]$PendingFallbackSubKeys = @()
     )
 
-    # Clear per-user CTF\TIP\{CLSID} activation state if present.
-    try {
-        $UserHiveRoot.DeleteSubKeyTree("Software\Microsoft\CTF\TIP\$TipClsid", $false)
-    } catch { }
+    $kkClsidPattern = '\{B87C6A12-3D49-(?:4B7E-9A51-7F2B4E91C101|4F52-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}'
+
+    # Clear per-user CTF\TIP\{CLSID} and CTF\Assemblies\...\<CLSID> activation state across all legacy and rotated KeyKey CLSIDs.
+    if (-not [string]::IsNullOrWhiteSpace($TipClsid)) {
+        try {
+            $UserHiveRoot.DeleteSubKeyTree("Software\Microsoft\CTF\TIP\$TipClsid", $false)
+        } catch { }
+    }
+    foreach ($ctfParentPath in @(
+        "Software\Microsoft\CTF\TIP",
+        "Software\Microsoft\CTF\Assemblies\0x00000404\{34745C63-B2F0-4784-8B67-5E12C8701A31}",
+        "Software\Microsoft\CTF\Assemblies\0x00000c04\{34745C63-B2F0-4784-8B67-5E12C8701A31}"
+    )) {
+        $ctfParent = $null
+        try {
+            $ctfParent = $UserHiveRoot.OpenSubKey($ctfParentPath, $true)
+            if ($ctfParent) {
+                foreach ($childName in @($ctfParent.GetSubKeyNames())) {
+                    $matchesExplicit = (-not [string]::IsNullOrWhiteSpace($TipClsid)) -and [string]::Equals($childName, $TipClsid, [StringComparison]::OrdinalIgnoreCase)
+                    if ($matchesExplicit -or ($childName -match "^$kkClsidPattern`$")) {
+                        try { $ctfParent.DeleteSubKeyTree($childName, $false) } catch { }
+                    }
+                }
+            }
+        } catch { } finally {
+            if ($ctfParent) { $ctfParent.Dispose() }
+        }
+    }
 
     $upKey = $UserHiveRoot.OpenSubKey("Control Panel\International\User Profile", $true)
     if (-not $upKey) {
@@ -292,8 +316,9 @@ function Repair-KeyKeyUserHiveLanguageState {
     }
     try {
         $imo = [string]$upKey.GetValue("InputMethodOverride", "")
+        $imoMatchesExplicit = (-not [string]::IsNullOrWhiteSpace($TipClsid)) -and ($imo.IndexOf($TipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0)
         if (-not [string]::IsNullOrWhiteSpace($imo) -and
-            $imo.IndexOf($TipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            ($imoMatchesExplicit -or ($imo -match $kkClsidPattern))) {
             $upKey.DeleteValue("InputMethodOverride", $false)
         }
 
@@ -364,7 +389,8 @@ function Repair-KeyKeyUserHiveLanguageState {
             if ($langSub) {
                 try {
                     foreach ($valName in @($langSub.GetValueNames())) {
-                        if ($valName.IndexOf($TipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                        $valMatchesExplicit = (-not [string]::IsNullOrWhiteSpace($TipClsid)) -and ($valName.IndexOf($TipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+                        if ($valMatchesExplicit -or ($valName -match $kkClsidPattern)) {
                             $langSub.DeleteValue($valName, $false)
                             $removedKeyKeyTip = $true
                         }
@@ -383,6 +409,20 @@ function Repair-KeyKeyUserHiveLanguageState {
                 } finally {
                     $langSub.Dispose()
                 }
+            }
+            $mirrorSub = $null
+            try {
+                $mirrorSub = $UserHiveRoot.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Control Panel\International\User Profile\$subName", $true)
+                if ($mirrorSub) {
+                    foreach ($mValName in @($mirrorSub.GetValueNames())) {
+                        $mExplicit = (-not [string]::IsNullOrWhiteSpace($TipClsid)) -and ($mValName.IndexOf($TipClsid, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+                        if ($mExplicit -or ($mValName -match $kkClsidPattern)) {
+                            $mirrorSub.DeleteValue($mValName, $false)
+                        }
+                    }
+                }
+            } catch { } finally {
+                if ($mirrorSub) { $mirrorSub.Dispose() }
             }
             # Associate legacy IMM32 0404 Preload entries (e.g., modded XP Quick E0200404) only with the
             # profile they serve (HK-family when present, or TW-family only when no HK-family profile exists),
@@ -655,25 +695,44 @@ function Sweep-KeyKeyMachineComAndCtfRegistry {
         [Parameter(Mandatory = $true)]
         [string]$TipClsid
     )
+    $expPattern = '^\{B87C6A12-3D49-4F52-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$'
     $failures = New-Object System.Collections.Generic.List[string]
     foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
         $hklm = $null
         try {
             $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
-            foreach ($subPath in @("SOFTWARE\Classes\CLSID\$TipClsid", "SOFTWARE\Microsoft\CTF\TIP\$TipClsid")) {
-                $probe = $null
-                $exists = $false
+            foreach ($parentPath in @("SOFTWARE\Classes\CLSID", "SOFTWARE\Microsoft\CTF\TIP")) {
+                $targets = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                [void]$targets.Add($TipClsid)
+                $parent = $null
                 try {
-                    $probe = $hklm.OpenSubKey($subPath, $false)
-                    $exists = ($null -ne $probe)
-                } finally {
-                    if ($probe) { $probe.Dispose() }
+                    $parent = $hklm.OpenSubKey($parentPath, $false)
+                    if ($parent) {
+                        foreach ($child in @($parent.GetSubKeyNames())) {
+                            if ($child -match $expPattern) {
+                                [void]$targets.Add($child)
+                            }
+                        }
+                    }
+                } catch { } finally {
+                    if ($parent) { $parent.Dispose() }
                 }
-                if ($exists) {
+                foreach ($clsidItem in $targets) {
+                    $subPath = "$parentPath\$clsidItem"
+                    $probe = $null
+                    $exists = $false
                     try {
-                        $hklm.DeleteSubKeyTree($subPath, $false)
-                    } catch {
-                        $failures.Add("HKLM($view)\$subPath`: $($_.Exception.Message)")
+                        $probe = $hklm.OpenSubKey($subPath, $false)
+                        $exists = ($null -ne $probe)
+                    } finally {
+                        if ($probe) { $probe.Dispose() }
+                    }
+                    if ($exists) {
+                        try {
+                            $hklm.DeleteSubKeyTree($subPath, $false)
+                        } catch {
+                            $failures.Add("HKLM($view)\$subPath`: $($_.Exception.Message)")
+                        }
                     }
                 }
             }
@@ -863,6 +922,7 @@ if (-not $isAdmin) {
     if ((-not $SkipLanguageListUpdate) -and $parentOwnsTarget) {
         try {
             [KeyKeyWinNative.TsfHotSwapInterop]::FlushUninstalledTipFromLiveSession($tipIdHk, $tipIdTw, $callerKeyKeyDir)
+            [void][KeyKeyWinNative.TsfHotSwapInterop]::DismissAllKeyKeyPopupWindows(0)
         } catch { }
     }
     exit 0
@@ -1005,7 +1065,7 @@ foreach ($d in $dll32List) {
 }
 
 # Remove any residual CLSID or CTF\TIP\{CLSID} skeleton keys on both 64-bit and 32-bit views
-# (also recovers cleanly if a TSF DLL file was deleted before running uninstall).
+# (also cleans any leftover experimental {B87C6A12-3D49-4F52-*} keys).
 Sweep-KeyKeyMachineComAndCtfRegistry -TipClsid $tipClsid
 
 function Stop-InstalledKeyKeyPreferences {
@@ -1032,7 +1092,46 @@ function Stop-InstalledKeyKeyPreferences {
     }
 }
 
+function Stop-InstalledKeyKeyUiHost {
+    param([string]$RootInstallDir)
+    if ([string]::IsNullOrWhiteSpace($RootInstallDir)) {
+        return
+    }
+    $prefix = $RootInstallDir.TrimEnd('\', '/') + "\"
+    Get-Process -Name "KeyKeyUIHost" -ErrorAction SilentlyContinue | ForEach-Object {
+        $pPath = $null
+        try { $pPath = $_.MainModule.FileName } catch { }
+        if (-not [string]::IsNullOrWhiteSpace($pPath) -and
+            $pPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            try {
+                Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+                [void]$_.WaitForExit(1000)
+            } catch { }
+        }
+    }
+}
+
+function Remove-KeyKeyUiHostAutorun {
+    param(
+        [Parameter(Mandatory = $true)]
+        [Microsoft.Win32.RegistryKey[]]$BaseRoots
+    )
+    foreach ($root in $BaseRoots) {
+        if ($null -eq $root) { continue }
+        $runKey = $null
+        try {
+            $runKey = $root.OpenSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Run", $true)
+            if ($runKey) {
+                $runKey.DeleteValue("KeyKeyUIHost", $false)
+            }
+        } catch { } finally {
+            if ($runKey) { $runKey.Dispose() }
+        }
+    }
+}
+
 Stop-InstalledKeyKeyPreferences -RootInstallDir $InstallDir
+Stop-InstalledKeyKeyUiHost -RootInstallDir $InstallDir
 
 # Revoke KeyKey-added ALL APPLICATION PACKAGES (S-1-15-2-1) ACEs and reset Mandatory Integrity Level
 # to Medium (including per-file Medium-IL) on %APPDATA%\KeyKey. Preserve user .plist, .db, and .cin files unless -RemoveUserData is explicitly set.
@@ -1116,6 +1215,21 @@ try {
     if ($classesSub) { $classesSub.Dispose() }
     if ($hklm64Cin) { $hklm64Cin.Dispose() }
 }
+# Remove KeyKeyUIHost auto-start Run entry across 64-bit HKLM, 32-bit HKLM, and target user hive.
+$hklm64RunDel = $null
+$hklm32RunDel = $null
+try {
+    $hklm64RunDel = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64)
+    $hklm32RunDel = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry32)
+    Remove-KeyKeyUiHostAutorun -BaseRoots @($hklm64RunDel, $hklm32RunDel)
+} finally {
+    if ($hklm64RunDel) { $hklm64RunDel.Dispose() }
+    if ($hklm32RunDel) { $hklm32RunDel.Dispose() }
+}
 if (-not [string]::IsNullOrWhiteSpace($targetCtx.Sid)) {
     $userHiveForCin = $null
     try {
@@ -1126,6 +1240,7 @@ if (-not [string]::IsNullOrWhiteSpace($targetCtx.Sid)) {
         }
         if ($userHiveForCin) {
             Clear-UserExplorerCinCache -UserHiveRoot $userHiveForCin
+            Remove-KeyKeyUiHostAutorun -BaseRoots @($userHiveForCin)
         }
     } finally {
         if ($userHiveForCin -and -not [string]::Equals($targetCtx.Sid, $targetCtx.CurrentSid, [StringComparison]::OrdinalIgnoreCase)) {

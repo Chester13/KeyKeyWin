@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
 endif()
-project(KeyKeyWin VERSION 1.0.4 LANGUAGES CXX)
+project(KeyKeyWin VERSION 1.0.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -168,6 +168,7 @@ add_library(KeyKeyTSF SHARED
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/SymbolWindow.cpp"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/LangBarButton.cpp"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/EditSession.cpp"
+    "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/UiHostClient.cpp"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/TextService.cpp"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/KeyKeyTSF.def"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/KeyKeyTSF.rc"
@@ -191,6 +192,50 @@ target_link_libraries(KeyKeyTSF PRIVATE
 )
 if(MSVC)
     target_compile_options(KeyKeyTSF PRIVATE /W3 /wd4996 /EHsc)
+endif()
+
+# ---------------------------------------------------------------------------
+# 4b. Lightweight Medium-IL Immersive UI Host (KeyKeyUIHost.exe, x64)
+#     Hosts the 6 popup classes for Band-15 / DWM-cloaked UWP AppContainers
+#     with zero Rust, SQLite, or network library dependencies.
+# ---------------------------------------------------------------------------
+if(KEYKEY_IS_X64)
+    set_source_files_properties(
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/KeyKeyUIHost.rc"
+        PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/WindowsModern/Resources/KeyKey.ico"
+    )
+    add_executable(KeyKeyUIHost WIN32
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/KeyKeyUIHost.cpp"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/CandidateWindow.cpp"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/FloatingBarWindow.cpp"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/InputBufferWindow.cpp"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/NotifyWindow.cpp"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/PunctuationKeyboardWindow.cpp"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/SymbolWindow.cpp"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/KeyKeyUIHost.rc"
+        "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/KeyKeyUIHost.manifest"
+    )
+    target_include_directories(KeyKeyUIHost PRIVATE "${CMAKE_SOURCE_DIR}/WindowsModern/TSF")
+    target_compile_definitions(KeyKeyUIHost PRIVATE
+        WIN32
+        _WIN32
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        _CRT_SECURE_NO_WARNINGS
+    )
+    target_link_libraries(KeyKeyUIHost PRIVATE
+        user32
+        gdi32
+        shell32
+        advapi32
+        d2d1
+        dwrite
+        dwmapi
+    )
+    if(MSVC)
+        target_compile_options(KeyKeyUIHost PRIVATE /utf-8 /W3 /wd4996 /EHsc)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -314,6 +359,7 @@ add_executable(KeyKeyTsfTests
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/DisplayAttribute.cpp"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/UIElement.cpp"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/EditSession.cpp"
+    "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/UiHostClient.cpp"
     "${CMAKE_SOURCE_DIR}/WindowsModern/TSF/TextService.cpp"
 )
 target_include_directories(KeyKeyTsfTests PRIVATE "${CMAKE_SOURCE_DIR}/WindowsModern/TSF")
@@ -332,6 +378,9 @@ target_link_libraries(KeyKeyTsfTests PRIVATE
     windowscodecs
 )
 add_dependencies(KeyKeyTsfTests KeyKeyTSF)
+if(KEYKEY_IS_X64)
+    add_dependencies(KeyKeyTsfTests KeyKeyUIHost)
+endif()
 add_test(NAME KeyKeyTsfTests COMMAND KeyKeyTsfTests "$<TARGET_FILE:KeyKeyTSF>" "${KEYKEY_COOKED_DATA_DIR}")
 
 if(KEYKEY_IS_X64 AND KEYKEY_CSC_EXE)

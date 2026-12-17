@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.4" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.5" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 and WOW64 x86" height="24" /></a>
     <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
@@ -76,13 +76,13 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 | Package | Description | Size |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.4.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Setup-1.0.4.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~14 MiB` |
-| [`KeyKeyWin-Portable-1.0.4-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Portable-1.0.4-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `~13.5 MiB` |
-| [All Releases (`v1.0.4`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/SHA256SUMS.txt) (exact byte sizes & SHA-256 checksums) | - |
+| **[`KeyKeyWin-Setup-1.0.5.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Setup-1.0.5.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~14 MiB` |
+| [`KeyKeyWin-Portable-1.0.5-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Portable-1.0.5-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `~13.5 MiB` |
+| [All Releases (`v1.0.5`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/SHA256SUMS.txt) (exact byte sizes & SHA-256 checksums) | - |
 
 ### 3-Step GUI Setup (60 Seconds, No Reboot)
 
-1. **Download & run [`KeyKeyWin-Setup-1.0.4.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Setup-1.0.4.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
+1. **Download & run [`KeyKeyWin-Setup-1.0.5.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Setup-1.0.5.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
 2. **Personalize in one screen:** Click **Next &gt;**, then pick your UI language (`繁體中文`, `简体中文`, or `English`), default input method (*Smart Cantonese: Yale / Jyutping*, *Quick 5 HK*, *Cangjie 5 HK*, *Quick 3*, *Cangjie 3*, *5-Stroke*, or *Smart Phonetic*), theme (*Windows 11 Auto* or *Classic KeyKey Purple*), and optionally pre-import a custom `.cin` file, then click **Install Now** (`立即安裝`).
 3. **Press `Win + Space` anywhere on Windows 11** to switch to **KeyKey** immediately. No sign-out or reboot is needed (you can even test typing right inside the Finish screen's live sandbox).
 
@@ -98,9 +98,9 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 - **Silent GUI installer:**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.4.exe --quiet
+  .\KeyKeyWin-Setup-1.0.5.exe --quiet
   ```
-- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.4-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.4/KeyKeyWin-Portable-1.0.4-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
+- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.5-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.5/KeyKeyWin-Portable-1.0.5-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -194,7 +194,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 
 **KeyKeyWin** is a **ground-up clean-room build, not a fork** of 2008 C++98/Objective-C code and never a compromised cross-platform wrapper. Every subsystem is engineered cleanly for **Windows 11 and future versions of Windows** so Traditional Chinese and Cantonese typists have a dependable native IME built to last decades.
 
-| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.4`, 2026) |
+| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.5`, 2026) |
 | :--- | :--- | :--- |
 | **Linguistic Core** | C++98 raw pointers, 2009 SQLite `3.6.11`, 2007 Expat `2.0.1` | Pure-Rust `EngineRust/` with **zero external Cargo crates** and static CRT (`/MT`, `+crt-static`, **zero VC++ Redistributable needed**) |
 | **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`~14 MiB` setup) |
@@ -234,18 +234,18 @@ User phrase learning and dynamic candidate frequency link directly against Windo
 
 ### 4. Native Windows 11 TSF COM Servers & Live Upgrade Hot-Swap
 - **Dual-architecture in-process COM (`KeyKeyTSF64.dll` & `KeyKeyTSF32.dll`):** Registers the universal Windows 11 Traditional Chinese `0x0404` profile (`bEnabledByDefault = FALSE`) and enables it additively via `input.dll!InstallLayoutOrTip` (retiring KeyKey's own legacy `0x0C04` profile and setting `TransientLangId = 0x0404` under `zh-Hant-HK` when no other `0C04:` TIP remains, preserving existing values otherwise) so built-in Microsoft Quick/Cangjie and modded XP Quick coexist untouched, implementing `IMMERSIVESUPPORT`, `SYSTRAYSUPPORT`, `UIELEMENTENABLED`, `INPUTMODECOMPARTMENT`, `COMLESS`, and `DISPLAYATTRIBUTEPROVIDER` with owned-`HWND` Z-band inheritance across UWP and Windows Shell flyouts.
-- **Direct2D + DirectWrite Per-Monitor DPI UI:** Uses `zh-HK` locale glyph shaping with HKSCS Plane-2 fallback across `FloatingBarWindow`, `InputBufferWindow` (automatically activating whenever a host rejects inline `StartComposition`), `CandidateWindow`, `PunctuationKeyboardWindow`, `SymbolWindow`, `NotifyWindow`, and `ITfCandidateListUIElement` for fullscreen UILess apps.
-- **Zero-`SetText` Chromium Paging & Live Hot-Swap:** Candidate-only `Space` page flips never mutate `ITfRange::SetText` inside Chromium `TSFTextStore`, and upgrades cycle `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` so open apps pick up updated engines cleanly.
-- **Offline TSF Firewall & SHA-256-Verified Manual Updater:** Keeps `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, and `KeyKeyPhraseHelper.dll` strictly offline (`0` network DLL imports); user-initiated update checks run exclusively inside `KeyKeyPreferences.exe` over HTTPS with a strict GitHub redirect-hop allowlist, dual `SHA256SUMS.txt` and GitHub API digest verification in ACL-protected `%LOCALAPPDATA%\KeyKeyWin\Updates` staging, and 1-click `--upgrade` handoff to `KeyKeySetup.exe`.
+- **Direct2D + DirectWrite Per-Monitor DPI UI & Lightweight UWP UI Helper (`KeyKeyUIHost.exe`):** Renders all six popups (`FloatingBarWindow`, `InputBufferWindow`, `CandidateWindow`, `PunctuationKeyboardWindow`, `SymbolWindow`, `NotifyWindow`) through a unified `ID2D1DCRenderTarget` + 32-bpp DIB + `BitBlt` software surface (`zh-HK` glyph shaping with HKSCS Plane-2 fallback) so LPAC shell flyouts like Windows Search stay opaque, and dynamically delegates restricted Band-15 / DWM-cloaked UWP AppContainer apps (such as Microsoft Store) to a lightweight (~408 KiB), strictly offline Medium-IL `KeyKeyUIHost.exe` session UI helper (zero Rust, SQLite, or network imports), while retaining `ITfCandidateListUIElement` for fullscreen UILess apps.
+- **Zero-`SetText` Chromium Paging & Live Hot-Swap:** Candidate-only `Space` page flips never mutate `ITfRange::SetText` inside Chromium `TSFTextStore`, and upgrades cycle `ITfInputProcessorProfileMgr::ReleaseInputProcessor(..., TF_RIP_FLAG_FREEUNUSEDLIBRARIES)` while signaling `KeyKeyUIHost.exe` to exit immediately so open apps pick up updated engines cleanly.
+- **Offline TSF Firewall & SHA-256-Verified Manual Updater:** Keeps `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, `KeyKeyPhraseHelper.dll`, and `KeyKeyUIHost.exe` strictly offline (`0` network DLL imports); user-initiated update checks run exclusively inside `KeyKeyPreferences.exe` over HTTPS with a strict GitHub redirect-hop allowlist, dual `SHA256SUMS.txt` and GitHub API digest verification in ACL-protected `%LOCALAPPDATA%\KeyKeyWin\Updates` staging, and 1-click `--upgrade` handoff to `KeyKeySetup.exe`.
 
 ---
 
 ## Privacy and Clean-Room MIT Licensing
 
 ### Privacy Guarantee
-- **100% Offline IME Engine:** Neither `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, nor `KeyKeyPhraseHelper.dll` contains any networking code or opens network sockets. Your keystrokes and personal phrases never leave your PC.
+- **100% Offline IME Engine & UI Helper:** Neither `KeyKeyTSF64.dll`, `KeyKeyTSF32.dll`, `KeyKeyPhraseHelper.dll`, nor `KeyKeyUIHost.exe` contains any networking code or opens network sockets. Your keystrokes and personal phrases never leave your PC.
 - **User-Initiated Update Checks Only:** `KeyKeyPreferences.exe` makes zero startup or background network requests. It connects over HTTPS to GitHub Releases **only** when you explicitly click **Check for Updates**, and cryptographically verifies every downloaded installer against `SHA256SUMS.txt` before launch.
-- **Zero Telemetry & Zero Background Daemons:** No analytics, no crash-uploaders, and no always-on helper service. User preferences live in human-readable atomic XML `.plist` files and local SQLite WAL under `%APPDATA%\KeyKey`.
+- **Zero Telemetry & Zero System Services:** No analytics, no crash-uploaders, and no elevated Windows service. The only session-scoped helper is `KeyKeyUIHost.exe` (a ~408 KiB offline Win32 UI renderer started at Medium integrity to draw popups for Band-15 UWP AppContainer apps and cleanly removed on uninstall). User preferences live in human-readable atomic XML `.plist` files and local SQLite WAL under `%APPDATA%\KeyKey`.
 
 ### Reproducible 19-Artifact Permissive Corpus (`Tools/BuildDatabase.py`)
 Every lexicon build fetches and SHA-256-verifies **19 plain-text files across 7 strictly permissive upstream repositories** (with an air-gapped `--from-source-only` offline fallback built directly into `KeyKeyDbCooker.exe`):
@@ -295,7 +295,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.4.exe), portable ZIP & SHA256SUMS.txt
+# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.5.exe), portable ZIP & SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 
