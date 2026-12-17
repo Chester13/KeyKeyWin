@@ -5471,9 +5471,9 @@ impl EngineSession {
         }
         let ch = key_code as u8 as char;
 
-        // Physical Numpad (`MOD_NUMLOCK`): pass through when idle; discard buffered Bopomofo
-        // without beeping and commit the numpad character when composing (RPCService.cpp:689,
-        // OVIMTraditionalMandarin.cpp:277).
+        // Physical Numpad (`MOD_NUMLOCK`): pass through when idle (`RPCService.cpp:537-548, 584-595`,
+        // `OVIMTraditionalMandarin.cpp:184-188`); discard buffered Bopomofo without beeping and
+        // commit the numpad character when composing (`OVIMTraditionalMandarin.cpp:271, 286-293`).
         if numlock && !ctrl && !alt {
             if self.bpmf.is_empty() {
                 return false;
@@ -5796,9 +5796,9 @@ impl EngineSession {
         }
         let ch = key_code as u8 as char;
 
-        // Physical Numpad (`MOD_NUMLOCK`): pass through when idle (OVIMGeneric.cpp:430-431,
-        // RPCService.cpp:744); discard buffered radicals without beeping and commit the numpad
-        // character when composing with no candidate panel open (OVIMGeneric.cpp:440-474, 535-542).
+        // Physical Numpad (`MOD_NUMLOCK`): pass through when idle (`OVIMGeneric.cpp:372-380`,
+        // `RPCService.cpp:537-548, 584-595`); discard buffered radicals without beeping and commit
+        // the numpad character when composing with no candidate panel open (`OVIMGeneric.cpp:424, 477-485`).
         if numlock && !ctrl && !alt {
             if self.generic_keys.is_empty() {
                 return false;
@@ -9093,7 +9093,7 @@ go 哥
         let mut sess = EngineSession::new();
         sess.activate(&mut rt);
 
-        // 1. Idle top-row digits 0..9 pass through untouched (OVIMGeneric + RPCService.cpp:744).
+        // 1. Idle top-row digits 0..9 pass through untouched (OVIMGeneric.cpp:434-440, RPCService.cpp:584-595, BaseIME.cpp:397-426).
         for d in b'0'..=b'9' {
             assert!(!sess.test_ov_key(&mut rt, d as u32, 0));
             let st = sess.handle_ov_key(&mut rt, d as u32, 0, "");
@@ -9106,7 +9106,7 @@ go 哥
         assert!(!np_idle.handled && !np_idle.beep && np_idle.committed_text.is_empty());
 
         // 3. Buffered radical `a` (`日`) + top-row `3` (no candidate panel open):
-        //    strictly beeps, commits nothing, and preserves `日` (OVIMGeneric.cpp:502-507).
+        //    strictly beeps, commits nothing, and preserves `日` (OVIMGeneric.cpp:444-449).
         sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
         assert!(sess.test_ov_key(&mut rt, b'3' as u32, 0));
         let buf_digit = sess.handle_ov_key(&mut rt, b'3' as u32, 0, "");
@@ -9127,7 +9127,7 @@ go 哥
         assert!(!sess.is_candidate_visible());
 
         // 4. Buffered radical `a` (`日`) + physical Numpad `7` discards `日` without beeping and commits `7`
-        //    (OVIMGeneric.cpp:440-474, 535-542).
+        //    (RPCService.cpp:537-548, OVIMGeneric.cpp:424, 477-485).
         sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
         assert!(sess.test_ov_key(&mut rt, b'7' as u32, MOD_NUMLOCK));
         let buf_np = sess.handle_ov_key(&mut rt, b'7' as u32, MOD_NUMLOCK, "");
@@ -9136,7 +9136,7 @@ go 哥
         assert!(buf_np.composing_text.is_empty());
 
         // 5. Modal candidate panel (`hi` + Space -> `么`, `鬼`): top-row `2` and Numpad `2` both pick `鬼`
-        //    (OVKey.h:97-106 ignores NumLock when matching candidate selection keys).
+        //    (PVCandidate.h:227-238 and OVKey.h:93-102 ignore NumLock/DirectText when matching selection keys).
         for mods in [0u32, MOD_NUMLOCK] {
             sess.handle_ov_key(&mut rt, b'h' as u32, 0, "");
             sess.handle_ov_key(&mut rt, b'i' as u32, 0, "");
