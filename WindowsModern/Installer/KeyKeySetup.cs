@@ -36,15 +36,15 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.8.0")]
-[assembly: AssemblyFileVersion("1.0.8.0")]
-[assembly: AssemblyInformationalVersion("1.0.8-win11-2026")]
+[assembly: AssemblyVersion("1.0.9.0")]
+[assembly: AssemblyFileVersion("1.0.9.0")]
+[assembly: AssemblyInformationalVersion("1.0.9-win11-2026")]
 
 namespace KeyKeyInstaller
 {
     internal static class KeyKeySetupProgram
     {
-        public const string ReleaseVersion = "1.0.8";
+        public const string ReleaseVersion = "1.0.9";
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
 

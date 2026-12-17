@@ -2479,6 +2479,7 @@ impl EngineSession {
         let ctrl = (ov_modifiers & MOD_CTRL) != 0;
         let alt = (ov_modifiers & (MOD_ALT | MOD_OPT)) != 0;
         let shift = (ov_modifiers & MOD_SHIFT) != 0;
+        let numlock = (ov_modifiers & MOD_NUMLOCK) != 0;
 
         if ctrl && !alt && matches!(key_code, 48 | 49) {
             return rt.lexicon.has_unigrams("_punctuation_list")
@@ -2503,14 +2504,57 @@ impl EngineSession {
             return self.is_composing();
         }
         let ch = key_code as u8 as char;
-        if !alt {
-            if ctrl {
-                return self
-                    .resolve_smart_punctuation_key(rt, KeyboardLayout::Standard, ch, true, false)
-                    .is_some()
-                    || self.is_composing();
-            }
+        if numlock && !ctrl && !alt {
+            return !self.cantonese.is_empty();
+        }
+        if shift && !ctrl && !alt && ch.is_ascii_alphabetic() {
             return true;
+        }
+        if !ctrl && !alt && !shift && ch.is_ascii_lowercase() {
+            return true;
+        }
+        if !ctrl && !alt && !shift && ch == '\'' && !self.cantonese.is_empty() {
+            return true;
+        }
+        if !ctrl && !alt && !shift && ch.is_ascii_digit() {
+            let cfg = rt.smart_cantonese_config();
+            if cfg.allow_numeric_tone_input && self.cantonese.can_accept_tone_digit(ch) {
+                return true;
+            }
+            return !self.cantonese.is_empty();
+        }
+        if ctrl {
+            return self
+                .resolve_smart_punctuation_key(rt, KeyboardLayout::Standard, ch, true, alt)
+                .is_some()
+                || self.is_composing();
+        }
+        if !alt {
+            let has_fw_punct = matches!(
+                ch,
+                ',' | '.'
+                    | ';'
+                    | ':'
+                    | '?'
+                    | '!'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '<'
+                    | '>'
+                    | '\\'
+            );
+            if has_fw_punct
+                || self
+                    .resolve_smart_punctuation_key(rt, KeyboardLayout::Standard, ch, false, false)
+                    .is_some()
+            {
+                return true;
+            }
+            return !self.cantonese.is_empty();
         }
         self.is_composing()
     }
@@ -2551,7 +2595,7 @@ impl EngineSession {
         }
         let ch = key_code as u8 as char;
         if numlock && !ctrl && !alt {
-            return true;
+            return !self.bpmf.is_empty() || !self.smart.is_empty();
         }
         if !ctrl
             && !alt
@@ -2586,7 +2630,7 @@ impl EngineSession {
                 return true;
             }
             if self.bpmf.is_empty() {
-                return true;
+                return !self.smart.is_empty();
             }
         }
         self.is_composing()
@@ -2610,6 +2654,10 @@ impl EngineSession {
         if matches!(key_code, KEY_BACKSPACE | KEY_ESC | KEY_SPACE | KEY_RETURN) {
             return false;
         }
+        if ctrl && !alt && matches!(key_code, 48 | 49) {
+            return !rt.lexicon.find_unigrams("_punctuation_list").is_empty()
+                || !rt.lexicon.find_bpmf_chars("_punctuation_list").is_empty();
+        }
         if !(33..=126).contains(&key_code) {
             return false;
         }
@@ -2622,6 +2670,9 @@ impl EngineSession {
             {
                 return !rt.lexicon.find_unigrams(&punct_q).is_empty()
                     || !rt.lexicon.find_bpmf_chars(&punct_q).is_empty();
+            }
+            if shift && !ctrl && !alt && ch.is_ascii_alphabetic() {
+                return true;
             }
             return false;
         }
@@ -4722,8 +4773,12 @@ impl EngineSession {
         }
         let ch = key_code as u8 as char;
 
-        // Numpad passthrough
+        // Numpad passthrough (`MOD_NUMLOCK`): pass through when idle (`RPCService.cpp:584-595`),
+        // insert literal inline when composing.
         if numlock && !ctrl && !alt {
+            if self.cantonese.is_empty() {
+                return false;
+            }
             self.insert_or_commit_cantonese_literal(rt, None, ch.to_string(), ch.to_string(), false);
             return true;
         }
@@ -4784,33 +4839,37 @@ impl EngineSession {
                 self.state_changed = true;
                 return true;
             }
+            if self.cantonese.is_empty() {
+                return false;
+            }
             self.insert_or_commit_cantonese_literal(rt, None, ch.to_string(), ch.to_string(), false);
             return true;
         }
 
-        // Chinese punctuation: Ctrl+punctuation (`_ctrl_*`) first, then unshifted/shifted full-width punctuation.
-        if !alt {
-            if ctrl {
-                if let Some(punct_q) =
-                    self.resolve_smart_punctuation_key(rt, KeyboardLayout::Standard, ch, true, false)
-                {
-                    let fb = rt
-                        .lexicon
-                        .find_unigrams(&punct_q)
-                        .first()
-                        .map(|h| h.value.to_string())
-                        .unwrap_or_else(|| ch.to_string());
-                    self.insert_or_commit_cantonese_literal(
-                        rt,
-                        Some(punct_q),
-                        fb,
-                        ch.to_string(),
-                        true,
-                    );
-                    return true;
-                }
-                return self.is_composing();
+        // Chinese punctuation: Ctrl+punctuation (`_ctrl_*`) and Ctrl+Alt+punctuation (`_ctrl_opt_*`) first,
+        // then unshifted/shifted full-width punctuation.
+        if ctrl {
+            if let Some(punct_q) =
+                self.resolve_smart_punctuation_key(rt, KeyboardLayout::Standard, ch, true, alt)
+            {
+                let fb = rt
+                    .lexicon
+                    .find_unigrams(&punct_q)
+                    .first()
+                    .map(|h| h.value.to_string())
+                    .unwrap_or_else(|| ch.to_string());
+                self.insert_or_commit_cantonese_literal(
+                    rt,
+                    Some(punct_q),
+                    fb,
+                    ch.to_string(),
+                    true,
+                );
+                return true;
             }
+            return self.is_composing();
+        }
+        if !alt {
             let fw_punct: Option<(&str, &str)> = match ch {
                 ',' => Some(("，", "_punctuation_<")),
                 '.' => Some(("。", "_punctuation_>")),
@@ -4856,6 +4915,9 @@ impl EngineSession {
                     true,
                 );
                 return true;
+            }
+            if self.cantonese.is_empty() {
+                return false;
             }
             self.insert_or_commit_cantonese_literal(rt, None, ch.to_string(), ch.to_string(), false);
             return true;
@@ -5187,9 +5249,13 @@ impl EngineSession {
         }
         let ch = key_code as u8 as char;
 
-        // 2b. Numpad digits/operators (`MOD_NUMLOCK`) always pass through as literal ASCII
-        // even in Standard Bopomofo where top-row `0..9` are phonetic keys.
+        // 2b. Numpad digits/operators (`MOD_NUMLOCK`) pass through when idle (`RPCService.cpp:584-595`),
+        // and insert as literal ASCII inline when composing, even in Standard Bopomofo where top-row
+        // `0..9` are phonetic keys.
         if numlock && !ctrl && !alt {
+            if self.bpmf.is_empty() && self.smart.is_empty() {
+                return false;
+            }
             self.finalize_or_clear_pending_bpmf(rt);
             self.insert_or_commit_passthrough_char(rt, ch);
             return true;
@@ -5281,8 +5347,12 @@ impl EngineSession {
                 self.state_changed = true;
                 return true;
             }
-            // Pass unshifted non-Bopomofo digits/symbols (e.g. digits in Hsu / Pinyin) inline or directly.
+            // Pass unshifted non-Bopomofo digits/symbols (e.g. digits in Hsu / Pinyin) through when idle
+            // (`RPCService.cpp:584-595`), or inline when composing.
             if self.bpmf.is_empty() {
+                if self.smart.is_empty() {
+                    return false;
+                }
                 self.insert_or_commit_passthrough_char(rt, ch);
                 return true;
             }
@@ -5432,6 +5502,36 @@ impl EngineSession {
         let shift = (ov_modifiers & MOD_SHIFT) != 0;
         let numlock = (ov_modifiers & MOD_NUMLOCK) != 0;
 
+        // Ctrl+0 / Ctrl+1: open `_punctuation_list` when reading is empty (`OVIMTraditionalMandarin.cpp:175-177`),
+        // or beep and keep reading when composing (`OVIMTraditionalMandarin.cpp:191-197`).
+        if ctrl && !alt && matches!(key_code, 48 | 49) {
+            if !self.bpmf.is_empty() {
+                self.beep = true;
+                return true;
+            }
+            let mut items: Vec<String> = rt
+                .lexicon
+                .find_unigrams("_punctuation_list")
+                .into_iter()
+                .map(|h| h.value.to_string())
+                .collect();
+            if items.is_empty() {
+                items = rt.lexicon.find_bpmf_chars("_punctuation_list");
+            }
+            if items.len() == 1 {
+                self.finalize_commit(rt, &items[0]);
+                return true;
+            } else if !items.is_empty() {
+                self.candidates = CandidateState::Traditional(items);
+                self.cand_sel_keys = cfg.selection_keys;
+                self.cand_page = 0;
+                self.cand_highlight = 0;
+                self.state_changed = true;
+                return true;
+            }
+            return false;
+        }
+
         match key_code {
             KEY_BACKSPACE => {
                 if !self.bpmf.is_empty() {
@@ -5507,6 +5607,16 @@ impl EngineSession {
                     self.state_changed = true;
                     return true;
                 }
+            }
+            if shift && !ctrl && !alt && ch.is_ascii_alphabetic() {
+                self.bpmf.clear();
+                let out_ch = if ch.is_ascii_uppercase() {
+                    ch.to_ascii_lowercase()
+                } else {
+                    ch.to_ascii_uppercase()
+                };
+                self.finalize_commit(rt, &out_ch.to_string());
+                return true;
             }
             return !self.bpmf.is_empty();
         }
@@ -9416,6 +9526,179 @@ go 哥
                 }
             }
         }
+
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_universal_yahoo_keykey_passthrough_and_punct_parity_v109() {
+        let root = std::env::temp_dir().join(format!("kk_test_univ_v109_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        let mut unigrams: BTreeMap<String, Vec<(String, f32, f32)>> = BTreeMap::new();
+        let punct_list: Vec<(String, f32, f32)> = (0..216)
+            .map(|i| (format!("P{i}"), -1.0 - (i as f32) * 0.001, 0.0))
+            .collect();
+        unigrams.insert("_punctuation_list".to_string(), punct_list);
+        unigrams.insert("_ctrl_?".to_string(), vec![("？".to_string(), -1.0, 0.0)]);
+        unigrams.insert("_ctrl_opt_q".to_string(), vec![("┌".to_string(), -1.0, 0.0)]);
+        unigrams.insert("_ctrl_opt_f".to_string(), vec![("【".to_string(), -1.0, 0.0)]);
+        unigrams.insert("@C:sik".to_string(), vec![("食".to_string(), -1.0, 0.0)]);
+        unigrams.insert("@C:hoeng".to_string(), vec![("香".to_string(), -1.0, 0.0)]);
+        unigrams.insert("@C:gong".to_string(), vec![("港".to_string(), -1.0, 0.0)]);
+
+        let mut ni_buf = BopomofoReadingBuffer::new(KeyboardLayout::Standard);
+        for c in ['s', 'u', '3'] {
+            ni_buf.combine_key(c);
+        }
+        let ni_key = ni_buf.absolute_order_query_string();
+        let mut hao_buf = BopomofoReadingBuffer::new(KeyboardLayout::Standard);
+        for c in ['c', 'l', '3'] {
+            hao_buf.combine_key(c);
+        }
+        let hao_key = hao_buf.absolute_order_query_string();
+        unigrams.insert(ni_key.clone(), vec![("你".to_string(), -1.0, 0.0)]);
+        unigrams.insert(hao_key.clone(), vec![("好".to_string(), -1.0, 0.0)]);
+        unigrams.insert(format!("{ni_key}-{hao_key}"), vec![("你好".to_string(), -0.5, 0.0)]);
+
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.9-test".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. TraditionalMandarin: Ctrl+0/Ctrl+1 open 216-item _punctuation_list when idle,
+        //    beep & preserve reading when composing; Shift+A commits 'a' and clears reading when composing.
+        assert!(rt.set_primary_input_method("TraditionalMandarin"));
+        for kc in [b'0' as u32, b'1' as u32] {
+            assert!(sess.test_ov_key(&mut rt, kc, MOD_CTRL));
+            let st = sess.handle_ov_key(&mut rt, kc, MOD_CTRL, "");
+            assert!(st.handled && st.candidate_visible && st.all_candidates.len() == 216);
+            sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+        }
+        sess.handle_ov_key(&mut rt, b'1' as u32, 0, ""); // ㄅ
+        assert!(sess.test_ov_key(&mut rt, b'0' as u32, MOD_CTRL));
+        let tm_c0_buf = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_CTRL, "");
+        assert!(tm_c0_buf.handled && tm_c0_buf.beep && tm_c0_buf.composing_text == "ㄅ");
+        assert!(sess.test_ov_key(&mut rt, b'A' as u32, MOD_SHIFT));
+        let tm_sa_buf = sess.handle_ov_key(&mut rt, b'A' as u32, MOD_SHIFT, "");
+        assert!(tm_sa_buf.handled && !tm_sa_buf.beep && tm_sa_buf.committed_text == "a" && tm_sa_buf.composing_text.is_empty());
+        assert!(sess.test_ov_key(&mut rt, b'A' as u32, MOD_SHIFT));
+        let tm_sa_idle = sess.handle_ov_key(&mut rt, b'A' as u32, MOD_SHIFT, "");
+        assert!(tm_sa_idle.handled && tm_sa_idle.committed_text == "a");
+
+        // 2. SmartCantonese: Ctrl+Alt+q/f (_ctrl_opt_*) & idle Ctrl+?, idle Half-Width passthrough,
+        //    and mid-sentence inline insertion.
+        assert!(rt.set_primary_input_method("SmartCantonese"));
+        assert!(sess.test_ov_key(&mut rt, b'q' as u32, MOD_CTRL | MOD_ALT));
+        assert_eq!(sess.handle_ov_key(&mut rt, b'q' as u32, MOD_CTRL | MOD_ALT, "").committed_text, "┌");
+        assert!(sess.test_ov_key(&mut rt, b'f' as u32, MOD_CTRL | MOD_ALT));
+        assert_eq!(sess.handle_ov_key(&mut rt, b'f' as u32, MOD_CTRL | MOD_ALT, "").committed_text, "【");
+        assert!(sess.test_ov_key(&mut rt, b'?' as u32, MOD_CTRL | MOD_SHIFT));
+        assert_eq!(sess.handle_ov_key(&mut rt, b'?' as u32, MOD_CTRL | MOD_SHIFT, "").committed_text, "？");
+        for &(kc, mods) in &[
+            (b'7' as u32, MOD_NUMLOCK),
+            (b'-' as u32, MOD_NUMLOCK),
+            (b'2' as u32, 0),
+            (b'0' as u32, 0),
+            (b'/' as u32, 0),
+        ] {
+            assert!(!sess.test_ov_key(&mut rt, kc, mods), "SmartCantonese idle kc={kc} mods={mods:#x}");
+            let st = sess.handle_ov_key(&mut rt, kc, mods, "");
+            assert!(!st.handled && st.committed_text.is_empty());
+        }
+        // Mid-sentence Numpad + Ctrl+Alt+_ctrl_opt_*
+        for b in b"sik" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(sess.test_ov_key(&mut rt, b'7' as u32, MOD_NUMLOCK));
+        sess.handle_ov_key(&mut rt, b'7' as u32, MOD_NUMLOCK, "");
+        let sc_np_commit = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_eq!(sc_np_commit.committed_text, "食7");
+
+        for b in b"sik" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        sess.handle_ov_key(&mut rt, b'q' as u32, MOD_CTRL | MOD_ALT, "");
+        sess.handle_ov_key(&mut rt, b'f' as u32, MOD_CTRL | MOD_ALT, "");
+        let sc_opt_commit = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_eq!(sc_opt_commit.committed_text, "食┌【");
+
+        for b in b"heunggong" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        sess.handle_ov_key(&mut rt, b'/' as u32, 0, "");
+        sess.cancel_candidates(&mut rt);
+        for b in b"2026" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let sc_slash_commit = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_eq!(sc_slash_commit.committed_text, "香港/2026");
+
+        // 3. SmartMandarin (Standard): idle Numpad passthrough, mid-sentence Numpad inline
+        assert!(rt.set_primary_input_method("SmartMandarin"));
+        for kc in [b'7' as u32, b'-' as u32] {
+            assert!(!sess.test_ov_key(&mut rt, kc, MOD_NUMLOCK));
+            let st = sess.handle_ov_key(&mut rt, kc, MOD_NUMLOCK, "");
+            assert!(!st.handled && st.committed_text.is_empty());
+        }
+        for b in b"su3cl3" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        sess.handle_ov_key(&mut rt, b'7' as u32, MOD_NUMLOCK, "");
+        assert_eq!(sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "").committed_text, "你好7");
+
+        // 4. SmartMandarin (HanyuPinyin & Hsu): idle Numpad + unshifted digits '/' pass through,
+        //    mid-sentence digits insert inline ("你好2026").
+        for layout in ["HanyuPinyin", "Hsu"] {
+            fs::write(
+                user_dir.join("com.keykeywin.KeyKey.SmartMandarin.plist"),
+                format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>KeyboardLayout</key><string>{layout}</string></dict></plist>\n"),
+            )
+            .unwrap();
+            rt.check_and_reload_config_if_needed(true, false);
+            sess.clear();
+            for &(kc, mods) in &[
+                (b'7' as u32, MOD_NUMLOCK),
+                (b'-' as u32, MOD_NUMLOCK),
+                (b'2' as u32, 0),
+                (b'0' as u32, 0),
+                (b'/' as u32, 0),
+            ] {
+                assert!(!sess.test_ov_key(&mut rt, kc, mods), "SmartMandarin {layout} idle kc={kc} mods={mods:#x}");
+                let st = sess.handle_ov_key(&mut rt, kc, mods, "");
+                assert!(!st.handled && st.committed_text.is_empty());
+            }
+        }
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartMandarin.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>KeyboardLayout</key><string>HanyuPinyin</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        sess.clear();
+        for b in b"ni3hao32026" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert_eq!(sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "").committed_text, "你好2026");
 
         drop(rt);
         let _ = fs::remove_dir_all(&root);

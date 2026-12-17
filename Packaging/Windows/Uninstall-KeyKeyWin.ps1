@@ -1298,27 +1298,69 @@ public static extern bool MoveFileExDeleteOnReboot(string lpExistingFileName, Sy
     }
 }
 
+function Resolve-KeyKeyQuarantineBaseDir {
+    param(
+        [string]$TargetInstallDir = "",
+        [string]$ExplicitQuarantineRoot = "",
+        [string]$SystemTempDir = ""
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitQuarantineRoot)) {
+        return [System.IO.Path]::GetFullPath($ExplicitQuarantineRoot)
+    }
+    $sysTemp = if (-not [string]::IsNullOrWhiteSpace($SystemTempDir)) {
+        [System.IO.Path]::GetFullPath($SystemTempDir)
+    } else {
+        [System.IO.Path]::GetFullPath((Join-Path $env:SystemRoot "Temp"))
+    }
+    if ([string]::IsNullOrWhiteSpace($TargetInstallDir)) {
+        return $sysTemp
+    }
+    $fullInstall = [System.IO.Path]::GetFullPath($TargetInstallDir)
+    $installRoot = [System.IO.Path]::GetPathRoot($fullInstall)
+    $tempRoot = [System.IO.Path]::GetPathRoot($sysTemp)
+    if ([string]::IsNullOrWhiteSpace($installRoot) -or
+        [string]::Equals($installRoot, $tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        return $sysTemp
+    }
+    if ([KeyKeyWinNative.TsfHotSwapInterop]::IsFixedReadyNtfsRoot($installRoot)) {
+        return (Join-Path $installRoot "KeyKeyWin-PendingDelete")
+    }
+    return $sysTemp
+}
+
 function New-KeyKeyProtectedQuarantineDir {
     param(
         [Parameter(Mandatory = $true)]
         [string]$BaseDir,
         [bool]$ApplyAdminOnlyAcl = $true
     )
-    if (-not (Test-Path -LiteralPath $BaseDir)) {
-        New-Item -ItemType Directory -Path $BaseDir -Force | Out-Null
+    $fullBase = [System.IO.Path]::GetFullPath($BaseDir)
+    $baseLeaf = [System.IO.Path]::GetFileName($fullBase.TrimEnd('\', '/'))
+    $isDedicatedContainer = [string]::Equals($baseLeaf, "KeyKeyWin-PendingDelete", [StringComparison]::OrdinalIgnoreCase)
+
+    if ($ApplyAdminOnlyAcl -and $isDedicatedContainer) {
+        [KeyKeyWinNative.TsfHotSwapInterop]::EnsureTrustedDedicatedQuarantineContainer($fullBase)
+    } else {
+        if (Test-Path -LiteralPath $fullBase) {
+            $baseItem = Get-Item -LiteralPath $fullBase -Force -ErrorAction Stop
+            if (-not $baseItem.PSIsContainer) {
+                throw "Refusing quarantine base directory '$fullBase' because a non-directory entry exists there."
+            }
+            if (($baseItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Refusing quarantine base directory '$fullBase' because it is a reparse point."
+            }
+        } else {
+            [void][System.IO.Directory]::CreateDirectory($fullBase)
+            $baseItem = Get-Item -LiteralPath $fullBase -Force -ErrorAction Stop
+            if (($baseItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Refusing quarantine base directory '$fullBase' because it resolved to a reparse point."
+            }
+        }
     }
-    $qDir = Join-Path $BaseDir ("KeyKeyWin-PendingDelete-" + [Guid]::NewGuid().ToString("N"))
+
+    $qDir = Join-Path $fullBase ("KeyKeyWin-PendingDelete-" + [Guid]::NewGuid().ToString("N"))
     if ($ApplyAdminOnlyAcl) {
-        $sec = New-Object System.Security.AccessControl.DirectorySecurity
-        $sec.SetAccessRuleProtection($true, $false)
-        $admins = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
-        $system = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::LocalSystemSid, $null)
-        $inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
-        $prop = [System.Security.AccessControl.PropagationFlags]::None
-        $allow = [System.Security.AccessControl.AccessControlType]::Allow
-        $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($admins, [System.Security.AccessControl.FileSystemRights]::FullControl, $inherit, $prop, $allow)))
-        $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($system, [System.Security.AccessControl.FileSystemRights]::FullControl, $inherit, $prop, $allow)))
-        [void][System.IO.Directory]::CreateDirectory($qDir, $sec)
+        [KeyKeyWinNative.TsfHotSwapInterop]::CreateAdminOnlyDirectory($qDir)
     } else {
         [void][System.IO.Directory]::CreateDirectory($qDir)
     }
@@ -1328,35 +1370,10 @@ function New-KeyKeyProtectedQuarantineDir {
 function Clear-StaleKeyKeyPendingDeleteDirs {
     param(
         [string]$BaseDir = "",
-        [string]$ExcludeDir = ""
+        [string]$ExcludeDir = "",
+        [bool]$RequireAdminOwner = $true
     )
-    if ([string]::IsNullOrWhiteSpace($BaseDir)) {
-        $BaseDir = Join-Path $env:SystemRoot "Temp"
-    }
-    if (-not (Test-Path -LiteralPath $BaseDir)) {
-        return
-    }
-    $normExclude = if (-not [string]::IsNullOrWhiteSpace($ExcludeDir)) {
-        [System.IO.Path]::GetFullPath($ExcludeDir).TrimEnd('\', '/')
-    } else {
-        ""
-    }
-    Get-ChildItem -LiteralPath $BaseDir -Directory -Filter "KeyKeyWin-PendingDelete-*" -ErrorAction SilentlyContinue | ForEach-Object {
-        $candFull = [System.IO.Path]::GetFullPath($_.FullName).TrimEnd('\', '/')
-        if (-not [string]::IsNullOrWhiteSpace($normExclude) -and
-            [string]::Equals($candFull, $normExclude, [StringComparison]::OrdinalIgnoreCase)) {
-            return
-        }
-        $files = @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue)
-        foreach ($f in $files) {
-            try { [System.IO.File]::SetAttributes($f.FullName, [System.IO.FileAttributes]::Normal) } catch { }
-            Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
-        }
-        $remaining = @(Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue)
-        if ($remaining.Count -eq 0) {
-            Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-        }
-    }
+    [KeyKeyWinNative.TsfHotSwapInterop]::SweepStaleQuarantineDirectories($BaseDir, $ExcludeDir, $RequireAdminOwner)
 }
 
 function Remove-KeyKeyInstallTree {
@@ -1412,62 +1429,83 @@ function Remove-KeyKeyInstallTree {
 
     # Pass 2: quarantine still-mapped DLLs / running caller EXEs onto the same NTFS volume so
     # $TargetInstallDir (e.g. C:\Program Files\KeyKeyWin) can be deleted immediately without waiting for reboot.
-    $effectiveQBase = if (-not [string]::IsNullOrWhiteSpace($QuarantineBaseDir)) {
-        [System.IO.Path]::GetFullPath($QuarantineBaseDir)
-    } else {
-        Join-Path $env:SystemRoot "Temp"
-    }
+    $effectiveQBase = Resolve-KeyKeyQuarantineBaseDir -TargetInstallDir $fullInstall -ExplicitQuarantineRoot $QuarantineBaseDir
 
     $installRoot = [System.IO.Path]::GetPathRoot($fullInstall)
     $qBaseRoot = [System.IO.Path]::GetPathRoot($effectiveQBase)
     $sameVolume = (-not [string]::IsNullOrWhiteSpace($installRoot)) -and
                   [string]::Equals($installRoot, $qBaseRoot, [StringComparison]::OrdinalIgnoreCase)
+    $isDedicatedQBase = [string]::Equals(
+        [System.IO.Path]::GetFileName($effectiveQBase.TrimEnd('\', '/')),
+        "KeyKeyWin-PendingDelete",
+        [StringComparison]::OrdinalIgnoreCase)
 
     $quarantineDir = ""
     $quarantinedFiles = New-Object System.Collections.Generic.List[string]
     if ($sameVolume) {
         $lockedFiles = @(Get-ChildItem -LiteralPath $fullInstall -Recurse -File -Force -ErrorAction SilentlyContinue)
         if ($lockedFiles.Count -gt 0) {
-            $quarantineDir = New-KeyKeyProtectedQuarantineDir -BaseDir $effectiveQBase -ApplyAdminOnlyAcl $ApplyAdminAcl
-            $fileIdx = 0
-            foreach ($lf in $lockedFiles) {
-                if (-not (Test-Path -LiteralPath $lf.FullName)) { continue }
-                try { [System.IO.File]::SetAttributes($lf.FullName, [System.IO.FileAttributes]::Normal) } catch { }
-                $destName = "locked-" + $fileIdx.ToString([System.Globalization.CultureInfo]::InvariantCulture) + "-" + $lf.Name + ".pending"
-                $destPath = Join-Path $quarantineDir $destName
-                if ([KeyKeyWinNative.PendingFileOps]::MoveFileExRename($lf.FullName, $destPath, 0x1)) {
-                    $quarantinedFiles.Add($destPath)
-                    $fileIdx++
-                }
-            }
-            if ($quarantinedFiles.Count -eq 0) {
-                Remove-Item -LiteralPath $quarantineDir -Force -ErrorAction SilentlyContinue
+            try {
+                $quarantineDir = New-KeyKeyProtectedQuarantineDir -BaseDir $effectiveQBase -ApplyAdminOnlyAcl $ApplyAdminAcl
+            } catch {
+                Write-Warning "[Uninstall-KeyKeyWin] Could not create quarantine directory under '$effectiveQBase' ($($_.Exception.Message)); falling back to in-place reboot deletion."
                 $quarantineDir = ""
-            } else {
-                # Now that mapped binaries have been moved out of $fullInstall, sweep empty subfolders and root.
-                $emptyDirs = @(Get-ChildItem -LiteralPath $fullInstall -Recurse -Force -ErrorAction SilentlyContinue |
-                    Sort-Object { $_.FullName.Length } -Descending)
-                foreach ($ed in $emptyDirs) {
-                    if (Test-Path -LiteralPath $ed.FullName) {
-                        Remove-Item -LiteralPath $ed.FullName -Force -Recurse -ErrorAction SilentlyContinue
+            }
+            if (-not [string]::IsNullOrWhiteSpace($quarantineDir)) {
+                $fileIdx = 0
+                foreach ($lf in $lockedFiles) {
+                    if (-not (Test-Path -LiteralPath $lf.FullName)) { continue }
+                    try { [System.IO.File]::SetAttributes($lf.FullName, [System.IO.FileAttributes]::Normal) } catch { }
+                    $destName = "locked-" + $fileIdx.ToString([System.Globalization.CultureInfo]::InvariantCulture) + "-" + $lf.Name + ".pending"
+                    $destPath = Join-Path $quarantineDir $destName
+                    if ([KeyKeyWinNative.PendingFileOps]::MoveFileExRename($lf.FullName, $destPath, 0x1)) {
+                        $quarantinedFiles.Add($destPath)
+                        $fileIdx++
                     }
                 }
-                if (Test-Path -LiteralPath $fullInstall) {
-                    Remove-Item -LiteralPath $fullInstall -Force -Recurse -ErrorAction SilentlyContinue
-                }
+                if ($quarantinedFiles.Count -eq 0) {
+                    try {
+                        if ([System.IO.Directory]::Exists($quarantineDir) -and
+                            [System.IO.Directory]::GetFileSystemEntries($quarantineDir).Length -eq 0) {
+                            [System.IO.Directory]::Delete($quarantineDir, $false)
+                        }
+                    } catch { }
+                    $quarantineDir = ""
+                    try {
+                        if ($isDedicatedQBase -and [System.IO.Directory]::Exists($effectiveQBase) -and
+                            [System.IO.Directory]::GetFileSystemEntries($effectiveQBase).Length -eq 0) {
+                            [System.IO.Directory]::Delete($effectiveQBase, $false)
+                        }
+                    } catch { }
+                } else {
+                    # Now that mapped binaries have been moved out of $fullInstall, sweep empty subfolders and root.
+                    $emptyDirs = @(Get-ChildItem -LiteralPath $fullInstall -Recurse -Force -ErrorAction SilentlyContinue |
+                        Sort-Object { $_.FullName.Length } -Descending)
+                    foreach ($ed in $emptyDirs) {
+                        if (Test-Path -LiteralPath $ed.FullName) {
+                            Remove-Item -LiteralPath $ed.FullName -Force -Recurse -ErrorAction SilentlyContinue
+                        }
+                    }
+                    if (Test-Path -LiteralPath $fullInstall) {
+                        Remove-Item -LiteralPath $fullInstall -Force -Recurse -ErrorAction SilentlyContinue
+                    }
 
-                $result.QuarantineDir = $quarantineDir
-                if (-not $SkipRebootScheduleForTest) {
-                    # Schedule FIFO child-first, parent-dir-last reboot removal using true C NULL (IntPtr.Zero).
-                    $qTargets = @($quarantinedFiles.ToArray()) + @($quarantineDir)
-                    foreach ($qt in $qTargets) {
-                        if (Test-Path -LiteralPath $qt) {
-                            if ([KeyKeyWinNative.PendingFileOps]::MoveFileExDeleteOnReboot($qt, [System.IntPtr]::Zero, 0x4)) {
-                                $result.RebootScheduledCount++
-                            } else {
-                                $qErr = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
-                                if ((Test-Path -LiteralPath $qt) -and ($qErr -ne 2)) {
-                                    Write-Warning "[Uninstall-KeyKeyWin] Could not schedule reboot removal for quarantined item '$qt' (Win32 error $qErr); temporary file remains under '$quarantineDir'."
+                    $result.QuarantineDir = $quarantineDir
+                    if (-not $SkipRebootScheduleForTest) {
+                        # Schedule FIFO child-first, parent-dir-last reboot removal using true C NULL (IntPtr.Zero).
+                        $qTargets = @($quarantinedFiles.ToArray()) + @($quarantineDir)
+                        if ($isDedicatedQBase) {
+                            $qTargets += @($effectiveQBase)
+                        }
+                        foreach ($qt in $qTargets) {
+                            if (Test-Path -LiteralPath $qt) {
+                                if ([KeyKeyWinNative.PendingFileOps]::MoveFileExDeleteOnReboot($qt, [System.IntPtr]::Zero, 0x4)) {
+                                    $result.RebootScheduledCount++
+                                } else {
+                                    $qErr = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                                    if ((Test-Path -LiteralPath $qt) -and ($qErr -ne 2)) {
+                                        Write-Warning "[Uninstall-KeyKeyWin] Could not schedule reboot removal for quarantined item '$qt' (Win32 error $qErr); temporary file remains under '$quarantineDir'."
+                                    }
                                 }
                             }
                         }
@@ -1517,12 +1555,12 @@ function Remove-KeyKeyInstallTree {
 # Ensure our own shell working directory does not hold a handle on $InstallDir during removal.
 Set-Location $env:SystemRoot
 
-$effectiveQuarantineRoot = if (-not [string]::IsNullOrWhiteSpace($QuarantineRoot)) {
-    $QuarantineRoot
-} else {
-    Join-Path $env:SystemRoot "Temp"
+$sysTempRoot = Join-Path $env:SystemRoot "Temp"
+$effectiveQuarantineRoot = Resolve-KeyKeyQuarantineBaseDir -TargetInstallDir $InstallDir -ExplicitQuarantineRoot $QuarantineRoot
+Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $sysTempRoot
+if (-not [string]::Equals($effectiveQuarantineRoot, $sysTempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $effectiveQuarantineRoot
 }
-Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $effectiveQuarantineRoot
 
 $treeResult = Remove-KeyKeyInstallTree `
     -TargetInstallDir $InstallDir `

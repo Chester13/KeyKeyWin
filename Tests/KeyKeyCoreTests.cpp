@@ -3544,6 +3544,76 @@ int main(int argc, char* argv[]) {
         Expect(bufNp7.handled && !bufNp7.beep && bufNp7.committedText == L"7" && bufNp7.composingText.empty(),
                "Section 30: CJ3 buffered 'a' + VK_NUMPAD7 discards 日 without beep and commits 7");
 
+        // Universal v1.0.9 parity: idle Ctrl+Shift+/ (Ctrl+?) emits ？ across all 4 IM families,
+        // while unshifted Ctrl+/ passes through (handled=false in testOnly and handle).
+        BYTE ctrlShift[256] = {};
+        ctrlShift[VK_CONTROL] = 0x80;
+        ctrlShift[VK_SHIFT] = 0x80;
+        BYTE shiftOnly[256] = {};
+        shiftOnly[VK_SHIFT] = 0x80;
+        for (const std::string& im : {"SmartMandarin", "TraditionalMandarin", "SmartCantonese", "Generic-cj-cin"}) {
+            Expect(cj3Rt.setPrimaryInputMethod(im), "Section 30: Switch to " + im + " for Ctrl+? / Ctrl+/ check");
+            cj3Sess->clearComposition();
+            KeyKeyStepResult qTest = cj3Sess->handleVirtualKey(VK_OEM_2, 0, ctrlShift, false, true);
+            KeyKeyStepResult qAct = cj3Sess->handleVirtualKey(VK_OEM_2, 0, ctrlShift, false, false);
+            std::wstring qOut = qAct.committedText;
+            if (im == "SmartMandarin" && qOut.empty()) {
+                qOut = qAct.composingText;
+                KeyKeyStepResult qRet = cj3Sess->handleVirtualKey(VK_RETURN, 0, plain, false, false);
+                Expect(qRet.committedText == L"\uFF1F", "Section 30: SmartMandarin Ctrl+? commits ？ on Return");
+            }
+            Expect(qTest.handled && qAct.handled && qOut == L"\uFF1F",
+                   "Section 30: " + im + " idle Ctrl+? claims testOnly and produces ？");
+            Expect(!cj3Sess->handleVirtualKey(VK_OEM_2, 0, ctrl, false, true).handled &&
+                   !cj3Sess->handleVirtualKey(VK_OEM_2, 0, ctrl, false, false).handled,
+                   "Section 30: " + im + " idle Ctrl+/ passes through in testOnly and handle");
+        }
+
+        // TraditionalMandarin: idle Ctrl+0 opens _punctuation_list (>= 200 items) and Shift+A commits L"a"
+        Expect(cj3Rt.setPrimaryInputMethod("TraditionalMandarin"), "Section 30: Switch to TraditionalMandarin");
+        cj3Sess->clearComposition();
+        Expect(cj3Sess->handleVirtualKey('0', 0, ctrl, false, true).handled,
+               "Section 30: TraditionalMandarin idle Ctrl+0 claims testOnly=true");
+        KeyKeyStepResult tmPunct = cj3Sess->handleVirtualKey('0', 0, ctrl, false, false);
+        Expect(tmPunct.handled && tmPunct.candidateVisible && tmPunct.allCandidates.size() >= 200,
+               "Section 30: TraditionalMandarin idle Ctrl+0 opens _punctuation_list (>= 200 candidates)");
+        cj3Sess->handleVirtualKey(VK_ESCAPE, 0, plain, false, false);
+        Expect(cj3Sess->handleVirtualKey('A', 0, shiftOnly, false, true).handled,
+               "Section 30: TraditionalMandarin idle Shift+A claims testOnly=true");
+        KeyKeyStepResult tmShiftA = cj3Sess->handleVirtualKey('A', 0, shiftOnly, false, false);
+        Expect(tmShiftA.handled && tmShiftA.committedText == L"a",
+               "Section 30: TraditionalMandarin idle Shift+A commits lowercase 'a'");
+
+        // SmartCantonese & SmartMandarin (HanyuPinyin): idle Half-Width '2' and VK_NUMPAD7 pass through,
+        // while Chinese Full-Width mode claims testOnly and commits ２ and ７.
+        {
+            std::ofstream smPl(cj3User / "com.keykeywin.KeyKey.SmartMandarin.plist", std::ios::binary);
+            smPl << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                 << "<plist version=\"1.0\"><dict><key>KeyboardLayout</key><string>HanyuPinyin</string></dict></plist>\n";
+        }
+        cj3Rt.checkAndReloadConfigIfNeeded(true);
+        for (const std::string& im : {"SmartCantonese", "SmartMandarin"}) {
+            Expect(cj3Rt.setPrimaryInputMethod(im), "Section 30: Switch to " + im + " for idle Half/Full-Width check");
+            cj3Sess->clearComposition();
+            cj3Sess->setFullWidthMode(false);
+            Expect(!cj3Sess->handleVirtualKey('2', 0, plain, false, true).handled &&
+                   !cj3Sess->handleVirtualKey('2', 0, plain, false, false).handled &&
+                   !cj3Sess->handleVirtualKey(VK_NUMPAD7, 0, plain, false, true).handled &&
+                   !cj3Sess->handleVirtualKey(VK_NUMPAD7, 0, plain, false, false).handled,
+                   "Section 30: " + im + " idle Half-Width '2' and VK_NUMPAD7 pass through");
+            cj3Sess->setFullWidthMode(true);
+            Expect(cj3Sess->handleVirtualKey('2', 0, plain, false, true).handled,
+                   "Section 30: " + im + " idle Full-Width '2' claims testOnly=true");
+            KeyKeyStepResult fw2 = cj3Sess->handleVirtualKey('2', 0, plain, false, false);
+            Expect(cj3Sess->handleVirtualKey(VK_NUMPAD7, 0, plain, false, true).handled,
+                   "Section 30: " + im + " idle Full-Width VK_NUMPAD7 claims testOnly=true");
+            KeyKeyStepResult fw7 = cj3Sess->handleVirtualKey(VK_NUMPAD7, 0, plain, false, false);
+            Expect(fw2.handled && fw2.committedText == L"\uFF12" &&
+                   fw7.handled && fw7.committedText == L"\uFF17",
+                   "Section 30: " + im + " idle Full-Width '2' and VK_NUMPAD7 commit ２ and ７");
+            cj3Sess->setFullWidthMode(false);
+        }
+
         cj3Sess->deactivate();
     }
 

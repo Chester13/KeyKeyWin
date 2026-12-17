@@ -29,9 +29,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("KeyKeyWin")]
 [assembly: AssemblyProduct("KeyKey for Windows 11")]
 [assembly: AssemblyCopyright("KeyKeyWin created by Keith Li. MIT License.")]
-[assembly: AssemblyVersion("1.0.8.0")]
-[assembly: AssemblyFileVersion("1.0.8.0")]
-[assembly: AssemblyInformationalVersion("1.0.8-win11-2026")]
+[assembly: AssemblyVersion("1.0.9.0")]
+[assembly: AssemblyFileVersion("1.0.9.0")]
+[assembly: AssemblyInformationalVersion("1.0.9-win11-2026")]
 
 namespace KeyKeyInstaller
 {
@@ -619,8 +619,11 @@ namespace KeyKeyInstaller
                     "  }" +
                     "  if($qr -and [IO.Directory]::Exists($qr)){" +
                     "    try{" +
-                    "      foreach($f in [IO.Directory]::GetFiles($qr,'*',[IO.SearchOption]::AllDirectories)){try{[IO.File]::SetAttributes($f,[IO.FileAttributes]::Normal)}catch{}; try{[IO.File]::Delete($f)}catch{}}" +
-                    "      if([IO.Directory]::GetFileSystemEntries($qr).Length -eq 0){[IO.Directory]::Delete($qr,$false)}" +
+                    "      if((([IO.File]::GetAttributes($qr) -band [IO.FileAttributes]::ReparsePoint) -eq 0)){" +
+                    "        foreach($f in [IO.Directory]::GetFiles($qr,'*',[IO.SearchOption]::TopDirectoryOnly)){if((([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReparsePoint) -eq 0)){try{[IO.File]::SetAttributes($f,[IO.FileAttributes]::Normal)}catch{}; try{[IO.File]::Delete($f)}catch{}}}" +
+                    "        if([IO.Directory]::GetFileSystemEntries($qr).Length -eq 0){[IO.Directory]::Delete($qr,$false)}" +
+                    "      }" +
+                    "      if(-not [IO.Directory]::Exists($qr)){$qp=[IO.Path]::GetDirectoryName($qr.TrimEnd('\\','/')); if($qp -and [IO.Directory]::Exists($qp) -and (([IO.File]::GetAttributes($qp) -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and [string]::Equals([IO.Path]::GetFileName($qp.TrimEnd('\\','/')),'KeyKeyWin-PendingDelete',[StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::GetFileSystemEntries($qp).Length -eq 0){try{[IO.Directory]::Delete($qp,$false)}catch{}}}" +
                     "    }catch{}" +
                     "  }" +
                     "  if($s -and [IO.Directory]::Exists($s)){" +
@@ -830,7 +833,8 @@ namespace KeyKeyInstaller
                 string testStageDir = Path.Combine(isolatedDir, "KeyKeyWin-Uninst-selftest");
                 string testQuietInstall = Path.Combine(isolatedDir, "Quiet & Install Sim");
                 string testQuietExe = Path.Combine(testQuietInstall, "KeyKeyUninstall.exe");
-                string testQuarantineDir = Path.Combine(isolatedDir, "KeyKeyWin-PendingDelete-selftest");
+                string testQuarantineOuter = Path.Combine(isolatedDir, "KeyKeyWin-PendingDelete");
+                string testQuarantineDir = Path.Combine(testQuarantineOuter, "KeyKeyWin-PendingDelete-selftest");
                 Directory.CreateDirectory(testStageDir);
                 Directory.CreateDirectory(testQuietInstall);
                 Directory.CreateDirectory(testQuarantineDir);
@@ -842,12 +846,12 @@ namespace KeyKeyInstaller
                     throw new Exception("ComputeFileSha256Hex returned empty for testQuietExe.");
                 ScheduleSelfCleanup(testStageDir, testQuietExe, testQuietInstall, exeHash, testQuarantineDir);
                 var cleanupSw = Stopwatch.StartNew();
-                while (cleanupSw.ElapsedMilliseconds < 25000 && (Directory.Exists(testStageDir) || Directory.Exists(testQuietInstall) || Directory.Exists(testQuarantineDir)))
+                while (cleanupSw.ElapsedMilliseconds < 25000 && (Directory.Exists(testStageDir) || Directory.Exists(testQuietInstall) || Directory.Exists(testQuarantineDir) || Directory.Exists(testQuarantineOuter)))
                 {
                     Thread.Sleep(150);
                 }
-                if (Directory.Exists(testStageDir) || Directory.Exists(testQuietInstall) || Directory.Exists(testQuarantineDir))
-                    throw new Exception("ScheduleSelfCleanup did not remove testStageDir, '&'-containing empty testQuietInstall, and unlocked testQuarantineDir within 25s (stageExists=" + Directory.Exists(testStageDir) + ", quietInstallExists=" + Directory.Exists(testQuietInstall) + ", quietExeExists=" + File.Exists(testQuietExe) + ", quarantineExists=" + Directory.Exists(testQuarantineDir) + ").");
+                if (Directory.Exists(testStageDir) || Directory.Exists(testQuietInstall) || Directory.Exists(testQuarantineDir) || Directory.Exists(testQuarantineOuter))
+                    throw new Exception("ScheduleSelfCleanup did not remove testStageDir, '&'-containing empty testQuietInstall, unlocked testQuarantineDir, and empty outer KeyKeyWin-PendingDelete within 25s (stageExists=" + Directory.Exists(testStageDir) + ", quietInstallExists=" + Directory.Exists(testQuietInstall) + ", quietExeExists=" + File.Exists(testQuietExe) + ", quarantineExists=" + Directory.Exists(testQuarantineDir) + ", quarantineOuterExists=" + Directory.Exists(testQuarantineOuter) + ").");
 
                 // Verify SHA-256 identity guard refuses to delete a newly reinstalled replacement KeyKeyUninstall.exe.
                 string testStageDir2 = Path.Combine(isolatedDir, "KeyKeyWin-Uninst-reinstallguard");
@@ -886,6 +890,20 @@ namespace KeyKeyInstaller
                 catch (IOException) { rejectedDup = true; }
                 if (!rejectedDup)
                     throw new Exception("TsfHotSwapInterop.CreateNewDirectoryWithSecurity accepted an already-existing directory.");
+
+                string inhDir = Path.Combine(isolatedDir, "InheritedAclDir");
+                Directory.CreateDirectory(inhDir);
+                string inhReason;
+                if (TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(inhDir, out inhReason))
+                    throw new Exception("TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected accepted a directory with inherited ACL.");
+                if (IsAdministrator())
+                {
+                    string strictDir = Path.Combine(isolatedDir, "StrictAdminDir");
+                    TsfHotSwapInterop.CreateAdminOnlyDirectory(strictDir);
+                    string strictReason;
+                    if (!TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected(strictDir, out strictReason))
+                        throw new Exception("TsfHotSwapInterop.IsStrictlyAdminAndSystemOwnedAndProtected rejected CreateAdminOnlyDirectory: " + strictReason);
+                }
 
                 EventWaitHandleSecurity evSec = TsfHotSwapInterop.BuildCrossSessionEvictEventSecurity();
                 var authUsersSid = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
@@ -934,6 +952,14 @@ namespace KeyKeyInstaller
                 }
                 if (string.IsNullOrEmpty(installPs1) || string.IsNullOrEmpty(uninstallPs1))
                     throw new Exception("Could not locate Install-KeyKeyWin.ps1 and Uninstall-KeyKeyWin.ps1 for uninstaller symmetry self-test.");
+                string interopCs = Path.Combine(Path.GetDirectoryName(uninstallPs1), "TsfHotSwapInterop.cs");
+                if (!File.Exists(interopCs))
+                {
+                    string repoInterop = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(uninstallPs1), "..", "..", "WindowsModern", "Installer", "TsfHotSwapInterop.cs"));
+                    if (File.Exists(repoInterop)) interopCs = repoInterop;
+                }
+                if (!File.Exists(interopCs))
+                    throw new Exception("Could not locate TsfHotSwapInterop.cs for uninstaller symmetry self-test.");
 
                 string psHarnessPath = Path.Combine(isolatedDir, "verify_uninstaller_symmetry.ps1");
                 string helperDllPath = Path.Combine(selfDir, "KeyKeyPhraseHelper.dll");
@@ -941,8 +967,9 @@ namespace KeyKeyInstaller
                     throw new Exception("KeyKeyPhraseHelper.dll not found next to KeyKeyUninstall.exe for locked-DLL uninstall regression test: " + helperDllPath);
                 string regTestKeyName = "Software\\KeyKeyWin_UninstSelfTest_" + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
                 string psHarness =
-                    "param([string]$InstallPs1, [string]$UninstallPs1, [string]$IsoDir, [string]$RegSubKey, [string]$HelperDll)\r\n" +
+                    "param([string]$InstallPs1, [string]$UninstallPs1, [string]$InteropCs, [string]$IsoDir, [string]$RegSubKey, [string]$HelperDll)\r\n" +
                     "$ErrorActionPreference = 'Stop'\r\n" +
+                    "if (-not ('KeyKeyWinNative.TsfHotSwapInterop' -as [type])) { Add-Type -Path $InteropCs }\r\n" +
                     "Add-Type -Namespace 'KKSecTest' -Name 'SddlProbe' -MemberDefinition @\"\r\n" +
                     "[System.Runtime.InteropServices.DllImport(\"advapi32.dll\", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]\r\n" +
                     "public static extern uint GetNamedSecurityInfoW(string name, int objType, uint secInfo, System.IntPtr owner, System.IntPtr grp, System.IntPtr dacl, System.IntPtr sacl, out System.IntPtr sd);\r\n" +
@@ -973,7 +1000,7 @@ namespace KeyKeyInstaller
                     "  return [scriptblock]::Create(($defs | ForEach-Object { $_.Extent.Text }) -join \"`n\")\r\n" +
                     "}\r\n" +
                     ". (Import-AstFuncs $InstallPs1 @('Initialize-KeyKeyUserDataPermissions','Register-KeyKeyCinAssociation','Register-KeyKeyUiHostAutorun'))\r\n" +
-                    ". (Import-AstFuncs $UninstallPs1 @('Get-KeyKeyOwnedUserProfileLangSubKeys','Reset-KeyKeyUserDataPermissions','Restore-KeyKeyCinAssociation','Clear-UserExplorerCinCache','Remove-KeyKeyUiHostAutorun','Repair-KeyKeyUserHiveLanguageState','Initialize-KeyKeyPendingFileOps','New-KeyKeyProtectedQuarantineDir','Clear-StaleKeyKeyPendingDeleteDirs','Remove-KeyKeyInstallTree'))\r\n" +
+                    ". (Import-AstFuncs $UninstallPs1 @('Get-KeyKeyOwnedUserProfileLangSubKeys','Reset-KeyKeyUserDataPermissions','Restore-KeyKeyCinAssociation','Clear-UserExplorerCinCache','Remove-KeyKeyUiHostAutorun','Repair-KeyKeyUserHiveLanguageState','Initialize-KeyKeyPendingFileOps','Resolve-KeyKeyQuarantineBaseDir','New-KeyKeyProtectedQuarantineDir','Clear-StaleKeyKeyPendingDeleteDirs','Remove-KeyKeyInstallTree'))\r\n" +
                     "\r\n" +
                     "# 1. Locale-independent SDDL Install -> Uninstall (Preserve) -> Reinstall round-trip\r\n" +
                     "# Use %TEMP% (where the user holds Full Control / WRITE_OWNER, matching %APPDATA%\\KeyKey) so non-elevated CTest on D:\\ can set Low-IL.\r\n" +
@@ -1312,8 +1339,102 @@ namespace KeyKeyInstaller
                     "  if ($qFiles.Count -ne 2) { throw ('Expected 2 quarantined locked binaries (DLL + EXE), got ' + $qFiles.Count) }\r\n" +
                     "  [void][KKSecTest.SddlProbe]::FreeLibrary($hMod); $hMod = [System.IntPtr]::Zero\r\n" +
                     "  Stop-Process -Id $waitProc.Id -Force -ErrorAction SilentlyContinue; $waitProc.WaitForExit(); $waitProc = $null\r\n" +
-                    "  Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $simQBase\r\n" +
+                    "  Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $simQBase -RequireAdminOwner:$false\r\n" +
                     "  if (Test-Path -LiteralPath $treeRes.QuarantineDir) { throw 'Clear-StaleKeyKeyPendingDeleteDirs failed to remove unlocked quarantine dir' }\r\n" +
+                    "\r\n" +
+                    "  # 6b. Cross-drive quarantine root resolution, dedicated outer container cleanup & failure fallback\r\n" +
+                    "  $qSame = Resolve-KeyKeyQuarantineBaseDir -TargetInstallDir 'C:\\Program Files\\KeyKeyWin' -SystemTempDir 'C:\\Windows\\Temp'\r\n" +
+                    "  if ($qSame -ine 'C:\\Windows\\Temp') { throw \"Expected same-volume quarantine 'C:\\Windows\\Temp', got '$qSame'\" }\r\n" +
+                    "  $qCross = Resolve-KeyKeyQuarantineBaseDir -TargetInstallDir 'C:\\Apps\\KeyKeyWin' -SystemTempDir 'Z:\\Windows\\Temp'\r\n" +
+                    "  if ($qCross -ine 'C:\\KeyKeyWin-PendingDelete') { throw \"Expected cross-volume quarantine 'C:\\KeyKeyWin-PendingDelete', got '$qCross'\" }\r\n" +
+                    "  $qExpl = Resolve-KeyKeyQuarantineBaseDir -TargetInstallDir 'C:\\Apps\\KeyKeyWin' -ExplicitQuarantineRoot 'E:\\CustomQ' -SystemTempDir 'Z:\\Windows\\Temp'\r\n" +
+                    "  if ($qExpl -ine 'E:\\CustomQ') { throw \"Expected explicit quarantine 'E:\\CustomQ', got '$qExpl'\" }\r\n" +
+                    "  $qUnc = Resolve-KeyKeyQuarantineBaseDir -TargetInstallDir '\\\\server\\share\\KeyKeyWin' -SystemTempDir 'C:\\Windows\\Temp'\r\n" +
+                    "  if ($qUnc -ine 'C:\\Windows\\Temp') { throw \"Expected UNC fallback quarantine 'C:\\Windows\\Temp', got '$qUnc'\" }\r\n" +
+                    "  $simDedBase = Join-Path $lockBase 'KeyKeyWin-PendingDelete'\r\n" +
+                    "  $simDedChild = New-KeyKeyProtectedQuarantineDir -BaseDir $simDedBase -ApplyAdminOnlyAcl:$false\r\n" +
+                    "  if (-not (Test-Path -LiteralPath $simDedChild)) { throw 'New-KeyKeyProtectedQuarantineDir did not create dedicated child dir' }\r\n" +
+                    "  Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $simDedBase -RequireAdminOwner:$false\r\n" +
+                    "  if ((Test-Path -LiteralPath $simDedChild) -or (Test-Path -LiteralPath $simDedBase)) { throw 'Clear-StaleKeyKeyPendingDeleteDirs failed to remove empty outer KeyKeyWin-PendingDelete container' }\r\n" +
+                    "\r\n" +
+                    "  # 6c. Child directory junction skip (CWE-59) & untrusted pre-created owner rejection (CWE-282)\r\n" +
+                    "  $victimDir = Join-Path $lockBase 'JunctionVictim'\r\n" +
+                    "  New-Item -ItemType Directory -Path $victimDir -Force | Out-Null\r\n" +
+                    "  $victimFile = Join-Path $victimDir 'keep.txt'\r\n" +
+                    "  [IO.File]::WriteAllText($victimFile, 'secret')\r\n" +
+                    "  $juncOuter = Join-Path $lockBase 'KeyKeyWin-PendingDelete'\r\n" +
+                    "  New-Item -ItemType Directory -Path $juncOuter -Force | Out-Null\r\n" +
+                    "  $juncChild = Join-Path $juncOuter 'KeyKeyWin-PendingDelete-junc'\r\n" +
+                    "  try {\r\n" +
+                    "    $mkProc = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/d /c mklink /J \"' + $juncChild + '\" \"' + $victimDir + '\" >nul') -Wait -PassThru -NoNewWindow\r\n" +
+                    "    if ($mkProc.ExitCode -ne 0 -or (([IO.File]::GetAttributes($juncChild) -band [IO.FileAttributes]::ReparsePoint) -eq 0)) {\r\n" +
+                    "      throw ('Failed to create test directory junction via mklink /J (exit=' + $mkProc.ExitCode + ')')\r\n" +
+                    "    }\r\n" +
+                    "    Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $juncOuter -RequireAdminOwner:$false\r\n" +
+                    "    if (-not (Test-Path -LiteralPath $victimFile)) { throw 'Clear-StaleKeyKeyPendingDeleteDirs traversed child junction and deleted victim file!' }\r\n" +
+                    "    if (-not (Test-Path -LiteralPath $juncChild)) { throw 'Clear-StaleKeyKeyPendingDeleteDirs did not skip child directory junction' }\r\n" +
+                    "  } finally {\r\n" +
+                    "    if ([IO.Directory]::Exists($juncChild)) { try { [IO.Directory]::Delete($juncChild, $false) } catch { } }\r\n" +
+                    "    if ([IO.Directory]::Exists($juncOuter)) { try { [IO.Directory]::Delete($juncOuter, $false) } catch { } }\r\n" +
+                    "  }\r\n" +
+                    "  if (-not $isElev) {\r\n" +
+                    "    $untrustedOuter = Join-Path $lockBase 'KeyKeyWin-PendingDelete'\r\n" +
+                    "    New-Item -ItemType Directory -Path $untrustedOuter -Force | Out-Null\r\n" +
+                    "    $ownerRejected = $false\r\n" +
+                    "    try {\r\n" +
+                    "      [void](New-KeyKeyProtectedQuarantineDir -BaseDir $untrustedOuter -ApplyAdminOnlyAcl:$true)\r\n" +
+                    "    } catch {\r\n" +
+                    "      if (($_.Exception -is [System.UnauthorizedAccessException]) -or ($_.Exception.InnerException -is [System.UnauthorizedAccessException])) {\r\n" +
+                    "        $ownerRejected = $true\r\n" +
+                    "      } else {\r\n" +
+                    "        throw\r\n" +
+                    "      }\r\n" +
+                    "    } finally {\r\n" +
+                    "      if ([IO.Directory]::Exists($untrustedOuter)) { try { [IO.Directory]::Delete($untrustedOuter, $false) } catch { } }\r\n" +
+                    "    }\r\n" +
+                    "    if (-not $ownerRejected) { throw 'New-KeyKeyProtectedQuarantineDir failed to reject pre-created non-admin-owned KeyKeyWin-PendingDelete' }\r\n" +
+                    "    $untrustedSweepOuter = Join-Path $lockBase 'KeyKeyWin-PendingDelete'\r\n" +
+                    "    $untrustedSweepChild = Join-Path $untrustedSweepOuter 'KeyKeyWin-PendingDelete-untrusted'\r\n" +
+                    "    $untrustedSweepFile = Join-Path $untrustedSweepChild 'keep.txt'\r\n" +
+                    "    New-Item -ItemType Directory -Path $untrustedSweepChild -Force | Out-Null\r\n" +
+                    "    [IO.File]::WriteAllText($untrustedSweepFile, 'keep')\r\n" +
+                    "    try {\r\n" +
+                    "      Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $untrustedSweepOuter\r\n" +
+                    "      if ((-not (Test-Path -LiteralPath $untrustedSweepFile)) -or (-not (Test-Path -LiteralPath $untrustedSweepChild)) -or (-not (Test-Path -LiteralPath $untrustedSweepOuter))) {\r\n" +
+                    "        throw 'Clear-StaleKeyKeyPendingDeleteDirs modified or deleted untrusted non-admin-owned KeyKeyWin-PendingDelete tree'\r\n" +
+                    "      }\r\n" +
+                    "    } finally {\r\n" +
+                    "      if (Test-Path -LiteralPath $untrustedSweepOuter) { Remove-Item -LiteralPath $untrustedSweepOuter -Recurse -Force -ErrorAction SilentlyContinue }\r\n" +
+                    "    }\r\n" +
+                    "    $sharedParent = Join-Path $lockBase 'SharedTempSim'\r\n" +
+                    "    $untrustedSharedChild = Join-Path $sharedParent 'KeyKeyWin-PendingDelete-untrusted'\r\n" +
+                    "    $untrustedSharedFile = Join-Path $untrustedSharedChild 'keep2.txt'\r\n" +
+                    "    New-Item -ItemType Directory -Path $untrustedSharedChild -Force | Out-Null\r\n" +
+                    "    [IO.File]::WriteAllText($untrustedSharedFile, 'keep2')\r\n" +
+                    "    try {\r\n" +
+                    "      Clear-StaleKeyKeyPendingDeleteDirs -BaseDir $sharedParent\r\n" +
+                    "      if ((-not (Test-Path -LiteralPath $untrustedSharedFile)) -or (-not (Test-Path -LiteralPath $untrustedSharedChild))) {\r\n" +
+                    "        throw 'Clear-StaleKeyKeyPendingDeleteDirs modified or deleted untrusted non-admin-owned child under shared temp parent'\r\n" +
+                    "      }\r\n" +
+                    "    } finally {\r\n" +
+                    "      if (Test-Path -LiteralPath $sharedParent) { Remove-Item -LiteralPath $sharedParent -Recurse -Force -ErrorAction SilentlyContinue }\r\n" +
+                    "    }\r\n" +
+                    "  }\r\n" +
+                    "  $badQFile = Join-Path $lockBase 'blocked_qbase.tmp'\r\n" +
+                    "  [IO.File]::WriteAllText($badQFile, 'x')\r\n" +
+                    "  $simInstallFail = Join-Path $lockBase 'KeyKeyWinFailQ'\r\n" +
+                    "  New-Item -ItemType Directory -Path $simInstallFail -Force | Out-Null\r\n" +
+                    "  $lockedFile = Join-Path $simInstallFail 'locked.bin'\r\n" +
+                    "  $lockFs = [IO.File]::Open($lockedFile, [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)\r\n" +
+                    "  try {\r\n" +
+                    "    $qWarn = @()\r\n" +
+                    "    $failRes = Remove-KeyKeyInstallTree -TargetInstallDir $simInstallFail -QuarantineBaseDir $badQFile -ApplyAdminAcl:$false -SkipRebootScheduleForTest -WarningVariable qWarn -WarningAction SilentlyContinue\r\n" +
+                    "    if (-not [string]::IsNullOrWhiteSpace($failRes.QuarantineDir)) { throw 'Expected empty QuarantineDir when quarantine base creation fails' }\r\n" +
+                    "    if ($failRes.InstallDirRemoved -or (-not (Test-Path -LiteralPath $simInstallFail))) { throw 'Expected InstallDir to remain for Pass 3 reboot fallback when locked file cannot be quarantined' }\r\n" +
+                    "    if ($qWarn.Count -lt 1) { throw 'Expected warning when quarantine base creation falls back to Pass 3' }\r\n" +
+                    "  } finally {\r\n" +
+                    "    $lockFs.Dispose()\r\n" +
+                    "  }\r\n" +
                     "} finally {\r\n" +
                     "  if ($hMod -ne [System.IntPtr]::Zero) { [void][KKSecTest.SddlProbe]::FreeLibrary($hMod) }\r\n" +
                     "  if ($waitProc -and -not $waitProc.HasExited) { Stop-Process -Id $waitProc.Id -Force -ErrorAction SilentlyContinue; $waitProc.WaitForExit() }\r\n" +
@@ -1325,6 +1446,7 @@ namespace KeyKeyInstaller
                     "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + QuoteArg(psHarnessPath) +
                     " -InstallPs1 " + QuoteArg(installPs1) +
                     " -UninstallPs1 " + QuoteArg(uninstallPs1) +
+                    " -InteropCs " + QuoteArg(interopCs) +
                     " -IsoDir " + QuoteArg(isolatedDir) +
                     " -RegSubKey " + QuoteArg(regTestKeyName) +
                     " -HelperDll " + QuoteArg(helperDllPath),

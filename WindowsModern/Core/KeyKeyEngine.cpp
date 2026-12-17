@@ -1994,18 +1994,6 @@ bool KeyKeyEngineSession::shouldPassThroughWhenIdle(UINT vk, bool ctrl, bool alt
     }
     if (ctrl && !alt && vk == VK_SPACE) return true;
     if (alt && !ctrl) return true;
-    if (ctrl && !alt) {
-        if (vk == VK_OEM_5) {
-            return !(m_runtime && m_runtime->m_appearance.toggleInputMethodWithCtrlBackslash);
-        }
-        if (vk == '0' || vk == '1' || vk == '9') return false;
-        if (!isAlphanumericMode() &&
-            (vk == VK_OEM_COMMA || vk == VK_OEM_PERIOD || vk == VK_OEM_1 ||
-             vk == VK_OEM_7 || vk == VK_OEM_4 || vk == VK_OEM_6)) {
-            return false;
-        }
-        return true;
-    }
     if (!ctrl && !alt && !shift && vk == VK_SPACE && !m_fullWidthMode) return true;
     return false;
 }

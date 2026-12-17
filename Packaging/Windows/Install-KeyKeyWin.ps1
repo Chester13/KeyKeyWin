@@ -968,7 +968,7 @@ $quietUninstallCmd = if (Test-Path -LiteralPath $uninstallExe) {
 
 New-Item -Path $uninstKey -Force | Out-Null
 Set-ItemProperty -Path $uninstKey -Name "DisplayName" -Value "KeyKey for Windows 11"
-Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.8"
+Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.9"
 Set-ItemProperty -Path $uninstKey -Name "Publisher" -Value "Keith Li"
 Set-ItemProperty -Path $uninstKey -Name "DisplayIcon" -Value "$prefExe,0"
 Set-ItemProperty -Path $uninstKey -Name "InstallLocation" -Value $InstallDir
@@ -1111,16 +1111,14 @@ Get-ChildItem -LiteralPath $InstallDir -Directory -Filter "runtime-*" -ErrorActi
 # Best-effort sweep of unlocked temporary pending-delete quarantine folders left by prior uninstalls.
 try {
     $sysTemp = Join-Path $env:SystemRoot "Temp"
-    if (Test-Path -LiteralPath $sysTemp) {
-        Get-ChildItem -LiteralPath $sysTemp -Directory -Filter "KeyKeyWin-PendingDelete-*" -ErrorAction SilentlyContinue | ForEach-Object {
-            foreach ($f in @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue)) {
-                try { [System.IO.File]::SetAttributes($f.FullName, [System.IO.FileAttributes]::Normal) } catch { }
-                Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
-            }
-            if (@(Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
-            }
-        }
+    [KeyKeyWinNative.TsfHotSwapInterop]::SweepStaleQuarantineDirectories($sysTemp, $null, $true)
+    $instRoot = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($InstallDir))
+    $sysTempRoot = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($sysTemp))
+    if (-not [string]::IsNullOrWhiteSpace($instRoot) -and
+        -not [string]::Equals($instRoot, $sysTempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        [KeyKeyWinNative.TsfHotSwapInterop]::IsFixedReadyNtfsRoot($instRoot)) {
+        $crossQRoot = Join-Path $instRoot "KeyKeyWin-PendingDelete"
+        [KeyKeyWinNative.TsfHotSwapInterop]::SweepStaleQuarantineDirectories($crossQRoot, $null, $true)
     }
 } catch { }
 

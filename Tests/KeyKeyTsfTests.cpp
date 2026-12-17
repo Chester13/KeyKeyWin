@@ -7473,9 +7473,10 @@ int main(int argc, char* argv[]) {
 
         std::wstring doc;
         bool anyMismatch = false;
-        auto sendStrict = [&](WPARAM vk, bool shift = false) -> BOOL {
+        auto sendStrict = [&](WPARAM vk, bool shift = false, bool ctrl = false) -> BOOL {
             BYTE ks[256] = {};
             if (shift) ks[VK_SHIFT] = 0x80;
+            if (ctrl) ks[VK_CONTROL] = 0x80;
             SetKeyboardState(ks);
             size_t before = lineCtx.backend.committedHistory.size();
             BOOL eatenTest = FALSE;
@@ -7487,7 +7488,7 @@ int main(int argc, char* argv[]) {
                 for (size_t i = before; i < lineCtx.backend.committedHistory.size(); ++i) {
                     doc += lineCtx.backend.committedHistory[i];
                 }
-            } else {
+            } else if (!ctrl) {
                 char ch = 0;
                 if (KeyKeyEngineRuntime::PrintableAsciiFromVirtualKey(static_cast<UINT>(vk), shift, false, ch)) {
                     doc.push_back(static_cast<wchar_t>(static_cast<unsigned char>(ch)));
@@ -7561,6 +7562,28 @@ int main(int argc, char* argv[]) {
         sendStrict(VK_NUMPAD7);
         Expect(doc == L"7" && !lineSvc->engineSessionForTest()->isComposing(),
                "Section 20: CJ3 buffered 'a' + VK_NUMPAD7 discards 日 and commits '7' in strict LINE host");
+
+        // 5b. SmartCantonese universal v1.0.9 parity: idle Half-Width '2' and VK_NUMPAD7 pass through
+        //     (OnTestKeyDown=FALSE), Full-Width commits ２/７ (TRUE), idle Ctrl+? commits ？ (TRUE),
+        //     and idle Ctrl+/ passes through (FALSE).
+        lineSvc->selectInputMethodFromLangBar("SmartCantonese");
+        doc.clear();
+        BOOL eC2 = sendStrict('2');
+        BOOL eCNp7 = sendStrict(VK_NUMPAD7);
+        Expect(!eC2 && !eCNp7 && doc == L"27",
+               "Section 20: SmartCantonese idle Half-Width '2' and VK_NUMPAD7 pass through (OnTestKeyDown=FALSE)");
+        doc.clear();
+        lineSvc->engineSessionForTest()->setFullWidthMode(true);
+        BOOL eCFw2 = sendStrict('2');
+        BOOL eCFwNp7 = sendStrict(VK_NUMPAD7);
+        Expect(eCFw2 == TRUE && eCFwNp7 == TRUE && doc == L"\uFF12\uFF17",
+               "Section 20: SmartCantonese idle Full-Width '2' and VK_NUMPAD7 commit ２/７ (OnTestKeyDown=TRUE)");
+        lineSvc->engineSessionForTest()->setFullWidthMode(false);
+        doc.clear();
+        BOOL eCtrlQ = sendStrict(VK_OEM_2, true, true);
+        BOOL eCtrlSlash = sendStrict(VK_OEM_2, false, true);
+        Expect(eCtrlQ == TRUE && eCtrlSlash == FALSE && doc == L"\uFF1F",
+               "Section 20: SmartCantonese idle Ctrl+? commits ？ (TRUE) while Ctrl+/ passes through (FALSE)");
 
         // 6. Universal CJ3 strict-host invariant: zero OnTestKeyDown=TRUE / OnKeyDown=FALSE mismatches
         Expect(!anyMismatch,
