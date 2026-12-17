@@ -2355,6 +2355,8 @@ KeyKeyStepResult KeyKeyEngineSession::handleVirtualKey(UINT vk,
     if (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) ovModifiers |= OVKeyMask::NumLock;
 
     unsigned int ovKeyCode = 0;
+    char printable = 0;
+    bool hasPrintableAscii = false;
     switch (vk) {
         case VK_SPACE:  ovKeyCode = OVKeyCode::Space; break;
         case VK_RETURN: ovKeyCode = OVKeyCode::Return; break;
@@ -2371,8 +2373,8 @@ KeyKeyStepResult KeyKeyEngineSession::handleVirtualKey(UINT vk,
         case VK_PRIOR:  ovKeyCode = OVKeyCode::PageUp; break;
         case VK_NEXT:   ovKeyCode = OVKeyCode::PageDown; break;
         default: {
-            char printable = 0;
             if (KeyKeyEngineRuntime::PrintableAsciiFromVirtualKey(vk, shiftDown, capsLockOn, printable)) {
+                hasPrintableAscii = true;
                 ovKeyCode = static_cast<unsigned int>(static_cast<unsigned char>(printable));
             } else {
                 return res;
@@ -2381,12 +2383,42 @@ KeyKeyStepResult KeyKeyEngineSession::handleVirtualKey(UINT vk,
         }
     }
 
+    const bool wantsChineseFullWidthFallback =
+        m_fullWidthMode && !ctrlDown && !altDown && !winDown &&
+        ((vk == VK_SPACE && !shiftDown) || hasPrintableAscii);
+
     if (testOnly) {
-        res.handled = true;
+        const bool engineHandles =
+            (kk_session_test_key(m_rustSession, m_runtime->m_rustRuntime, ovKeyCode, ovModifiers) != 0);
+        if (engineHandles || wantsChineseFullWidthFallback) {
+            res.handled = true;
+            return res;
+        }
+        KkBytes dismissed = kk_session_dismiss_associated_if_any(m_rustSession, m_runtime->m_rustRuntime);
+        if (dismissed.ptr != nullptr && dismissed.len > 0) {
+            return DecodeStepSnapshot(dismissed);
+        }
+        kk_bytes_free(dismissed);
         return res;
     }
 
-    return handleOVKey(ovKeyCode, ovModifiers);
+    res = handleOVKey(ovKeyCode, ovModifiers);
+    if (!res.handled && wantsChineseFullWidthFallback) {
+        if (vk == VK_SPACE && !shiftDown) {
+            res.handled = true;
+            res.stateChanged = true;
+            res.committedText = L"\u3000";
+        } else if (hasPrintableAscii) {
+            char fwChar = printable;
+            if (m_runtime->m_appearance.capsLockAlphanumeric && capsLockOn) {
+                KeyKeyEngineRuntime::PrintableAsciiFromVirtualKey(vk, shiftDown, false, fwChar);
+            }
+            res.handled = true;
+            res.stateChanged = true;
+            res.committedText = toFullWidthAscii(fwChar);
+        }
+    }
+    return res;
 }
 
 KeyKeyStepResult KeyKeyEngineSession::handleOVKey(unsigned int keyCode,

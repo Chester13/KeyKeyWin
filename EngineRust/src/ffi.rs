@@ -578,6 +578,39 @@ pub extern "C" fn kk_session_residue_text(s: *const KkSession, rt: *const KkRunt
 }
 
 #[no_mangle]
+pub extern "C" fn kk_session_test_key(
+    s: *mut KkSession,
+    rt: *mut KkRuntime,
+    key_code: u32,
+    mods: u32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if s.is_null() || rt.is_null() {
+            return 0;
+        }
+        unsafe { (*s).0.test_ov_key(&mut (*rt).0, key_code, mods) as i32 }
+    }))
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn kk_session_dismiss_associated_if_any(
+    s: *mut KkSession,
+    rt: *const KkRuntime,
+) -> KkBytes {
+    catch_unwind(AssertUnwindSafe(|| {
+        if s.is_null() || rt.is_null() {
+            return KkBytes::empty();
+        }
+        match unsafe { (*s).0.dismiss_associated_candidates_if_any(&(*rt).0) } {
+            Some(snap) => KkBytes::from_vec(encode_snapshot(&snap)),
+            None => KkBytes::empty(),
+        }
+    }))
+    .unwrap_or_else(|_| KkBytes::empty())
+}
+
+#[no_mangle]
 pub extern "C" fn kk_session_handle_key(
     s: *mut KkSession,
     rt: *mut KkRuntime,

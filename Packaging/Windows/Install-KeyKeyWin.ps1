@@ -968,7 +968,7 @@ $quietUninstallCmd = if (Test-Path -LiteralPath $uninstallExe) {
 
 New-Item -Path $uninstKey -Force | Out-Null
 Set-ItemProperty -Path $uninstKey -Name "DisplayName" -Value "KeyKey for Windows 11"
-Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.7"
+Set-ItemProperty -Path $uninstKey -Name "DisplayVersion" -Value "1.0.8"
 Set-ItemProperty -Path $uninstKey -Name "Publisher" -Value "Keith Li"
 Set-ItemProperty -Path $uninstKey -Name "DisplayIcon" -Value "$prefExe,0"
 Set-ItemProperty -Path $uninstKey -Name "InstallLocation" -Value $InstallDir

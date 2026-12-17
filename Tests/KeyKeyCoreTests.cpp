@@ -3431,6 +3431,122 @@ int main(int argc, char* argv[]) {
         SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", nullptr);
     }
 
+    // Section 30: Original Yahoo! KeyKey 1.1.2528 CJ3 digit/numpad & handleVirtualKey testOnly parity
+    {
+        std::filesystem::path cj3User = tempUser / "cj3_yahoo_parity";
+        std::filesystem::create_directories(cj3User, ec);
+        {
+            std::ofstream ofs(cj3User / "com.keykeywin.KeyKey.plist", std::ios::binary);
+            ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                << "<plist version=\"1.0\"><dict>\n"
+                << "  <key>PrimaryInputMethod</key><string>Generic-cj-cin</string>\n"
+                << "</dict></plist>\n";
+        }
+        KeyKeyEngineRuntime cj3Rt(dataDir, cj3User.wstring(), "zh_HK", false);
+        auto cj3Sess = cj3Rt.createSession();
+        cj3Sess->activate();
+
+        BYTE plain[256] = {};
+        BYTE ctrl[256] = {};
+        ctrl[VK_CONTROL] = 0x80;
+
+        // Idle Half-Width top-row digits, Numpad digits, and Ctrl+0/Ctrl+1 must return handled=false in testOnly and handle
+        bool idleCj3Clean = true;
+        for (UINT vk = '0'; vk <= '9'; ++vk) {
+            if (cj3Sess->handleVirtualKey(vk, 0, plain, false, true).handled ||
+                cj3Sess->handleVirtualKey(vk, 0, plain, false, false).handled) {
+                idleCj3Clean = false;
+            }
+        }
+        for (UINT vk = VK_NUMPAD0; vk <= VK_NUMPAD9; ++vk) {
+            if (cj3Sess->handleVirtualKey(vk, 0, plain, false, true).handled ||
+                cj3Sess->handleVirtualKey(vk, 0, plain, false, false).handled) {
+                idleCj3Clean = false;
+            }
+        }
+        if (cj3Sess->handleVirtualKey('0', 0, ctrl, false, true).handled ||
+            cj3Sess->handleVirtualKey('1', 0, ctrl, false, true).handled) {
+            idleCj3Clean = false;
+        }
+        Expect(idleCj3Clean,
+               "Section 30: CJ3 idle Half-Width digits, Numpad digits, and Ctrl+0/Ctrl+1 pass through (handled=false) in testOnly and handle");
+
+        // In CJ5 HK (which lacks '-'/'/' in %keyname), '-' and '/' also pass through in testOnly and handle
+        Expect(cj3Rt.setPrimaryInputMethod("Generic-cj5-hk-cin"), "Section 30: Switch to Generic-cj5-hk-cin");
+        Expect(!cj3Sess->handleVirtualKey(VK_OEM_MINUS, 0, plain, false, true).handled &&
+               !cj3Sess->handleVirtualKey(VK_OEM_MINUS, 0, plain, false, false).handled &&
+               !cj3Sess->handleVirtualKey(VK_OEM_2, 0, plain, false, true).handled &&
+               !cj3Sess->handleVirtualKey(VK_OEM_2, 0, plain, false, false).handled,
+               "Section 30: CJ5 HK idle unhandled '-' and '/' pass through in testOnly and handle");
+        Expect(cj3Rt.setPrimaryInputMethod("Generic-cj-cin"), "Section 30: Switch back to Generic-cj-cin");
+
+        // Full-Width Chinese CJ3 commits full-width digits (U+FF10..FF19) and symbols
+        cj3Sess->setFullWidthMode(true);
+        std::wstring fwDigits;
+        for (UINT vk : {UINT('2'), UINT('0'), UINT('2'), UINT('6')}) {
+            Expect(cj3Sess->handleVirtualKey(vk, 0, plain, false, true).handled,
+                   "Section 30: Full-Width CJ3 idle digit claims testOnly=true");
+            KeyKeyStepResult r = cj3Sess->handleVirtualKey(vk, 0, plain, false, false);
+            if (r.handled) fwDigits += r.committedText;
+        }
+        Expect(fwDigits == L"\uFF12\uFF10\uFF12\uFF16",
+               "Section 30: Full-Width CJ3 commits ２０２６ for idle digits 2026");
+        KeyKeyStepResult fwNp7 = cj3Sess->handleVirtualKey(VK_NUMPAD7, 0, plain, false, false);
+        Expect(fwNp7.handled && fwNp7.committedText == L"\uFF17",
+               "Section 30: Full-Width CJ3 commits ７ for idle Numpad 7");
+        // In Generic-cj-cin, '-' is in %keyname/%endkey, whereas Numpad '-' (VK_SUBTRACT, MOD_NUMLOCK)
+        // is declined by the .cin processor and converted via the Full-Width fallback.
+        Expect(cj3Sess->handleVirtualKey(VK_SUBTRACT, 0, plain, false, true).handled,
+               "Section 30: Full-Width CJ3 idle Numpad '-' claims testOnly=true");
+        KeyKeyStepResult fwNpMinus = cj3Sess->handleVirtualKey(VK_SUBTRACT, 0, plain, false, false);
+        Expect(fwNpMinus.handled && fwNpMinus.committedText == L"\uFF0D",
+               "Section 30: Full-Width CJ3 commits － for idle Numpad '-'");
+        // In Generic-cj5-hk-cin (where '-' is absent from %keyname), VK_OEM_MINUS also commits － via fallback.
+        Expect(cj3Rt.setPrimaryInputMethod("Generic-cj5-hk-cin"), "Section 30: Switch to CJ5 HK for Full-Width '-'");
+        Expect(cj3Sess->handleVirtualKey(VK_OEM_MINUS, 0, plain, false, true).handled,
+               "Section 30: Full-Width CJ5 HK idle '-' claims testOnly=true");
+        KeyKeyStepResult fwCj5Minus = cj3Sess->handleVirtualKey(VK_OEM_MINUS, 0, plain, false, false);
+        Expect(fwCj5Minus.handled && fwCj5Minus.committedText == L"\uFF0D",
+               "Section 30: Full-Width CJ5 HK commits － for idle '-'");
+        Expect(cj3Rt.setPrimaryInputMethod("Generic-cj-cin"), "Section 30: Switch back to CJ3 after Full-Width '-'");
+        cj3Sess->setFullWidthMode(false);
+
+        // Buffered 'a' (日, 2 entries: 日/曰 in cj-ext.cin) + top-row '3': strictly beeps, commits nothing,
+        // keeps 日; Space opens [日, 曰] candidate popup and '1' commits 日.
+        cj3Sess->handleVirtualKey('A', 0, plain, false, false);
+        Expect(cj3Sess->handleVirtualKey('3', 0, plain, false, true).handled,
+               "Section 30: CJ3 buffered 'a' + top-row '3' claims testOnly=true");
+        KeyKeyStepResult bufTop3 = cj3Sess->handleVirtualKey('3', 0, plain, false, false);
+        Expect(bufTop3.handled && bufTop3.beep && bufTop3.committedText.empty() && bufTop3.composingText == L"\u65E5",
+               "Section 30: CJ3 buffered 'a' + top-row '3' beeps, commits nothing, and preserves 日");
+        KeyKeyStepResult openRi = cj3Sess->handleVirtualKey(VK_SPACE, 0, plain, false, false);
+        Expect(openRi.handled && openRi.candidateVisible && !openRi.candidates.empty() &&
+               openRi.candidates[0] == L"\u65E5",
+               "Section 30: CJ3 Space after buffered beep opens candidate popup starting with preserved 日");
+        KeyKeyStepResult commitRi = cj3Sess->handleVirtualKey('1', 0, plain, false, false);
+        Expect(commitRi.handled && commitRi.committedText == L"\u65E5",
+               "Section 30: CJ3 selecting '1' after Space commits preserved 日");
+
+        // Single-candidate 'm' (一) + top-row '3': beeps, preserves 一; Space commits 一 directly.
+        cj3Sess->handleVirtualKey('M', 0, plain, false, false);
+        KeyKeyStepResult bufMTop3 = cj3Sess->handleVirtualKey('3', 0, plain, false, false);
+        Expect(bufMTop3.handled && bufMTop3.beep && bufMTop3.committedText.empty() && bufMTop3.composingText == L"\u4E00",
+               "Section 30: CJ3 buffered 'm' + top-row '3' beeps, commits nothing, and preserves 一");
+        KeyKeyStepResult commitYi = cj3Sess->handleVirtualKey(VK_SPACE, 0, plain, false, false);
+        Expect(commitYi.handled && commitYi.committedText == L"\u4E00",
+               "Section 30: CJ3 Space after single-candidate 'm' beep commits 一 directly");
+
+        // Buffered 'a' (日) + physical Numpad 7: discards 日 without beeping and commits L"7"
+        cj3Sess->handleVirtualKey('A', 0, plain, false, false);
+        Expect(cj3Sess->handleVirtualKey(VK_NUMPAD7, 0, plain, false, true).handled,
+               "Section 30: CJ3 buffered 'a' + VK_NUMPAD7 claims testOnly=true");
+        KeyKeyStepResult bufNp7 = cj3Sess->handleVirtualKey(VK_NUMPAD7, 0, plain, false, false);
+        Expect(bufNp7.handled && !bufNp7.beep && bufNp7.committedText == L"7" && bufNp7.composingText.empty(),
+               "Section 30: CJ3 buffered 'a' + VK_NUMPAD7 discards 日 without beep and commits 7");
+
+        cj3Sess->deactivate();
+    }
+
     std::filesystem::remove_all(tempUser, ec);
 
     if (g_failures > 0) {

@@ -214,6 +214,14 @@ impl SmartMandarinComposer {
         overflow_commit
     }
 
+    pub fn can_backspace(&self) -> bool {
+        self.cursor > 0 && !self.slots.is_empty()
+    }
+
+    pub fn can_delete_forward(&self) -> bool {
+        self.cursor < self.slots.len()
+    }
+
     pub fn backspace(&mut self, lexicon: &LexiconStore, user_cache: &UserLearningCache) -> bool {
         self.mark_anchor = None;
         if self.cursor == 0 || self.slots.is_empty() {

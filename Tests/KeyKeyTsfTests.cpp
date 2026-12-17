@@ -7439,6 +7439,139 @@ int main(int argc, char* argv[]) {
         ResetPendingPreferencesLaunchForTest();
     }
 
+    // Section 20: Strict TSF/Qt host (LINE Desktop) 4-phase OnTestKeyDown -> OnKeyDown CJ3 parity:
+    // Native char synthesis runs ONLY when OnTestKeyDown returns eaten == FALSE; when OnTestKeyDown
+    // returns TRUE, the host suppresses native characters and accepts only TSF edit-session commits.
+    {
+        KeyKeyEngineRuntime::EvictSharedInstance();
+        std::filesystem::path lineUser = tempUser / "line_strict_tsf_cj3";
+        std::filesystem::create_directories(lineUser, ec);
+        {
+            std::ofstream ofs(lineUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+            ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                << "<plist version=\"1.0\"><dict>\n"
+                << "  <key>PrimaryInputMethod</key><string>Generic-cj-cin</string>\n"
+                << "  <key>ActivatedAroundFilters</key><array><string>AssociatedPhrase</string></array>\n"
+                << "</dict></plist>\n";
+        }
+        SetEnvironmentVariableW(L"KEYKEYWIN_DATA_DIR", dataDir.c_str());
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", lineUser.wstring().c_str());
+
+        MockThreadMgr lineTm;
+        auto* lineSvc = new KeyKeyTextService();
+        Expect(SUCCEEDED(lineSvc->ActivateEx(&lineTm, 91, 0)) && lineSvc->hasRuntimeForTest(),
+               "Section 20: ActivateEx initializes runtime for strict LINE/Qt CJ3 TSF parity test");
+
+        BYTE savedKeys[256] = {};
+        GetKeyboardState(savedKeys);
+        BYTE plainKeys[256] = {};
+        SetKeyboardState(plainKeys);
+
+        MockEditableTfContext lineCtx;
+        lineCtx.backend.provideActiveView = true;
+        lineCtx.backend.layoutRect = RECT{100, 100, 102, 124};
+
+        std::wstring doc;
+        bool anyMismatch = false;
+        auto sendStrict = [&](WPARAM vk, bool shift = false) -> BOOL {
+            BYTE ks[256] = {};
+            if (shift) ks[VK_SHIFT] = 0x80;
+            SetKeyboardState(ks);
+            size_t before = lineCtx.backend.committedHistory.size();
+            BOOL eatenTest = FALSE;
+            BOOL eatenDown = FALSE;
+            lineSvc->OnTestKeyDown(&lineCtx, vk, 0, &eatenTest);
+            if (eatenTest) {
+                lineSvc->OnKeyDown(&lineCtx, vk, 0, &eatenDown);
+                if (!eatenDown) anyMismatch = true;
+                for (size_t i = before; i < lineCtx.backend.committedHistory.size(); ++i) {
+                    doc += lineCtx.backend.committedHistory[i];
+                }
+            } else {
+                char ch = 0;
+                if (KeyKeyEngineRuntime::PrintableAsciiFromVirtualKey(static_cast<UINT>(vk), shift, false, ch)) {
+                    doc.push_back(static_cast<wchar_t>(static_cast<unsigned char>(ch)));
+                } else if (vk == VK_SPACE) {
+                    doc.push_back(L' ');
+                }
+            }
+            BOOL eatenTestUp = FALSE;
+            lineSvc->OnTestKeyUp(&lineCtx, vk, 0, &eatenTestUp);
+            if (eatenTestUp) {
+                BOOL eatenUp = FALSE;
+                lineSvc->OnKeyUp(&lineCtx, vk, 0, &eatenUp);
+            }
+            return eatenTest;
+        };
+
+        // 1. Half-Width CJ3 idle digits "2026" + Numpad "7" pass through with OnTestKeyDown eaten=FALSE
+        BOOL e2 = sendStrict('2');
+        BOOL e0 = sendStrict('0');
+        BOOL e2b = sendStrict('2');
+        BOOL e6 = sendStrict('6');
+        BOOL eNp7 = sendStrict(VK_NUMPAD7);
+        Expect(!e2 && !e0 && !e2b && !e6 && !eNp7 && doc == L"20267",
+               "Section 20: Strict LINE host receives CJ3 idle digits '2026' and Numpad '7' via OnTestKeyDown=FALSE");
+
+        // 2. CJ5 HK unhandled symbols "-=/@" pass through cleanly with OnTestKeyDown=FALSE
+        doc.clear();
+        lineSvc->selectInputMethodFromLangBar("Generic-cj5-hk-cin");
+        BOOL em = sendStrict(VK_OEM_MINUS);
+        BOOL eeq = sendStrict(VK_OEM_PLUS);
+        BOOL esl = sendStrict(VK_OEM_2);
+        BOOL eat = sendStrict('2', true);
+        Expect(!em && !eeq && !esl && !eat && doc == L"-=/@",
+               "Section 20: Strict LINE host receives idle unhandled '-=/@' via OnTestKeyDown=FALSE");
+
+        // 3. Full-Width CJ3 commits "２０２６" via TSF edit session (OnTestKeyDown=TRUE, OnKeyDown=TRUE)
+        doc.clear();
+        lineSvc->selectInputMethodFromLangBar("Generic-cj-cin");
+        lineSvc->engineSessionForTest()->setFullWidthMode(true);
+        sendStrict('2');
+        sendStrict('0');
+        sendStrict('2');
+        sendStrict('6');
+        Expect(doc == L"\uFF12\uFF10\uFF12\uFF16",
+               "Section 20: Strict LINE host receives Full-Width CJ3 '２０２６' via OnKeyDown commit");
+        lineSvc->engineSessionForTest()->setFullWidthMode(false);
+
+        // 4. Buffered 'a' (日, 2 entries: 日/曰) + top-row '3' preserves 日; Space opens modal [日, 曰],
+        //    '1' commits 日 and opens AssociatedPhrase; unshifted '3' dismisses AssociatedPhrase inside
+        //    OnTestKeyDown and returns eaten=FALSE so '3' lands in doc.
+        doc.clear();
+        sendStrict('A');
+        BOOL eBuf3 = sendStrict('3');
+        Expect(eBuf3 == TRUE && doc.empty() && lineCtx.backend.currentComposingText == L"\u65E5",
+               "Section 20: CJ3 buffered 'a' + top-row '3' keeps 日 in strict LINE host");
+        sendStrict(VK_SPACE);
+        Expect(lineSvc->engineSessionForTest()->isCandidateVisible() && doc.empty(),
+               "Section 20: CJ3 Space after 'a' opens modal [日, 曰] candidate popup");
+        sendStrict('1');
+        const bool assocOpened = lineSvc->engineSessionForTest()->isCandidateVisible();
+        BOOL eAfterAssoc = sendStrict('3');
+        Expect(doc == L"\u65E53" && eAfterAssoc == FALSE &&
+               !lineSvc->engineSessionForTest()->isCandidateVisible() &&
+               !lineSvc->candidateWindowMutableForTest().isVisible() &&
+               assocOpened,
+               "Section 20: AssociatedPhrase popup opens after 日, dismisses on OnTestKeyDown('3')=FALSE, and '3' lands in doc");
+
+        // 5. Buffered 'a' (日) + VK_NUMPAD7 discards 日 and commits "7"
+        doc.clear();
+        sendStrict('A');
+        sendStrict(VK_NUMPAD7);
+        Expect(doc == L"7" && !lineSvc->engineSessionForTest()->isComposing(),
+               "Section 20: CJ3 buffered 'a' + VK_NUMPAD7 discards 日 and commits '7' in strict LINE host");
+
+        // 6. Universal CJ3 strict-host invariant: zero OnTestKeyDown=TRUE / OnKeyDown=FALSE mismatches
+        Expect(!anyMismatch,
+               "Section 20: Zero OnTestKeyDown=TRUE / OnKeyDown=FALSE mismatches in strict LINE host");
+
+        SetKeyboardState(savedKeys);
+        lineSvc->Deactivate();
+        lineSvc->Release();
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", nullptr);
+    }
+
     KeyKeyEngineRuntime::EvictSharedInstance();
     EvictSharedDirect2DFactories();
 

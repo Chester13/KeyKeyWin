@@ -2117,6 +2117,10 @@ STDMETHODIMP KeyKeyTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LP
         } else {
             syncCompartmentsFromSession();
         }
+    } else if (!res.handled && res.stateChanged) {
+        // Dismiss transient AssociatedPhrase popup on pass-through keys (*pfEaten = FALSE),
+        // since TSF hosts skip OnKeyDown when OnTestKeyDown returns FALSE.
+        applyStepResult(effCtx, res);
     }
     syncDynamicPreservedKeys();
     *pfEaten = res.handled ? TRUE : FALSE;

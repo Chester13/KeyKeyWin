@@ -1811,6 +1811,27 @@ impl SmartCantoneseComposer {
         self.enforce_overflow(lexicon, user_cache)
     }
 
+    pub fn can_backspace(&self) -> bool {
+        if self.cursor == 0 || self.entries.is_empty() {
+            return false;
+        }
+        if self.cursor >= self.total_slots {
+            return match self.entries.last() {
+                Some(CantoneseEntry::Phonetic(run)) => !run.is_empty(),
+                Some(CantoneseEntry::Literal { .. }) => true,
+                None => false,
+            };
+        }
+        self.locate_slot(self.cursor - 1).is_some()
+    }
+
+    pub fn can_delete_forward(&self) -> bool {
+        if self.cursor >= self.total_slots || self.entries.is_empty() {
+            return false;
+        }
+        self.locate_slot(self.cursor).is_some()
+    }
+
     pub fn backspace(&mut self, lexicon: &LexiconStore, user_cache: &UserLearningCache) -> bool {
         self.mark_anchor = None;
         if self.cursor == 0 || self.entries.is_empty() {
