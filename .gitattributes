@@ -1,0 +1,2 @@
+# Keep vendored upstream NewYale.cin byte-identical (LF) across Windows core.autocrlf=true checkouts.
+DataTables/NewYale.cin text eol=lf

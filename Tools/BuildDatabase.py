@@ -184,6 +184,11 @@ def sha256_file(path: str) -> str:
     return h.hexdigest().lower()
 
 
+def sha256_lf_normalized_file(path: str) -> str:
+    raw = pathlib.Path(path).read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(raw).hexdigest().lower()
+
+
 def fetch_verified_artifact(cache_dir: str, spec: dict) -> str:
     dest_path = os.path.join(cache_dir, spec["relpath"])
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
@@ -344,7 +349,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    actual_newyale_sha = sha256_file(newyale_cin_path)
+    actual_newyale_sha = sha256_lf_normalized_file(newyale_cin_path)
     if actual_newyale_sha != EXPECTED_NEWYALE_CIN_SHA256:
         print(
             f"[BuildDatabase] ERROR: Vendored DataTables/NewYale.cin SHA-256 mismatch: "
