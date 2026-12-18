@@ -1145,12 +1145,17 @@ fn build_stroke5_keynames() -> BTreeMap<String, String> {
     const PAIRS: &[(&str, &str)] = &[
         ("h", "一"),
         ("w", "一"),
+        ("j", "一"),
         ("s", "丨"),
+        ("k", "丨"),
         ("p", "丿"),
         ("a", "丿"),
+        ("l", "丿"),
         ("n", "丶"),
         ("d", "丶"),
+        ("u", "丶"),
         ("z", "乛"),
+        ("i", "乛"),
     ];
     PAIRS
         .iter()

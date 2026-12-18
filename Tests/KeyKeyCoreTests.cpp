@@ -1952,6 +1952,28 @@ int main(int argc, char* argv[]) {
         Expect(stWsadz.toolTipText.find(L"\u5009\u9821\u4E94\u4EE3") != std::wstring::npos,
                "Section 23c: ReverseLookup-Generic-cj5-hk-cin reports 倉頡五代（香港）反查");
 
+        cs->handleOVKey('l', 0);
+        cs->handleOVKey('u', 0);
+        KeyKeyStepResult stJklui = cs->handleOVKey(OVKeyCode::Space, 0);
+        if (stJklui.candidateVisible) stJklui = cs->handleOVKey('1', 0);
+        Expect(stJklui.committedText == L"\u4EBA", "Section 23c: 5-Stroke macOS/G6 jklui lu commits 人");
+
+        {
+            std::wstring wcComm;
+            KeyKeyStepResult wcRes;
+            TypeKeys(*cs, "ljkoijj", wcComm, wcRes);
+            bool hasXiang = false;
+            for (const auto& c : wcRes.allCandidates) {
+                if (c == L"\u9999") {
+                    hasXiang = true;
+                    break;
+                }
+            }
+            Expect(wcRes.composingText == L"\u4E3F\u4E00\u4E28\uFF0A\u4E5B\u4E00\u4E00" && hasXiang,
+                   "Section 23c: 5-Stroke jkluio head3+o+tail3 (ljkoijj -> 丿一丨＊乛一一) surfaces 香");
+            cs->handleOVKey(OVKeyCode::Esc, 0);
+        }
+
         // 23c-gen3. Authentic Classic KeyKey Cangjie 3 (倉頡三代) & Quick 3 (速成三代):
         //           localized names, 3rd-gen decompositions, curated-base NFC deduplication,
         //           zero PUA tofu, `<head>*<tail>` paired Quick wildcard & commonness, and fixed Quick 3 order.

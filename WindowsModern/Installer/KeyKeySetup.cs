@@ -2863,7 +2863,7 @@ namespace KeyKeyInstaller
                 _rbCj5.Text = T("倉頡五代（香港字形）", "仓颉五代（香港字形）", "Cangjie 5 (HK glyphs)");
                 _rbQuick3.Text = T("速成三代（經典 KeyKey）", "速成三代（经典 KeyKey）", "Quick 3 (Classic KeyKey)");
                 _rbCj3.Text = T("倉頡三代（經典 KeyKey）", "仓颉三代（经典 KeyKey）", "Cangjie 3 (Classic KeyKey)");
-                _rbStroke5.Text = T("五筆畫（hspnz / 粵語 wsadz）", "五笔画（hspnz / 粤语 wsadz）", "5-Stroke (hspnz / Cantonese wsadz)");
+                _rbStroke5.Text = T("五筆畫（hspnz / wsadz / jkluio）", "五笔画（hspnz / wsadz / jkluio）", "5-Stroke (hspnz / wsadz / jkluio)");
                 _rbBpmf.Text = T("好打注音 (Smart Phonetic)", "好打注音 (Smart Phonetic)", "Smart Bopomofo Phonetic");
                 _rbJyutping.Text = T("智慧粵語：香港粵拼 (Jyutping)", "智慧粤语：香港粤拼 (Jyutping)", "Smart Cantonese: LSHK Jyutping");
 

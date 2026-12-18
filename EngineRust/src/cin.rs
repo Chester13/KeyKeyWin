@@ -594,6 +594,20 @@ impl CinTable {
         if let Some(v) = self.keynames.get(&norm) {
             return Some(v.clone());
         }
+        if self.id.eq_ignore_ascii_case("Generic-stroke5-cin") {
+            let mapped = match norm.as_str() {
+                "h" | "w" | "j" => Some("一"),
+                "s" | "k" => Some("丨"),
+                "p" | "a" | "l" => Some("丿"),
+                "n" | "d" | "u" => Some("丶"),
+                "z" | "i" => Some("乛"),
+                "o" if match_zero_or_more.is_some() => Some("＊"),
+                _ => None,
+            };
+            if let Some(g) = mapped {
+                return Some(g.to_string());
+            }
+        }
         if key.chars().count() == 1 {
             let ch = key.chars().next().unwrap();
             if Some(ch) == match_one || Some(ch) == match_zero_or_more {

@@ -300,7 +300,7 @@ impl GenericImConfig {
                 use_encoding: String::new(),
             }
         } else if lower == "generic-stroke5-cin" {
-            // Hong Kong 5-Stroke (五筆畫): dual hspnz + wsadz keymaps, live prefix compose + frequency.
+            // Hong Kong 5-Stroke (五筆畫): triple hspnz + wsadz + jkluio keymaps, live prefix compose + frequency.
             Self {
                 compose_while_typing: true,
                 clear_reading_on_error: false,
@@ -1046,14 +1046,32 @@ impl EngineRuntime {
         cfg
     }
 
-    fn normalize_generic_query_key(module_id: &str, cin: &CinTable, pat: &str) -> String {
+    fn is_stroke5_wildcard_alias(
+        module_id: &str,
+        ch: char,
+        match_zero_or_more: Option<char>,
+    ) -> bool {
+        match_zero_or_more.is_some()
+            && module_id.eq_ignore_ascii_case("Generic-stroke5-cin")
+            && ch.eq_ignore_ascii_case(&'o')
+    }
+
+    fn normalize_generic_query_key(
+        module_id: &str,
+        cin: &CinTable,
+        pat: &str,
+        match_zero_or_more: Option<char>,
+    ) -> String {
         if module_id.eq_ignore_ascii_case("Generic-stroke5-cin") {
             return pat
                 .chars()
                 .map(|c| match c.to_ascii_lowercase() {
-                    'w' => 'h',
-                    'a' => 'p',
-                    'd' => 'n',
+                    'w' | 'j' => 'h',
+                    'k' => 's',
+                    'a' | 'l' => 'p',
+                    'd' | 'u' => 'n',
+                    'i' => 'z',
+                    'o' => match_zero_or_more.unwrap_or('o'),
                     other => other,
                 })
                 .collect();
@@ -1079,7 +1097,8 @@ impl EngineRuntime {
         limit: usize,
         cap_exact: bool,
     ) -> (Vec<String>, bool) {
-        let eff_pat = Self::normalize_generic_query_key(module_id, cin, pat);
+        let eff_pat =
+            Self::normalize_generic_query_key(module_id, cin, pat, cfg.match_zero_or_more_char);
         let all_wc = !eff_pat.is_empty()
             && eff_pat
                 .chars()
@@ -2808,7 +2827,13 @@ impl EngineSession {
             }
         }
         let allow_key = !shift || !ch.is_ascii_alphabetic() || cin.case_sensitive;
-        let is_wc_key = Some(ch) == cfg.match_one_char || Some(ch) == cfg.match_zero_or_more_char;
+        let is_wc_key = Some(ch) == cfg.match_one_char
+            || Some(ch) == cfg.match_zero_or_more_char
+            || EngineRuntime::is_stroke5_wildcard_alias(
+                module_id,
+                ch,
+                cfg.match_zero_or_more_char,
+            );
         let norm_digit_ch = if cin.case_sensitive {
             ch
         } else {
@@ -3370,18 +3395,21 @@ impl EngineSession {
             }
         } else if (q.starts_with('c') || q.starts_with('C')) && q.len() >= 2 {
             let raw_rad_keys = &q[1..];
-            let has_wc = raw_rad_keys.contains('?') || raw_rad_keys.contains('*');
             let mut found_chars: Vec<String> = Vec::new();
             let lookup_cin = |cin: &CinTable, key: &str| -> Vec<String> {
-                if has_wc {
+                if key.contains('?') || key.contains('*') {
                     cin.lookup_wildcard(key, Some('?'), Some('*'), 27)
                 } else {
                     cin.lookup_exact(key)
                 }
             };
             if let Some(active_cin) = rt.lookup_cin_table(&self.active_im) {
-                let norm_key =
-                    EngineRuntime::normalize_generic_query_key(&self.active_im, &active_cin, raw_rad_keys);
+                let norm_key = EngineRuntime::normalize_generic_query_key(
+                    &self.active_im,
+                    &active_cin,
+                    raw_rad_keys,
+                    Some('*'),
+                );
                 found_chars = lookup_cin(&active_cin, &norm_key);
             }
             if found_chars.is_empty() {
@@ -5908,7 +5936,12 @@ impl EngineSession {
             self.finalize_commit(rt, &cands[0]);
             return;
         }
-        let query_key = EngineRuntime::normalize_generic_query_key(module_id, cin, &pat);
+        let query_key = EngineRuntime::normalize_generic_query_key(
+            module_id,
+            cin,
+            &pat,
+            cfg.match_zero_or_more_char,
+        );
         self.candidates = CandidateState::Generic {
             items: cands,
             live_compose,
@@ -6125,9 +6158,21 @@ impl EngineSession {
         //  - When idle, let unused digits pass straight through to the host application.
         //  - When radicals are buffered without a matching digit extension, treat declared `%endkey`
         //    digits as pure commit/compose triggers without pushing the dead digit into `generic_keys`.
-        let is_wc_key = Some(ch) == cfg.match_one_char || Some(ch) == cfg.match_zero_or_more_char;
+        let is_wc_key = Some(ch) == cfg.match_one_char
+            || Some(ch) == cfg.match_zero_or_more_char
+            || EngineRuntime::is_stroke5_wildcard_alias(
+                module_id,
+                ch,
+                cfg.match_zero_or_more_char,
+            );
         let has_buffered_wc = self.generic_keys.iter().any(|&k| {
-            Some(k) == cfg.match_one_char || Some(k) == cfg.match_zero_or_more_char
+            Some(k) == cfg.match_one_char
+                || Some(k) == cfg.match_zero_or_more_char
+                || EngineRuntime::is_stroke5_wildcard_alias(
+                    module_id,
+                    k,
+                    cfg.match_zero_or_more_char,
+                )
         });
         let norm_digit_ch = if cin.case_sensitive {
             ch
@@ -6181,11 +6226,8 @@ impl EngineSession {
             && !is_unused_digit_key
             && cin.is_valid_key(ch, cfg.match_one_char, cfg.match_zero_or_more_char)
         {
-            let is_wc = Some(ch) == cfg.match_one_char || Some(ch) == cfg.match_zero_or_more_char;
-            let max_key_cap = if is_wc
-                || self.generic_keys.iter().any(|&k| {
-                    Some(k) == cfg.match_one_char || Some(k) == cfg.match_zero_or_more_char
-                }) {
+            let is_wc = is_wc_key;
+            let max_key_cap = if is_wc || has_buffered_wc {
                 cfg.max_radical_length.saturating_add(2)
             } else {
                 cfg.max_radical_length
@@ -7602,7 +7644,9 @@ aA 大小混合
         assert_eq!(q5_mru.candidates, vec!["香", "白"]);
         sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
 
-        // 3. 5-Stroke (`Generic-stroke5-cin`) dual keymaps: `pn` (hspnz) and `ad` (wsadz) both produce `人`!
+        // 3. 5-Stroke (`Generic-stroke5-cin`) triple keymaps: `pn` (hspnz), `ad` (wsadz), and
+        //    `lu` (macOS/G6 jklui) all produce `人`, plus `o` acts as `*` wildcard (`luoi` -> 分/合)
+        //    and disables cleanly when `MatchZeroOrMoreChar` is cleared.
         assert!(rt.set_primary_input_method("Generic-stroke5-cin"));
         sess.handle_ov_key(&mut rt, b'p' as u32, 0, "");
         sess.handle_ov_key(&mut rt, b'n' as u32, 0, "");
@@ -7613,6 +7657,63 @@ aA 大小混合
         sess.handle_ov_key(&mut rt, b'd' as u32, 0, "");
         let st_wsadz = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
         assert_eq!(st_wsadz.committed_text, "人");
+
+        for ch in [b'j', b'k', b'l', b'u', b'i', b'o'] {
+            assert!(
+                sess.test_ov_key(&mut rt, ch as u32, 0),
+                "Generic-stroke5-cin must accept jkluio key '{}'",
+                ch as char
+            );
+        }
+        sess.handle_ov_key(&mut rt, b'l' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'u' as u32, 0, "");
+        let st_jklui = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(st_jklui.committed_text, "人");
+
+        let mut st_ri = StepSnapshot::default();
+        for ch in b"kijj" {
+            st_ri = sess.handle_ov_key(&mut rt, *ch as u32, 0, "");
+        }
+        assert_eq!(st_ri.composing_text, "丨乛一一");
+        let st_ri_commit = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(st_ri_commit.committed_text, "日");
+
+        let mut st_wc = StepSnapshot::default();
+        for ch in b"luoi" {
+            st_wc = sess.handle_ov_key(&mut rt, *ch as u32, 0, "");
+        }
+        assert_eq!(st_wc.composing_text, "丿丶＊乛");
+        assert!(
+            st_wc.all_candidates.iter().any(|c| c == "分")
+                && st_wc.all_candidates.iter().any(|c| c == "合"),
+            "jkluio wildcard `luoi` (pn*z) must surface both 分 and 合, got {:?}",
+            st_wc.all_candidates
+        );
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        let st5_plist = user_dir.join("com.keykeywin.KeyKey.Generic-stroke5-cin.plist");
+        fs::write(
+            &st5_plist,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n  <key>MatchZeroOrMoreChar</key><string></string>\n</dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        assert!(
+            !sess.test_ov_key(&mut rt, b'o' as u32, 0),
+            "Stroke5 `o` wildcard alias must disable when MatchZeroOrMoreChar is empty"
+        );
+        assert!(
+            !sess.handle_ov_key(&mut rt, b'o' as u32, 0, "").handled,
+            "Stroke5 `o` must pass through when MatchZeroOrMoreChar is empty"
+        );
+        sess.handle_ov_key(&mut rt, b'l' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'u' as u32, 0, "");
+        assert_eq!(
+            sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "").committed_text,
+            "人"
+        );
+        let _ = fs::remove_file(&st5_plist);
+        rt.check_and_reload_config_if_needed(true, false);
 
         // 4. Multi-page live custom `.cin` with `UseSpaceAsFirstCandidateSelectionKey=false` must
         //    keep Space paging (only `Generic-stroke5-cin` commits highlighted on Space while live).
