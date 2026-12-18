@@ -1700,16 +1700,27 @@ int main(int argc, char* argv[]) {
         }
         Expect(typeAndCommit("leuhnggo") == L"\u5169\u500B",
                "Section 23a: Yale low-register leuhnggo -> 兩個");
-        // v1.0.6 defaults: FuzzyLazySounds & EnableInitialAbbreviations are OFF until opted in
-        Expect(typeAndCommit("lei") != L"\u4F60",
-               "Section 23a: Default FuzzyLazySounds=false does not map lei -> 你");
+        // Fresh default NewYale includes spoken Layer A mergers (lei -> 你), while initial abbreviations stay OFF until opted in
+        Expect(typeAndCommit("lei") == L"\u4F60",
+               "Section 23a: Fresh default NewYale maps spoken lei -> 你 out of the box");
         Expect(typeAndCommit("mgs") != L"\u5514\u8A72\u6652",
                "Section 23a: Default EnableInitialAbbreviations=false does not map mgs -> 唔該晒");
         Expect(typeAndCommit("gdw") != L"\u5EE3\u6771\u8A71",
                "Section 23a: Default EnableInitialAbbreviations=false does not map gdw -> 廣東話");
         Expect(typeAndCommit("jhy") != L"\u5F35\u5B78\u53CB",
                "Section 23a: Default EnableInitialAbbreviations=false does not map jhy -> 張學友");
-        // Opt-in FuzzyLazySounds=true & EnableInitialAbbreviations=true re-enables fuzzy & abbreviations
+        // Strict Yale with default FuzzyLazySounds=false keeps lei distinct from 你
+        {
+            std::ofstream strictYaleFs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            strictYaleFs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                         << "<plist version=\"1.0\"><dict>\n"
+                         << "  <key>RomanizationScheme</key><string>Yale</string>\n"
+                         << "</dict></plist>\n";
+        }
+        cRt.checkAndReloadConfigIfNeeded(true);
+        Expect(typeAndCommit("lei") != L"\u4F60",
+               "Section 23a: Strict Yale with default FuzzyLazySounds=false does not map lei -> 你");
+        // Opt-in FuzzyLazySounds=true & EnableInitialAbbreviations=true re-enables fuzzy & abbreviations (reloads default NewYale)
         {
             std::ofstream optfs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
             optfs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -2181,8 +2192,11 @@ int main(int argc, char* argv[]) {
                    "Section 23c-newyale: cong surfaces 床 at #1");
             Expect(page1Contains("kwan", L"\u95DC") && page1Contains("kwan", L"\u7FA4"),
                    "Section 23c-newyale: kwan surfaces 關 and 群 on Page 1");
-            Expect(page1First("ngor") == L"\u6211",
-                   "Section 23c-newyale: ngor surfaces 我 at #1");
+            Expect(page1Contains("jan", L"\u771F") && !page1Contains("jan", L"\u4EBA"),
+                   "Section 23c-newyale: Generic-NewYale-cin jan puts Yale 真 on Page 1 and demotes Jyutping 人 off Page 1");
+            Expect(page1First("ngo") == L"\u6211" && page1First("or") == L"\u6211" &&
+                   page1First("ngoh") == L"\u6211" && page1First("ngor") == L"\u6211",
+                   "Section 23c-newyale: ngo/or/ngoh/ngor equivalence surfaces 我 at #1");
             KeyKeyStepResult pickNgor = cs->handleOVKey('1', 0);
             Expect(pickNgor.committedText == L"\u6211",
                    "Section 23c-newyale: ngor + 1 commits 我");
@@ -2198,6 +2212,54 @@ int main(int argc, char* argv[]) {
                    "Section 23c-newyale: Cross-IM ReverseLookup-Generic-NewYale-cin emits non-empty NewYale reading tooltip");
             cs->clearComposition();
             cRt.setReverseLookup("");
+
+            // Verify fresh SmartCantonese (no SmartCantonese.plist) defaults to NewYale multi-habit
+            // with Jyutping demoted last, full multi-habit phrases, anti-split caang, moh, and all 7 benchmarks.
+            std::filesystem::path nyDefaultUser = tempUser / "FreshNewYaleDefaultUser";
+            std::filesystem::remove_all(nyDefaultUser, ec);
+            std::filesystem::create_directories(nyDefaultUser, ec);
+            {
+                KeyKeyEngineRuntime nyRt(dataDir, nyDefaultUser.wstring(), "zh_HK", false);
+                auto nySess = nyRt.createSession();
+                Expect(static_cast<bool>(nySess),
+                       "Section 23c-newyale: Fresh SmartCantonese default NewYale session created");
+                nySess->activate();
+                auto typeNy = [&](const std::string& keys) -> KeyKeyStepResult {
+                    nySess->clearComposition();
+                    KeyKeyStepResult r;
+                    for (char ch : keys) r = nySess->handleOVKey(static_cast<uint32_t>(ch), 0);
+                    return r;
+                };
+                auto nyPage1Has = [&](const std::string& keys, const std::wstring& target) -> bool {
+                    KeyKeyStepResult r = typeNy(keys);
+                    if (!r.candidateVisible) return false;
+                    for (size_t i = 0; i < r.candidates.size() && i < 10; ++i) {
+                        if (r.candidates[i] == target) return true;
+                    }
+                    return false;
+                };
+                Expect(typeNy("orhaiheungkongyan").composingText == L"\u6211\u4FC2\u9999\u6E2F\u4EBA",
+                       "Section 23c-newyale: Fresh SmartCantonese default NewYale decodes orhaiheungkongyan -> 我係香港人");
+                Expect(typeNy("janhai").composingText == L"\u771F\u4FC2",
+                       "Section 23c-newyale: Fresh SmartCantonese default NewYale decodes janhai -> 真係 (Yale before Jyutping)");
+                KeyKeyStepResult nyCaang = typeNy("caang");
+                Expect(nyCaang.composingText == L"\u6A59" && nyPage1Has("caang", L"\u6490"),
+                       "Section 23c-newyale: Fresh SmartCantonese default NewYale keeps caang -> 橙/撐 on Page 1 without gibberish split");
+                Expect(nyPage1Has("moh", L"\u9EBC"),
+                       "Section 23c-newyale: Fresh SmartCantonese default NewYale keeps moh -> 麼 on Page 1");
+                Expect(nyPage1Has("jan", L"\u771F") && !nyPage1Has("jan", L"\u4EBA"),
+                       "Section 23c-newyale: Fresh SmartCantonese default NewYale demotes Jyutping 人 off Page 1 on jan");
+                Expect(nyPage1Has("kwan", L"\u95DC") && nyPage1Has("gwaan", L"\u95DC") && nyPage1Has("guan", L"\u95DC") &&
+                       nyPage1Has("pak", L"\u67CF") && nyPage1Has("paak", L"\u67CF") &&
+                       nyPage1Has("chi", L"\u5FD7") && nyPage1Has("ji", L"\u5FD7") && nyPage1Has("zi", L"\u5FD7") &&
+                       nyPage1Has("ka", L"\u5BB6") && nyPage1Has("ga", L"\u5BB6") && nyPage1Has("gaa", L"\u5BB6") &&
+                       nyPage1Has("pan", L"\u8CD3") && nyPage1Has("ban", L"\u8CD3") &&
+                       nyPage1Has("kit", L"\u5091") && nyPage1Has("git", L"\u5091") &&
+                       nyPage1Has("chun", L"\u4FCA") && nyPage1Has("jeun", L"\u4FCA") && nyPage1Has("jun", L"\u4FCA") && nyPage1Has("zeon", L"\u4FCA"),
+                       "Section 23c-newyale: Fresh SmartCantonese default NewYale surfaces all 7 multi-habit benchmarks on Page 1");
+                nySess->deactivate();
+            }
+            std::filesystem::remove_all(nyDefaultUser, ec);
         }
 
         Expect(cRt.appearanceSettings().playSoundOnTypingError,
@@ -2310,15 +2372,22 @@ int main(int argc, char* argv[]) {
         Expect(typeAndCommitSoul("dim") == L"\u6382" || typeAndCommitSoul("dimqq") == L"\u6382", "Section 24a: HK colloquial dimqq -> 掂");
         Expect(typeAndCommitSoul("lai") == L"\u569F", "Section 24a: Everyday HK BMP lai -> 嚟 (ahead of Ext-A)");
         Expect(typeAndCommitSoul("bei") == L"\u4FFE", "Section 24a: Everyday HK BMP bei -> 俾 (ahead of Ext-A)");
-        Expect(typeAndCommitSoul("lei") != L"\u4F60", "Section 24a: Default FuzzyLazySounds=false keeps lei distinct from 你");
+        Expect(typeAndCommitSoul("lei") == L"\u4F60", "Section 24a: Fresh default NewYale maps spoken lei -> 你 out of the box");
+        {
+            std::ofstream sy(soulUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            sy << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+               << "<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string></dict></plist>\n";
+        }
+        sRt.checkAndReloadConfigIfNeeded(true);
+        Expect(typeAndCommitSoul("lei") != L"\u4F60", "Section 24a: Strict Yale with default FuzzyLazySounds=false keeps lei distinct from 你");
         {
             std::ofstream fz(soulUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
             fz << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-               << "<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string></dict></plist>\n";
+               << "<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string><key>FuzzyLazySounds</key><string>true</string></dict></plist>\n";
         }
         sRt.checkAndReloadConfigIfNeeded(true);
-        Expect(typeAndCommitSoul("lei") == L"\u4F60", "Section 24a: Opt-in HK lazy-sound lei -> 你 still ranks #1");
-        Expect(typeAndCommitSoul("ngak") == L"\u5443", "Section 24a: Opt-in HK lazy-sound ngak -> 呃 still resolves cleanly");
+        Expect(typeAndCommitSoul("lei") == L"\u4F60", "Section 24a: Strict Yale opt-in HK lazy-sound lei -> 你 still ranks #1");
+        Expect(typeAndCommitSoul("ngak") == L"\u5443", "Section 24a: Strict Yale opt-in HK lazy-sound ngak -> 呃 still resolves cleanly");
         std::filesystem::remove(soulUser / "com.keykeywin.KeyKey.SmartCantonese.plist", ec);
         sRt.checkAndReloadConfigIfNeeded(true);
 
@@ -3777,11 +3846,30 @@ int main(int argc, char* argv[]) {
 
         // Full-corpus cooked lexicon check (when full YuetYam+Rime corpus > 100K unigrams is present)
         if (p11Rt.unigramCount() > 100000) {
+            // Default SmartCantonese (NewYale): `moh` matches NewYale.cin with 麼 at #5 (< 6) alongside 磨/魔/摩.
+            KeyKeyStepResult nyMoh;
+            for (char ch : std::string("moh")) nyMoh = s11->handleOVKey(static_cast<uint32_t>(ch), 0);
+            auto nyMohIt = std::find(nyMoh.candidates.begin(), nyMoh.candidates.end(), L"\u9EBC");
+            bool nyHasMo1 = std::find(nyMoh.candidates.begin(), nyMoh.candidates.end(), L"\u78E8") != nyMoh.candidates.end();
+            bool nyHasMo2 = std::find(nyMoh.candidates.begin(), nyMoh.candidates.end(), L"\u9B54") != nyMoh.candidates.end();
+            bool nyHasMo3 = std::find(nyMoh.candidates.begin(), nyMoh.candidates.end(), L"\u6469") != nyMoh.candidates.end();
+            Expect(nyMohIt != nyMoh.candidates.end() && (nyMohIt - nyMoh.candidates.begin()) < 6 &&
+                   nyHasMo1 && nyHasMo2 && nyHasMo3,
+                   "Section 31: Cooked default NewYale `moh` puts 麼 in top 6 and 磨/魔/摩/麼 on Page 1");
+            s11->clearComposition();
+
+            // Explicit Yale scheme: `mo` is solely /mo/ (puts 麼 in top 6) and `moh` keeps 磨/魔/摩/麼 on Page 1.
+            {
+                std::ofstream yPlist(p11User / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+                yPlist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                       << "<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string></dict></plist>\n";
+            }
+            p11Rt.checkAndReloadConfigIfNeeded(true);
             KeyKeyStepResult yMo;
             for (char ch : std::string("mo")) yMo = s11->handleOVKey(static_cast<uint32_t>(ch), 0);
             auto yMoIt = std::find(yMo.candidates.begin(), yMo.candidates.end(), L"\u9EBC");
             Expect(yMoIt != yMo.candidates.end() && (yMoIt - yMo.candidates.begin()) < 6,
-                   "Section 31: Cooked SmartCantonese `mo` puts 麼 in top 6 of Page 1");
+                   "Section 31: Cooked SmartCantonese Yale `mo` puts 麼 in top 6 of Page 1");
             KeyKeyStepResult yMoh = s11->handleOVKey('h', 0);
             bool hasMo1 = std::find(yMoh.candidates.begin(), yMoh.candidates.end(), L"\u78E8") != yMoh.candidates.end();
             bool hasMo2 = std::find(yMoh.candidates.begin(), yMoh.candidates.end(), L"\u9B54") != yMoh.candidates.end();
@@ -3790,6 +3878,8 @@ int main(int argc, char* argv[]) {
             Expect(hasMo1 && hasMo2 && hasMo3 && hasMo4,
                    "Section 31: Cooked Yale `moh` puts 磨/魔/摩/麼 on Page 1");
             s11->clearComposition();
+            std::filesystem::remove(p11User / "com.keykeywin.KeyKey.SmartCantonese.plist", ec);
+            p11Rt.checkAndReloadConfigIfNeeded(true);
         }
         s11->deactivate();
     }

@@ -235,8 +235,9 @@ END OF TERMS AND CONDITIONS
 ### 8b. NewYale Multi-Habit Cantonese Table (`DataTables/NewYale.cin`, `MIT` Compilation / `CC-BY-4.0` Adapted Material)
 
 - **Author:** Keith Li (`https://keithli.com`, `https://www.linkedin.com/in/keithlihk/`)
-- **File Bundled:** `DataTables/NewYale.cin` (SHA-256: `23759881b5d9ea72e172add8b34cc9a44a6b4af28c6cf0534c8d843deb753a6d`, `2,288` keys, `27,050` unique characters, `162,493` `%chardef` definitions)
-- **Origin & Description:** Clean-room, deterministic multi-habit Hong Kong Cantonese single-character `.cin` table (`新耶魯 / NewYale`) uniting Cantonese Yale (including low-register `-h`), LSHK Jyutping, Sidney Lau, EduHK/ILE, Guangdong/Pinyin-influenced spellings, and traditional Hong Kong personal/place-name habits with 1-hop spoken lazy-sound (`懶音`) expansion.
+- **Upstream Repository:** `https://github.com/keithligh/NewYale` (commit `6f41134`)
+- **File Bundled:** `DataTables/NewYale.cin` (SHA-256: `f771916ba352172d14e82f93db35c7efc5b65ec9060aecd1e649077e0eabe164`, `2,278` keys, `27,050` unique characters, `160,070` `%chardef` definitions)
+- **Origin & Description:** Clean-room, deterministic multi-habit Hong Kong Cantonese single-character `.cin` table (`新耶魯 / NewYale`) uniting Cantonese Yale (including low-register `-h`), Sidney Lau, traditional Hong Kong personal/place-name & English-style habits, EduHK/ILE (non-`j*`), Guangdong/Pinyin-influenced spellings, and 1-hop spoken lazy-sound (`懶音`) expansion, with LSHK Jyutping and academic `j- = /j/` accommodated in a dedicated lowest-priority tier.
 - **License & Upstream Attribution:** Clean-room phonological rules and compilation are MIT-licensed; because `DataTables/NewYale.cin` incorporates `rime/rime-cantonese` readings (`jyut6ping3.chars.dict.yaml` @ `259f0e48bba840c3a2e0d117539e96937f3d89bc`, `CC-BY-4.0`, CanCLID & Rime Cantonese contributors, no endorsement implied — see Section 2) alongside `yuetyam/jyutping` (`jyutping.txt` @ `d9bcc17fa49ae3398b68cae81e2188d568f7c614`, `CC0-1.0` — see Section 3), downstream redistribution of `DataTables/NewYale.cin` remains subject to the `CC-BY-4.0` attribution terms (`https://creativecommons.org/licenses/by/4.0/`), which are also embedded directly inside the `#` header of `DataTables/NewYale.cin`.
 
 ---

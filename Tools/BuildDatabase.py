@@ -47,6 +47,8 @@ OPENCC_COMMIT = "4a864b33bb70ebd3254a05e332e8a8c64d3895b5"
 YUETYAM_COMMIT = "d9bcc17fa49ae3398b68cae81e2188d568f7c614"
 RIME_CANTONESE_COMMIT = "259f0e48bba840c3a2e0d117539e96937f3d89bc"
 CANGJIE5_COMMIT = "c9b64e77951cba48bdfa5de8eaedd1a908666b9b"
+# Vendored from standalone `github.com/keithligh/NewYale` (commit `6f41134`, MIT compilation / CC-BY-4.0 Adapted Material).
+EXPECTED_NEWYALE_CIN_SHA256 = "f771916ba352172d14e82f93db35c7efc5b65ec9060aecd1e649077e0eabe164"
 
 # Strictly permissive (MIT / CC0-1.0 / Apache-2.0 / CC-BY-4.0; zero BSD-3-Clause) pinned artifacts only.
 PINNED_ARTIFACTS = {
@@ -334,6 +336,23 @@ def main() -> int:
     for p in (tmp_db, tmp_klm):
         if os.path.exists(p):
             os.remove(p)
+
+    newyale_cin_path = os.path.join(args.repo_root, "DataTables", "NewYale.cin")
+    if not os.path.isfile(newyale_cin_path):
+        print(
+            f"[BuildDatabase] ERROR: Missing vendored NewYale.cin at {newyale_cin_path}",
+            file=sys.stderr,
+        )
+        return 2
+    actual_newyale_sha = sha256_file(newyale_cin_path)
+    if actual_newyale_sha != EXPECTED_NEWYALE_CIN_SHA256:
+        print(
+            f"[BuildDatabase] ERROR: Vendored DataTables/NewYale.cin SHA-256 mismatch: "
+            f"expected {EXPECTED_NEWYALE_CIN_SHA256}, got {actual_newyale_sha}",
+            file=sys.stderr,
+        )
+        return 2
+    print(f"[BuildDatabase] Verified vendored DataTables/NewYale.cin ({actual_newyale_sha[:12]}...)")
 
     extra_flags = []
     if not args.from_source_only:

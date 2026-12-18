@@ -575,6 +575,10 @@ namespace KeyKeyInstaller
             {
                 cantoDoc.SetString("RomanizationScheme", optionalScheme);
             }
+            else if (!cantoDoc.Strings.ContainsKey("RomanizationScheme"))
+            {
+                cantoDoc.SetString("RomanizationScheme", "NewYale");
+            }
             // Strip legacy ShowCandidateListWithSpace residue and explicitly seed Space=SendCandidate
             // (matching Google Cantonese Input & Rime), FuzzyLazySounds=false, and
             // EnableInitialAbbreviations=false when unset (preserving any explicit user-saved choice).
@@ -1085,21 +1089,24 @@ namespace KeyKeyInstaller
                 ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
                 PlistDocument legacyAfter = PlistStore.Load(legacyCantoPath);
                 if (legacyAfter.Strings.ContainsKey("ShowCandidateListWithSpace") ||
+                    legacyAfter.GetString("RomanizationScheme", "") != "NewYale" ||
                     !legacyAfter.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey") ||
                     legacyAfter.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) != true ||
                     !legacyAfter.Strings.ContainsKey("FuzzyLazySounds") ||
                     legacyAfter.GetBool("FuzzyLazySounds", true) != false ||
                     !legacyAfter.Strings.ContainsKey("EnableInitialAbbreviations") ||
                     legacyAfter.GetBool("EnableInitialAbbreviations", true) != false)
-                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed Space=true / FuzzyLazySounds=false / EnableInitialAbbreviations=false.");
+                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed RomanizationScheme=NewYale / Space=true / FuzzyLazySounds=false / EnableInitialAbbreviations=false.");
 
+                legacyAfter.SetString("RomanizationScheme", "Yale");
                 legacyAfter.SetBool("UseSpaceAsFirstCandidateSelectionKey", false);
                 legacyAfter.SetBool("FuzzyLazySounds", true);
                 legacyAfter.SetBool("EnableInitialAbbreviations", true);
                 PlistStore.SaveAtomic(legacyCantoPath, legacyAfter);
                 ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
                 PlistDocument legacyPreserved = PlistStore.Load(legacyCantoPath);
-                if (legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
+                if (legacyPreserved.GetString("RomanizationScheme", "") != "Yale" ||
+                    legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
                     !legacyPreserved.GetBool("FuzzyLazySounds", false) ||
                     !legacyPreserved.GetBool("EnableInitialAbbreviations", false))
                     throw new Exception("EnsureSmartCantoneseDefaults overwrote explicit user-saved SmartCantonese preferences.");
@@ -1284,6 +1291,15 @@ namespace KeyKeyInstaller
                     upgEduWiz.GetResolvedPersonalizationForTest(out selIm, out selScheme, out selTheme);
                     if (selIm != "SmartCantonese" || selScheme != "EduHK")
                         throw new Exception("Upgrade SetupWizardForm clobbered EduHK when PrimaryInputMethod was absent: im=" + selIm + ", scheme=" + selScheme);
+                }
+
+                // Verify fresh SetupWizardForm defaults to SmartCantonese + NewYale
+                using (var freshWiz = new SetupWizardForm(isolatedDir, "S-1-5-21-0", Path.Combine(isolatedDir, "fresh_wizard_appdata"), "zh-HK", 1.0f))
+                {
+                    string fIm, fScheme, fTheme;
+                    freshWiz.GetResolvedPersonalizationForTest(out fIm, out fScheme, out fTheme);
+                    if (fIm != "SmartCantonese" || fScheme != "NewYale" || fTheme != "Auto")
+                        throw new Exception("Fresh SetupWizardForm did not default to SmartCantonese/NewYale/Auto: im=" + fIm + ", scheme=" + fScheme + ", theme=" + fTheme);
                 }
 
                 // 7. Verify SanitizeInstalledVersion and upgrade-mode 1-click Step 0 state
@@ -2006,8 +2022,9 @@ namespace KeyKeyInstaller
             // Step 2
             private Panel _stepPersonalize;
             private GroupBox _grpIm;
+            private RadioButton _rbNewYale;
+            private RadioButton _rbNewYaleCin;
             private RadioButton _rbYale;
-            private RadioButton _rbJyutping;
             private RadioButton _rbRelaxHk;
             private RadioButton _rbQuick5;
             private RadioButton _rbCj5;
@@ -2015,6 +2032,7 @@ namespace KeyKeyInstaller
             private RadioButton _rbCj3;
             private RadioButton _rbStroke5;
             private RadioButton _rbBpmf;
+            private RadioButton _rbJyutping;
             private GroupBox _grpTheme;
             private RadioButton _rbThemeAuto;
             private RadioButton _rbThemeClassic;
@@ -2165,8 +2183,9 @@ namespace KeyKeyInstaller
                     if (!string.IsNullOrWhiteSpace(existingIm))
                     {
                         _preservedPrimaryIm = existingIm;
+                        _rbNewYale.Checked = false;
+                        _rbNewYaleCin.Checked = false;
                         _rbYale.Checked = false;
-                        _rbJyutping.Checked = false;
                         _rbRelaxHk.Checked = false;
                         _rbQuick5.Checked = false;
                         _rbCj5.Checked = false;
@@ -2174,6 +2193,7 @@ namespace KeyKeyInstaller
                         _rbCj3.Checked = false;
                         _rbStroke5.Checked = false;
                         _rbBpmf.Checked = false;
+                        _rbJyutping.Checked = false;
 
                         if (string.Equals(existingIm, "SmartCantonese", StringComparison.Ordinal))
                         {
@@ -2181,17 +2201,23 @@ namespace KeyKeyInstaller
                             {
                                 _rbJyutping.Checked = true;
                             }
+                            else if (string.Equals(existingScheme, "Yale", StringComparison.OrdinalIgnoreCase))
+                            {
+                                _rbYale.Checked = true;
+                            }
                             else if (string.Equals(existingScheme, "SidneyLau", StringComparison.OrdinalIgnoreCase) ||
                                      string.Equals(existingScheme, "EduHK", StringComparison.OrdinalIgnoreCase))
                             {
                                 _preservedCantoScheme = existingScheme;
-                                _rbYale.Checked = true;
+                                _rbNewYale.Checked = true;
                             }
                             else
                             {
-                                _rbYale.Checked = true;
+                                _rbNewYale.Checked = true;
                             }
                         }
+                        else if (string.Equals(existingIm, "Generic-NewYale-cin", StringComparison.Ordinal))
+                            _rbNewYaleCin.Checked = true;
                         else if (string.Equals(existingIm, "Generic-Relaxhk-cin", StringComparison.Ordinal))
                             _rbRelaxHk.Checked = true;
                         else if (string.Equals(existingIm, "Generic-simplex5-hk-cin", StringComparison.Ordinal))
@@ -2214,6 +2240,10 @@ namespace KeyKeyInstaller
                         if (string.Equals(existingScheme, "Jyutping", StringComparison.OrdinalIgnoreCase))
                         {
                             _rbJyutping.Checked = true;
+                        }
+                        else if (string.Equals(existingScheme, "Yale", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _rbYale.Checked = true;
                         }
                     }
 
@@ -2248,7 +2278,7 @@ namespace KeyKeyInstaller
                     {
                         cantoScheme = !string.IsNullOrWhiteSpace(_preservedCantoScheme)
                             ? _preservedCantoScheme
-                            : (_rbJyutping.Checked ? "Jyutping" : "Yale");
+                            : (_rbJyutping.Checked ? "Jyutping" : (_rbYale.Checked ? "Yale" : "NewYale"));
                     }
                     else
                     {
@@ -2258,8 +2288,9 @@ namespace KeyKeyInstaller
                 else
                 {
                     primaryIm = "SmartCantonese";
-                    cantoScheme = "Yale";
-                    if (_rbJyutping.Checked) { primaryIm = "SmartCantonese"; cantoScheme = "Jyutping"; }
+                    cantoScheme = "NewYale";
+                    if (_rbNewYaleCin.Checked) { primaryIm = "Generic-NewYale-cin"; cantoScheme = ""; }
+                    else if (_rbYale.Checked) { primaryIm = "SmartCantonese"; cantoScheme = "Yale"; }
                     else if (_rbRelaxHk.Checked) { primaryIm = "Generic-Relaxhk-cin"; cantoScheme = ""; }
                     else if (_rbQuick5.Checked) { primaryIm = "Generic-simplex5-hk-cin"; cantoScheme = ""; }
                     else if (_rbCj5.Checked) { primaryIm = "Generic-cj5-hk-cin"; cantoScheme = ""; }
@@ -2267,6 +2298,7 @@ namespace KeyKeyInstaller
                     else if (_rbCj3.Checked) { primaryIm = "Generic-cj-cin"; cantoScheme = ""; }
                     else if (_rbStroke5.Checked) { primaryIm = "Generic-stroke5-cin"; cantoScheme = ""; }
                     else if (_rbBpmf.Checked) { primaryIm = "SmartMandarin"; cantoScheme = ""; }
+                    else if (_rbJyutping.Checked) { primaryIm = "SmartCantonese"; cantoScheme = "Jyutping"; }
                 }
 
                 if (!_userChangedTheme && !string.IsNullOrWhiteSpace(_preservedThemeMode))
@@ -2558,7 +2590,7 @@ namespace KeyKeyInstaller
                 pStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
                 _grpIm = new WinFormsDpiHelper.WidthAwareGroupBox { Dock = DockStyle.Top, AutoSize = true, Padding = SPad(12, 8, 12, 10), Margin = SPad(0, 0, 0, 10) };
-                var imGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 5 };
+                var imGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 6 };
                 imGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
                 imGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2566,15 +2598,18 @@ namespace KeyKeyInstaller
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                _rbYale = new RadioButton { AutoSize = true, Checked = true, Margin = SPad(4, 3, 8, 3) };
-                _rbJyutping = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
-                _rbRelaxHk = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
-                _rbQuick5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
-                _rbCj5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
-                _rbQuick3 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
-                _rbCj3 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
-                _rbStroke5 = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
-                _rbBpmf = new RadioButton { AutoSize = true, Margin = SPad(4, 3, 8, 3) };
+                imGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                _rbNewYale = new RadioButton { AutoSize = true, Checked = true, Margin = SPad(4, 2, 8, 2) };
+                _rbNewYaleCin = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbYale = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbRelaxHk = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbQuick5 = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbCj5 = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbQuick3 = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbCj3 = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbStroke5 = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbBpmf = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
+                _rbJyutping = new RadioButton { AutoSize = true, Margin = SPad(4, 2, 8, 2) };
                 EventHandler onImRadioChanged = (s, e) =>
                 {
                     var rb = s as RadioButton;
@@ -2583,20 +2618,22 @@ namespace KeyKeyInstaller
                         _userChangedIm = true;
                     }
                 };
-                foreach (var rb in new[] { _rbYale, _rbJyutping, _rbRelaxHk, _rbQuick5, _rbCj5, _rbQuick3, _rbCj3, _rbStroke5, _rbBpmf })
+                foreach (var rb in new[] { _rbNewYale, _rbNewYaleCin, _rbYale, _rbRelaxHk, _rbQuick5, _rbCj5, _rbQuick3, _rbCj3, _rbStroke5, _rbBpmf, _rbJyutping })
                 {
                     rb.CheckedChanged += onImRadioChanged;
                 }
-                imGrid.Controls.Add(_rbYale, 0, 0);
-                imGrid.Controls.Add(_rbJyutping, 1, 0);
-                imGrid.Controls.Add(_rbRelaxHk, 0, 1);
-                imGrid.SetColumnSpan(_rbRelaxHk, 2);
+                imGrid.Controls.Add(_rbNewYale, 0, 0);
+                imGrid.Controls.Add(_rbNewYaleCin, 1, 0);
+                imGrid.Controls.Add(_rbYale, 0, 1);
+                imGrid.Controls.Add(_rbRelaxHk, 1, 1);
                 imGrid.Controls.Add(_rbQuick5, 0, 2);
                 imGrid.Controls.Add(_rbCj5, 1, 2);
                 imGrid.Controls.Add(_rbQuick3, 0, 3);
                 imGrid.Controls.Add(_rbCj3, 1, 3);
                 imGrid.Controls.Add(_rbStroke5, 0, 4);
                 imGrid.Controls.Add(_rbBpmf, 1, 4);
+                imGrid.Controls.Add(_rbJyutping, 0, 5);
+                imGrid.SetColumnSpan(_rbJyutping, 2);
                 _grpIm.Controls.Add(imGrid);
                 pStack.Controls.Add(_grpIm, 0, 0);
 
@@ -2759,9 +2796,9 @@ namespace KeyKeyInstaller
                     "KeyKeyWin 由 Keith Li 創作\r\n" +
                     "授權條款：MIT 開源軟件（輸入法引擎 100% 離線、零追蹤、無廣告）\r\n\r\n" +
                     "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
-                    "• 智慧粵語：支援耶魯拼音（預設）、香港粵拼 (Jyutping)、劉錫祥及教院拼音，可自選空白鍵送出候選字或翻頁。\r\n" +
+                    "• 智慧粵語：預設採用跨習慣新耶魯 (NewYale)，並支援耶魯、劉錫祥、教院及香港粵拼 (Jyutping，排最後)，可自選空白鍵送出候選字或翻頁。\r\n" +
                     "• 鬆馳粵拼 (RelaxHK)：內建 Keith Li 個人持續修訂的粵拼 .cin，具備寬鬆拼法容錯，接受多種常見廣東話懶音變體。\r\n" +
-                    "• 新耶魯 (NewYale)：內建跨習慣單字香港粵語 .cin，融合耶魯、粵拼、劉錫祥、教院、廣東拼音及傳統香港人名／地名拼法。\r\n" +
+                    "• 新耶魯 (NewYale)：內建跨習慣單字香港粵語 .cin，融合耶魯、劉錫祥、傳統香港人名／地名、教院、廣東拼音（粵拼排最後）。\r\n" +
                     "• 香港速成五代、倉頡五代（香港字形）、經典 KeyKey 速成三代、倉頡三代與五筆畫。\r\n" +
                     "• 原汁原味 .cin 自訂碼表支援：於檔案總管雙擊任何有效的 .cin 檔案即可匯入。\r\n" +
                     "• 完整保留關聯詞、反查字根、符號表與好打注音。\r\n\r\n" +
@@ -2776,9 +2813,9 @@ namespace KeyKeyInstaller
                     "KeyKeyWin 由 Keith Li 创作\r\n" +
                     "许可协议：MIT 开源软件（输入法引擎 100% 离线、零追踪、无广告）\r\n\r\n" +
                     "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
-                    "• 智慧粤语：支持耶鲁拼音（默认）、香港粤拼 (Jyutping)、刘锡祥及教院拼音，可自选空格键送出候选字或翻页。\r\n" +
+                    "• 智慧粤语：默认采用跨习惯新耶鲁 (NewYale)，并支持耶鲁、刘锡祥、教院及香港粤拼 (Jyutping，排最后)，可自选空格键送出候选字或翻页。\r\n" +
                     "• 松驰粤拼 (RelaxHK)：内置 Keith Li 个人持续修订的粤拼 .cin，具备宽松拼法容错，接受多种常见广东话懒音变体。\r\n" +
-                    "• 新耶鲁 (NewYale)：内置跨习惯单字香港粤语 .cin，融合耶鲁、粤拼、刘锡祥、教院、广东拼音及传统香港人名／地名拼法。\r\n" +
+                    "• 新耶鲁 (NewYale)：内置跨习惯单字香港粤语 .cin，融合耶鲁、刘锡祥、传统香港人名／地名、教院、广东拼音（粤拼排最后）。\r\n" +
                     "• 香港速成五代、仓颉五代（香港字形）、经典 KeyKey 速成三代、仓颉三代与五笔画。\r\n" +
                     "• 原汁原味 .cin 自定义码表支持：在资源管理器双击任意有效的 .cin 文件即可导入。\r\n" +
                     "• 完整保留关联词、反查字根、符号表与好打注音。\r\n\r\n" +
@@ -2793,9 +2830,9 @@ namespace KeyKeyInstaller
                     "KeyKeyWin created by Keith Li\r\n" +
                     "License: MIT Open-Source Software (100% offline IME engine, zero telemetry)\r\n\r\n" +
                     "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
-                    "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (send candidate or next page).\r\n" +
+                    "• Smart Cantonese: NewYale multi-habit (default), Yale, Sidney Lau, EduHK, and LSHK Jyutping (last) with configurable Space key (send candidate or next page).\r\n" +
                     "• RelaxHK Cantonese (鬆馳粵拼): Bundled Keith Li's personal Cantonese .cin with relaxed spelling tolerance accepting common lazy-sound (懶音) variants.\r\n" +
-                    "• NewYale Cantonese (新耶魯): Bundled multi-habit Hong Kong Cantonese single-character .cin uniting Yale, Jyutping, Sidney Lau, EduHK, Guangdong, and traditional HK personal/place-name spellings.\r\n" +
+                    "• NewYale Cantonese (新耶魯): Bundled multi-habit Hong Kong Cantonese single-character .cin uniting Yale, Sidney Lau, traditional HK personal/place-name spellings, EduHK, Guangdong, and Jyutping (lowest priority).\r\n" +
                     "• Hong Kong Quick 5 & Cangjie 5, classic KeyKey Quick 3 & Cangjie 3, and 5-Stroke.\r\n" +
                     "• Authentic Generic .cin table support: double-click any valid .cin file in Explorer to import.\r\n" +
                     "• Classic Associated Phrases, Reverse Lookup, Symbol Picker, and Smart Bopomofo Phonetic.\r\n\r\n" +
@@ -2805,15 +2842,17 @@ namespace KeyKeyInstaller
                     "• McBopomofo (MIT) · OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0) · OpenCC (Apache-2.0)");
 
                 _grpIm.Text = T("選擇您的預設主要輸入法（可隨時在偏好設定新增或切換）", "选择您的默认主要输入法（可随时在偏好设置新增或切换）", "Choose Your Default Primary Input Method");
-                _rbYale.Text = T("智慧粵語：耶魯拼音 (Yale，推薦)", "智慧粤语：耶鲁拼音 (Yale，推荐)", "Smart Cantonese: Yale (Recommended)");
-                _rbJyutping.Text = T("智慧粵語：香港粵拼 (Jyutping)", "智慧粤语：香港粤拼 (Jyutping)", "Smart Cantonese: LSHK Jyutping");
-                _rbRelaxHk.Text = T("鬆馳粵拼 (RelaxHK，Keith Li 自訂懶音容錯 .cin)", "松驰粤拼 (RelaxHK，Keith Li 自定义懒音容错 .cin)", "RelaxHK Cantonese (Keith Li's relaxed lazy-sound .cin)");
+                _rbNewYale.Text = T("智慧粵語：新耶魯（跨習慣，推薦）", "智慧粤语：新耶鲁（跨习惯，推荐）", "Smart Cantonese: NewYale (Recommended)");
+                _rbNewYaleCin.Text = T("新耶魯（單字 .cin 碼表）", "新耶鲁（单字 .cin 码表）", "NewYale (Single-char .cin)");
+                _rbYale.Text = T("智慧粵語：傳統耶魯 (Yale)", "智慧粤语：传统耶鲁 (Yale)", "Smart Cantonese: Classic Yale");
+                _rbRelaxHk.Text = T("鬆馳粵拼 (RelaxHK .cin)", "松驰粤拼 (RelaxHK .cin)", "RelaxHK Cantonese (.cin)");
                 _rbQuick5.Text = T("速成五代（香港，預設常用字置頂）", "速成五代（香港，默认常用字置顶）", "Quick 5 (HK, MRU enabled)");
                 _rbCj5.Text = T("倉頡五代（香港字形）", "仓颉五代（香港字形）", "Cangjie 5 (HK glyphs)");
                 _rbQuick3.Text = T("速成三代（經典 KeyKey）", "速成三代（经典 KeyKey）", "Quick 3 (Classic KeyKey)");
                 _rbCj3.Text = T("倉頡三代（經典 KeyKey）", "仓颉三代（经典 KeyKey）", "Cangjie 3 (Classic KeyKey)");
                 _rbStroke5.Text = T("五筆畫（hspnz / 粵語 wsadz）", "五笔画（hspnz / 粤语 wsadz）", "5-Stroke (hspnz / Cantonese wsadz)");
                 _rbBpmf.Text = T("好打注音 (Smart Phonetic)", "好打注音 (Smart Phonetic)", "Smart Bopomofo Phonetic");
+                _rbJyutping.Text = T("智慧粵語：香港粵拼 (Jyutping)", "智慧粤语：香港粤拼 (Jyutping)", "Smart Cantonese: LSHK Jyutping");
 
                 _grpTheme.Text = T("候選字視窗配色風格", "候选字窗口配色风格", "Candidate Window Theme");
                 _rbThemeAuto.Text = T("Windows 11 自動深淺色 (Fluent Auto)", "Windows 11 自动深浅色 (Fluent Auto)", "Windows 11 Auto Light/Dark (Fluent)");

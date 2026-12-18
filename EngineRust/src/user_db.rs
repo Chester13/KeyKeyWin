@@ -31,7 +31,7 @@ pub fn qstring_to_user_reading(qstring: &str) -> String {
     qstring_to_bpmf_reading(qstring)
 }
 
-/// Validates and encodes a user-entered Mandarin Bopomofo OR Cantonese (Yale/Jyutping/SidneyLau/EduHK)
+/// Validates and encodes a user-entered Mandarin Bopomofo OR Cantonese (NewYale/Yale/SidneyLau/EduHK/Jyutping)
 /// reading into its canonical `user_unigrams.qstring` key.
 pub fn parse_validated_user_reading_qstring(
     reading: &str,
@@ -1399,7 +1399,7 @@ pub fn phrase_get_readings_for_char(system_db_path: &Path, single_char: &str) ->
 
     // `@CANTO_CONVERT:<scheme>:<csv_syllables>` converts canonical Jyutping syllables (e.g. `zan,hai`)
     // into the requested active romanization scheme purely in memory (no system DB required) so the
-    // Phrase Editor displays and round-trips Yale / SidneyLau / EduHK readings cleanly.
+    // Phrase Editor displays and round-trips NewYale / Yale / SidneyLau / EduHK / Jyutping readings cleanly.
     if let Some(rest) = single_char.strip_prefix("@CANTO_CONVERT:") {
         if let Some((scheme_name, body)) = rest.split_once(':') {
             let scheme = crate::cantonese::CantoneseScheme::from_name(scheme_name);
@@ -1465,7 +1465,7 @@ pub fn phrase_get_readings_for_char(system_db_path: &Path, single_char: &str) ->
     }
 
     // `@CANTO_SCHEME:<scheme>:<char>` returns toneless Cantonese syllables formatted in the user's
-    // active romanization scheme (`Yale`, `Jyutping`, `SidneyLau`, `EduHK`) for the Phrase Editor.
+    // active romanization scheme (`NewYale`, `Yale`, `SidneyLau`, `EduHK`, `Jyutping`) for the Phrase Editor.
     if let Some(rest) = single_char.strip_prefix("@CANTO_SCHEME:") {
         if let Some((scheme_name, target_char)) = rest.split_once(':') {
             if target_char.is_empty() {
@@ -2617,6 +2617,25 @@ mod tests {
         assert!(ex_rows.contains(&("唔該晒".to_string(), "粵簡:mgs".to_string())));
         assert!(phrase_remove_exclusion(&db2_path, "香港", "粵簡:hk"));
         assert!(phrase_remove_exclusion(&db2_path, "唔該晒", "粵簡:mgs"));
+        assert_eq!(phrase_get_exclusion_count(&db2_path), 0);
+
+        // NewYale `@C:@ny:<key>` multi-syllable ligature exclusion (`瓩`) displays as `粵耶:<key>`
+        // and round-trips cleanly through `phrase_remove_exclusion` (and legacy `粵:@ny:<key>`).
+        assert!(phrase_add_exclusion(&db2_path, "瓩", "粵耶:chinwa"));
+        assert_eq!(phrase_get_exclusion_count(&db2_path), 1);
+        assert_eq!(
+            phrase_get_exclusion_row(&db2_path, 0),
+            Some(("瓩".to_string(), "粵耶:chinwa".to_string()))
+        );
+        let ny_loaded = load_user_cache(&db2_path, 500).unwrap();
+        assert!(ny_loaded
+            .exclusions
+            .contains(&("@C:@ny:chinwa".to_string(), "瓩".to_string())));
+        assert!(phrase_remove_exclusion(&db2_path, "瓩", "粵耶:chinwa"));
+        assert_eq!(phrase_get_exclusion_count(&db2_path), 0);
+        // Legacy `"粵:@ny:<key>"` format still restores cleanly if persisted from an older UI row.
+        assert!(phrase_add_exclusion(&db2_path, "瓩", "粵:@ny:chinwa"));
+        assert!(phrase_remove_exclusion(&db2_path, "瓩", "粵:@ny:chinwa"));
         assert_eq!(phrase_get_exclusion_count(&db2_path), 0);
 
         let _ = fs::remove_dir_all(&dir);

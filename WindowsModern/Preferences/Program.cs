@@ -415,13 +415,14 @@ namespace KeyKeyPreferences
                 if (!reloaded.GetBool("ShouldShowFloatingBar", false))
                     throw new Exception("ShouldShowFloatingBar should default to true.");
                 var cantoDefaults = PlistStore.Load(PlistStore.PathForModule(isolatedDir, "SmartCantonese"));
-                if (cantoDefaults.GetBool("FuzzyLazySounds", true) ||
+                if (cantoDefaults.GetString("RomanizationScheme", "") != "NewYale" ||
+                    cantoDefaults.GetBool("FuzzyLazySounds", true) ||
                     cantoDefaults.GetBool("EnableInitialAbbreviations", true) ||
                     !cantoDefaults.GetBool("UseDynamicFrequency", false) ||
                     cantoDefaults.GetBool("AllowNumericToneInput", true) ||
                     !cantoDefaults.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) ||
                     cantoDefaults.GetString("CandidateSelectionKeys", "") != "1234567890")
-                    throw new Exception("SmartCantonese defaults should have FuzzyLazySounds=false, EnableInitialAbbreviations=false, UseDynamicFrequency=true, AllowNumericToneInput=false, UseSpaceAsFirstCandidateSelectionKey=true, and CandidateSelectionKeys=1234567890.");
+                    throw new Exception("SmartCantonese defaults should have RomanizationScheme=NewYale, FuzzyLazySounds=false, EnableInitialAbbreviations=false, UseDynamicFrequency=true, AllowNumericToneInput=false, UseSpaceAsFirstCandidateSelectionKey=true, and CandidateSelectionKeys=1234567890.");
 
                 // 1b. Verify live UI language hot-swap on Apply, disabled ChineseConverterToggleKey, and auto-filled phrase reading.
                 using (var langForm = new PreferencesForm(isolatedDir, systemDb, false, "zh-HK", false))

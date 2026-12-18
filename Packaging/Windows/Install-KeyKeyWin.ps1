@@ -572,6 +572,7 @@ function Ensure-SmartCantonesePlistDefaults {
         if ($null -eq $dict) {
             return
         }
+        $hasScheme = $false
         $hasUseSpace = $false
         $hasFuzzy = $false
         $hasAbbrev = $false
@@ -580,7 +581,9 @@ function Ensure-SmartCantonesePlistDefaults {
         for ($i = 0; $i -lt $nodes.Count; $i++) {
             $n = $nodes[$i]
             if ($n.NodeType -eq [System.Xml.XmlNodeType]::Element -and $n.Name -eq "key") {
-                if ($n.InnerText -eq "UseSpaceAsFirstCandidateSelectionKey") {
+                if ($n.InnerText -eq "RomanizationScheme") {
+                    $hasScheme = $true
+                } elseif ($n.InnerText -eq "UseSpaceAsFirstCandidateSelectionKey") {
                     $hasUseSpace = $true
                 } elseif ($n.InnerText -eq "FuzzyLazySounds") {
                     $hasFuzzy = $true
@@ -600,6 +603,7 @@ function Ensure-SmartCantonesePlistDefaults {
             }
         }
         foreach ($seed in @(
+            @("RomanizationScheme", $hasScheme, "NewYale"),
             @("UseSpaceAsFirstCandidateSelectionKey", $hasUseSpace, "true"),
             @("FuzzyLazySounds", $hasFuzzy, "false"),
             @("EnableInitialAbbreviations", $hasAbbrev, "false")

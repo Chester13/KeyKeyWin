@@ -2240,6 +2240,16 @@ int main(int argc, char* argv[]) {
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+    // Ensure a deterministic calling-thread keyboard state table regardless of live host
+    // Caps Lock / Num Lock / modifier state (SetKeyboardState is thread-local only and never
+    // modifies physical keyboard LEDs).
+    MSG initGuiMsg = {};
+    PeekMessageW(&initGuiMsg, nullptr, 0, 0, PM_NOREMOVE);
+    BYTE initialThreadKeys[256] = {};
+    GetKeyboardState(initialThreadKeys);
+    BYTE cleanThreadKeys[256] = {};
+    SetKeyboardState(cleanThreadKeys);
+
     std::wstring dllPath = KeyKeyEngineRuntime::Utf8ToWide(argv[1]);
     std::wstring dataDir = KeyKeyEngineRuntime::Utf8ToWide(argv[2]);
     std::filesystem::path uiAuditOutDir;
@@ -5124,6 +5134,11 @@ int main(int argc, char* argv[]) {
             // Section 15i: Extended Win+Space (>2.5s) foreground-return wait + same-thread
             // KeyKey -> English (foreign OPENCLOSE=0) -> KeyKey profile switch via ITfActiveLanguageProfileNotifySink
             {
+                BYTE savedKeys15i[256] = {};
+                GetKeyboardState(savedKeys15i);
+                BYTE plainKeys15i[256] = {};
+                SetKeyboardState(plainKeys15i);
+
                 MockThreadMgr profTm;
                 auto* profSvc = new KeyKeyTextService();
                 Expect(SUCCEEDED(profSvc->ActivateEx(&profTm, 74, 0)) &&
@@ -5214,6 +5229,7 @@ int main(int argc, char* argv[]) {
                 Expect(profTm.activeProfileSinkCount == 0,
                        "Section 15i: Deactivate cleanly unadvises ITfActiveLanguageProfileNotifySink");
                 profSvc->Release();
+                SetKeyboardState(savedKeys15i);
             }
 
             // Section 15j: Chromium Omnibox (IS_URL) & HTML <textarea> (IS_DEFAULT) VK_SPACE candidate paging:
@@ -5487,6 +5503,11 @@ int main(int argc, char* argv[]) {
                 Expect(SUCCEEDED(w1Svc->ActivateEx(&w1Tm, 120, 0)),
                        "Section 17: ActivateEx succeeds for Wave 1 TSF regression suite");
 
+                BYTE savedKeys17[256] = {};
+                GetKeyboardState(savedKeys17);
+                BYTE plainKeys17[256] = {};
+                SetKeyboardState(plainKeys17);
+
                 // 17a. B-08: Single-context Chromium floating-buffer password flip (IS_DEFAULT -> IS_PASSWORD)
                 //      must NOT keep eating keys when m_composition == nullptr and m_usingFloatingInputBuffer == true.
                 {
@@ -5619,6 +5640,7 @@ int main(int argc, char* argv[]) {
                            !w1Svc->candidateWindowForTest().isVisible(),
                            "Section 17c: Failed floating-buffer commit hides InputBufferWindow & CandidateWindow cleanly (B-10)");
                 }
+                SetKeyboardState(savedKeys17);
 
                 // 17d. B-03: SymbolWindow custom DropdownMenuRunner callback selects category cleanly
                 {
@@ -7927,6 +7949,7 @@ int main(int argc, char* argv[]) {
     }
 
     std::filesystem::remove_all(tempUser, ec);
+    SetKeyboardState(initialThreadKeys);
     CoUninitialize();
 
     if (g_failures > 0) {

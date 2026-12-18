@@ -1919,10 +1919,11 @@ namespace KeyKeyPreferences
             _cmbCantoScheme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(280) };
             _cmbCantoScheme.Items.AddRange(new object[]
             {
+                new KeyValuePair<string, string>("NewYale", T("新耶魯（跨習慣融合，預設）", "新耶鲁（跨习惯融合，默认）", "NewYale (Multi-Habit, Default)")),
                 new KeyValuePair<string, string>("Yale", T("耶魯粵語 (Yale)", "耶鲁粤语 (Yale)", "Yale Cantonese")),
-                new KeyValuePair<string, string>("Jyutping", T("香港粵拼 (Jyutping)", "香港粤拼 (Jyutping)", "LSHK Jyutping")),
                 new KeyValuePair<string, string>("SidneyLau", T("劉錫祥拼音 (Sidney Lau)", "刘锡祥拼音 (Sidney Lau)", "Sidney Lau")),
-                new KeyValuePair<string, string>("EduHK", T("教育學院拼音 (EduHK)", "教育学院拼音 (EduHK)", "EduHK / ILE"))
+                new KeyValuePair<string, string>("EduHK", T("教育學院拼音 (EduHK)", "教育学院拼音 (EduHK)", "EduHK / ILE")),
+                new KeyValuePair<string, string>("Jyutping", T("香港粵拼 (Jyutping)", "香港粤拼 (Jyutping)", "LSHK Jyutping"))
             });
             _cmbCantoScheme.DisplayMember = "Value";
             _cmbCantoScheme.SelectedIndexChanged += (s, e) =>
@@ -3462,9 +3463,10 @@ namespace KeyKeyPreferences
             string rawReading = existing != null ? (existing.Reading ?? string.Empty) : string.Empty;
             bool isCantoAbbrev = rawReading.StartsWith("\u7CB5\u7C21:", StringComparison.Ordinal);
             bool isCantoToned = rawReading.StartsWith("\u7CB5\u8ABF:", StringComparison.Ordinal);
-            bool isCanto = !isCantoAbbrev && !isCantoToned && rawReading.StartsWith("\u7CB5:", StringComparison.Ordinal);
+            bool isCantoNewYale = rawReading.StartsWith("\u7CB5\u8036:", StringComparison.Ordinal);
+            bool isCanto = !isCantoAbbrev && !isCantoToned && !isCantoNewYale && rawReading.StartsWith("\u7CB5:", StringComparison.Ordinal);
             string activeScheme = GetActiveCantoneseScheme();
-            string body = isCantoAbbrev || isCantoToned
+            string body = isCantoAbbrev || isCantoToned || isCantoNewYale
                 ? rawReading.Substring(3).Trim()
                 : (isCanto ? rawReading.Substring(2) : rawReading);
             string[] existingParts = body.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -3535,7 +3537,7 @@ namespace KeyKeyPreferences
             charGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
             var combos = new List<ComboBox>();
-            if (isCantoAbbrev || isCantoToned)
+            if (isCantoAbbrev || isCantoToned || isCantoNewYale)
             {
                 int row = charGrid.RowCount++;
                 charGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -3656,6 +3658,11 @@ namespace KeyKeyPreferences
                 else if (isCantoToned)
                 {
                     acceptedReading = "\u7CB5\u8ABF:" + updatedParts[0];
+                    ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
+                }
+                else if (isCantoNewYale)
+                {
+                    acceptedReading = "\u7CB5\u8036:" + updatedParts[0];
                     ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
                 }
                 else if (isCanto)
@@ -4064,19 +4071,19 @@ namespace KeyKeyPreferences
             stack.Controls.Add(new Label
             {
                 Text = T(
-                    "內建智慧粵語（耶魯、粵拼、劉錫祥、教院）、鬆馳粵拼 (RelaxHK，Keith Li 個人修訂的粵拼 .cin，具備寬鬆廣東話懶音拼法容錯)、\n" +
+                    "內建智慧粵語（新耶魯預設、耶魯、劉錫祥、教院、粵拼）、鬆馳粵拼 (RelaxHK，Keith Li 個人修訂的粵拼 .cin，具備寬鬆廣東話懶音拼法容錯)、" +
                     "新耶魯 (NewYale，跨習慣單字香港粵語 .cin)、倉頡五代（香港）、速成五代（香港）、倉頡三代、速成三代、五筆畫與注音，並支援匯入自訂 .cin 表格、常用字置頂與繁簡轉換。\n\n" +
                     "開放原始碼詞庫致謝（MIT License，詳見 THIRD_PARTY_NOTICES.md）：\n" +
                     "• RelaxHK 鬆馳粵拼 (Keith Li, MIT)  • NewYale 新耶魯 (Keith Li, MIT / CC-BY-4.0)  • OpenVanilla (MIT)\n" +
                     "• Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)  • Jackchows Cangjie5 HK (MIT)\n" +
                     "• McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
-                    "内置智慧粤语（耶鲁、粤拼、刘锡祥、教院）、松驰粤拼 (RelaxHK，Keith Li 个人修订的粤拼 .cin，具备宽松广东话懒音拼法容错)、\n" +
+                    "内置智慧粤语（新耶鲁默认、耶鲁、刘锡祥、教院、粤拼）、松驰粤拼 (RelaxHK，Keith Li 个人修订的粤拼 .cin，具备宽松广东话懒音拼法容错)、" +
                     "新耶鲁 (NewYale，跨习惯单字香港粤语 .cin)、仓颉五代（香港）、速成五代（香港）、仓颉三代、速成三代、五笔画与注音，并支持导入自定义 .cin 码表、常用字置顶与繁简转换。\n\n" +
                     "开源词库致谢（MIT License，详见 THIRD_PARTY_NOTICES.md）：\n" +
                     "• RelaxHK 松驰粤拼 (Keith Li, MIT)  • NewYale 新耶鲁 (Keith Li, MIT / CC-BY-4.0)  • OpenVanilla (MIT)\n" +
                     "• Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)  • Jackchows Cangjie5 HK (MIT)\n" +
                     "• McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
-                    "Includes Smart Cantonese (Yale, Jyutping, Sidney Lau, EduHK), RelaxHK Cantonese (Keith Li's personal Cantonese .cin\n" +
+                    "Includes Smart Cantonese (NewYale default, Yale, Sidney Lau, EduHK, Jyutping), RelaxHK Cantonese (Keith Li's personal Cantonese .cin " +
                     "with relaxed lazy-sound tolerance), NewYale Cantonese (multi-habit HK Cantonese .cin), Cangjie 5 (HK), Quick 5 (HK), Cangjie 3, Quick 3, 5-Stroke, and Phonetic.\n\n" +
                     "Open-Source Lexicon Attributions (MIT License, see THIRD_PARTY_NOTICES.md):\n" +
                     "• RelaxHK .cin (Keith Li, MIT)  • NewYale .cin (Keith Li, MIT / CC-BY-4.0)  • OpenVanilla (MIT)\n" +
@@ -4680,7 +4687,7 @@ namespace KeyKeyPreferences
                 }
             };
 
-            add("SmartCantonese", T("智慧粵語（耶魯／粵拼）", "智慧粤语（耶鲁／粤拼）", "Smart Cantonese (Yale/Jyutping)"));
+            add("SmartCantonese", T("智慧粵語（新耶魯／耶魯）", "智慧粤语（新耶鲁／耶鲁）", "Smart Cantonese (NewYale / Yale)"));
             add("Generic-Relaxhk-cin", T("鬆馳粵拼 (RelaxHK)", "松驰粤拼 (RelaxHK)", "RelaxHK Cantonese (鬆馳粵拼)"));
             add("Generic-NewYale-cin", T("新耶魯 (NewYale)", "新耶鲁 (NewYale)", "NewYale Cantonese (新耶魯)"));
             add("Generic-simplex5-hk-cin", T("速成五代（香港）", "速成五代（香港）", "Quick 5 (HK)"));
@@ -4805,15 +4812,17 @@ namespace KeyKeyPreferences
         {
             _cmbReverseLookup.Items.Clear();
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("", T("停用字根反查", "停用字根反查", "Disabled")));
-            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Yale", T("反查粵語耶魯拼音 (Yale)", "反查粤语耶鲁拼音 (Yale)", "Reverse Lookup: Cantonese Yale")));
-            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Jyutping", T("反查粵語粵拼 (Jyutping)", "反查粤语粤拼 (Jyutping)", "Reverse Lookup: Cantonese Jyutping")));
-            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-Relaxhk-cin", T("反查鬆馳粵拼 (RelaxHK)", "反查松驰粤拼 (RelaxHK)", "Reverse Lookup: RelaxHK Cantonese")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-NewYale-cin", T("反查新耶魯 (NewYale)", "反查新耶鲁 (NewYale)", "Reverse Lookup: NewYale Cantonese")));
+            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Yale", T("反查粵語耶魯拼音 (Yale)", "反查粤语耶鲁拼音 (Yale)", "Reverse Lookup: Cantonese Yale")));
+            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-SidneyLau", T("反查劉錫祥拼音 (Sidney Lau)", "反查刘锡祥拼音 (Sidney Lau)", "Reverse Lookup: Sidney Lau")));
+            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-EduHK", T("反查教育學院拼音 (EduHK)", "反查教育学院拼音 (EduHK)", "Reverse Lookup: EduHK / ILE")));
+            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-Relaxhk-cin", T("反查鬆馳粵拼 (RelaxHK)", "反查松驰粤拼 (RelaxHK)", "Reverse Lookup: RelaxHK Cantonese")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-cj5-hk-cin", T("反查倉頡五代（香港）", "反查仓颉五代（香港）", "Reverse Lookup: Cangjie 5 (HK)")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-cj-cin", T("反查倉頡三代", "反查仓颉三代", "Reverse Lookup: Cangjie 3")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-stroke5-cin", T("反查五筆畫", "反查五笔画", "Reverse Lookup: 5-Stroke")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Mandarin-bpmf-cin", T("反查注音讀音", "反查注音读音", "Reverse Lookup: Bopomofo")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Mandarin-bpmf-cin-HanyuPinyin", T("反查漢語拼音", "反查汉语拼音", "Reverse Lookup: Hanyu Pinyin")));
+            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Jyutping", T("反查粵語粵拼 (Jyutping)", "反查粤语粤拼 (Jyutping)", "Reverse Lookup: Cantonese Jyutping")));
 
             for (int i = 0; i < _installedGenericCins.Count; ++i)
             {
@@ -4968,9 +4977,9 @@ namespace KeyKeyPreferences
                     else if (string.Equals(selected.Id, "Generic-NewYale-cin", StringComparison.OrdinalIgnoreCase))
                     {
                         _lblGenericSubtitle.Text = T(
-                            "跨習慣單字香港粵語 .cin 碼表，融合耶魯、粵拼、劉錫祥、教院、廣東拼音及傳統香港人名／地名拼法並具懶音容錯。",
-                            "跨习惯单字香港粤语 .cin 码表，融合耶鲁、粤拼、刘锡祥、教院、广东拼音及传统香港人名／地名拼法并具懒音容错。",
-                            "Multi-habit Hong Kong Cantonese single-character .cin table uniting Yale, Jyutping, Sidney Lau, EduHK, Guangdong, and traditional HK personal/place-name spellings with lazy-sound tolerance.");
+                            "跨習慣單字香港粵語 .cin 碼表，融合耶魯、劉錫祥、傳統香港人名／地名、教院、廣東拼音（粵拼排最後）並具懶音容錯。",
+                            "跨习惯单字香港粤语 .cin 码表，融合耶鲁、刘锡祥、传统香港人名／地名、教院、广东拼音（粤拼排最后）并具懒音容错。",
+                            "Multi-habit Hong Kong Cantonese single-character .cin table uniting Yale, Sidney Lau, traditional HK personal/place-name spellings, EduHK, Guangdong, and Jyutping (lowest priority) with lazy-sound tolerance.");
                     }
                     else
                     {
@@ -5212,7 +5221,7 @@ namespace KeyKeyPreferences
             }
 
             // Cantonese
-            SelectComboByKey(_cmbCantoScheme, _cantoneseDoc.GetString("RomanizationScheme", "Yale"));
+            SelectComboByKey(_cmbCantoScheme, _cantoneseDoc.GetString("RomanizationScheme", "NewYale"));
             _chkCantoFuzzy.Checked = _cantoneseDoc.GetBool("FuzzyLazySounds", false);
             _chkCantoAbbrev.Checked = _cantoneseDoc.GetBool("EnableInitialAbbreviations", false);
             string cantoSelKeys = _cantoneseDoc.GetString("CandidateSelectionKeys", "1234567890");
@@ -5387,7 +5396,7 @@ namespace KeyKeyPreferences
             _generalDoc.SetArray("ActivatedAroundFilters", aroundFilters);
 
             string cantoSel = _cmbCantoSelKeys.SelectedItem != null ? _cmbCantoSelKeys.SelectedItem.ToString() : "1234567890";
-            _cantoneseDoc.SetString("RomanizationScheme", SelectedComboKey(_cmbCantoScheme, "Yale"));
+            _cantoneseDoc.SetString("RomanizationScheme", SelectedComboKey(_cmbCantoScheme, "NewYale"));
             _cantoneseDoc.SetBool("FuzzyLazySounds", _chkCantoFuzzy.Checked);
             _cantoneseDoc.SetBool("EnableInitialAbbreviations", _chkCantoAbbrev.Checked);
             _cantoneseDoc.SetString("CandidateSelectionKeys", cantoSel);
@@ -5859,9 +5868,9 @@ namespace KeyKeyPreferences
         {
             if (_cmbCantoScheme != null)
             {
-                return SelectedComboKey(_cmbCantoScheme, _cantoneseDoc != null ? _cantoneseDoc.GetString("RomanizationScheme", "Yale") : "Yale");
+                return SelectedComboKey(_cmbCantoScheme, _cantoneseDoc != null ? _cantoneseDoc.GetString("RomanizationScheme", "NewYale") : "NewYale");
             }
-            return _cantoneseDoc != null ? _cantoneseDoc.GetString("RomanizationScheme", "Yale") : "Yale";
+            return _cantoneseDoc != null ? _cantoneseDoc.GetString("RomanizationScheme", "NewYale") : "NewYale";
         }
 
         private void AutoFillReadingsSilent()
@@ -6516,7 +6525,7 @@ namespace KeyKeyPreferences
 
         public void SetCantoneseOptionsForTest(string scheme, bool fuzzy, bool abbrev)
         {
-            SelectComboByKey(_cmbCantoScheme, string.IsNullOrEmpty(scheme) ? "Yale" : scheme);
+            SelectComboByKey(_cmbCantoScheme, string.IsNullOrEmpty(scheme) ? "NewYale" : scheme);
             _chkCantoFuzzy.Checked = fuzzy;
             _chkCantoAbbrev.Checked = abbrev;
         }
@@ -6719,11 +6728,33 @@ namespace KeyKeyPreferences
                 return false;
             }
 
-            // 3. Verify Cantonese defaults (Fuzzy & Initial Abbreviations default OFF, Shift+Letter uppercase, dynamic frequency, Space=SendCandidate, floating bar)
-            if (_chkCantoFuzzy.Checked || _chkCantoAbbrev.Checked ||
+            // 3. Verify Cantonese defaults (NewYale #1 default, Jyutping last #5, ReverseLookup Jyutping last built-in,
+            //    Fuzzy & Initial Abbreviations default OFF, Shift+Letter uppercase, dynamic frequency, Space=SendCandidate, floating bar)
+            if (_cmbCantoScheme.Items.Count != 5 ||
+                !string.Equals(((KeyValuePair<string, string>)_cmbCantoScheme.Items[0]).Key, "NewYale", StringComparison.Ordinal) ||
+                !string.Equals(((KeyValuePair<string, string>)_cmbCantoScheme.Items[4]).Key, "Jyutping", StringComparison.Ordinal) ||
+                SelectedComboKey(_cmbCantoScheme, "") != "NewYale" ||
+                _chkCantoFuzzy.Checked || _chkCantoAbbrev.Checked ||
                 !_chkCantoShiftUppercase.Checked || !_chkCantoDynamicFreq.Checked ||
                 _chkCantoNumericTones.Checked || !_chkShowFloatingBar.Checked ||
                 SelectedComboKey(_cmbCantoSpaceMode, "") != "SendCandidate") return false;
+            int revJpIdx = -1;
+            int revBuiltInCount = 0;
+            for (int ri = 0; ri < _cmbReverseLookup.Items.Count; ++ri)
+            {
+                var rkv = (KeyValuePair<string, string>)_cmbReverseLookup.Items[ri];
+                if (rkv.Key == "ReverseLookup-Cantonese-Jyutping") revJpIdx = ri;
+                if (!rkv.Key.StartsWith("ReverseLookup-Generic-", StringComparison.Ordinal) ||
+                    rkv.Key == "ReverseLookup-Generic-NewYale-cin" ||
+                    rkv.Key == "ReverseLookup-Generic-Relaxhk-cin" ||
+                    rkv.Key == "ReverseLookup-Generic-cj5-hk-cin" ||
+                    rkv.Key == "ReverseLookup-Generic-cj-cin" ||
+                    rkv.Key == "ReverseLookup-Generic-stroke5-cin")
+                {
+                    revBuiltInCount++;
+                }
+            }
+            if (revJpIdx != revBuiltInCount - 1) return false;
 
             // 3b. Verify bundled Keith Li RelaxHK & NewYale remarks and live auto-compose defaults in Generic tab
             SelectPage(_tabGeneric);
@@ -6801,13 +6832,19 @@ namespace KeyKeyPreferences
                     return false;
                 }
 
-                // 6. Verify Yale scheme-aware Phrase Editor round-trip ("真係" -> "jan hai" -> stored as "粵:zan,hai")
+                // 6. Verify NewYale/Yale scheme-aware Phrase Editor round-trip ("真係" -> "jan hai" -> stored as "粵:zan,hai")
                 //    AND that switching Cantonese scheme refreshes untouched auto-filled readings cleanly.
                 SelectPage(_tabPhrases);
-                SelectComboByKey(_cmbCantoScheme, "Yale");
+                SelectComboByKey(_cmbCantoScheme, "NewYale");
                 SelectComboByKey(_cmbPhraseReadingMode, "Cantonese");
                 _userEditedReading = false;
                 _txtNewPhrase.Text = "\u771F\u4FC2"; // 真係
+                string newYaleAuto = (_txtNewReading.Text ?? string.Empty).Trim();
+                if (!string.Equals(newYaleAuto, "jan hai", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+                SelectComboByKey(_cmbCantoScheme, "Yale");
                 string yaleAuto = (_txtNewReading.Text ?? string.Empty).Trim();
                 if (!string.Equals(yaleAuto, "jan hai", StringComparison.OrdinalIgnoreCase))
                 {
@@ -6819,7 +6856,7 @@ namespace KeyKeyPreferences
                 {
                     return false;
                 }
-                SelectComboByKey(_cmbCantoScheme, "Yale");
+                SelectComboByKey(_cmbCantoScheme, "NewYale");
                 if (!string.Equals((_txtNewReading.Text ?? string.Empty).Trim(), "jan hai", StringComparison.OrdinalIgnoreCase))
                 {
                     return false;

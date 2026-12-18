@@ -171,7 +171,7 @@ struct SmartCantoneseConfig {
 impl Default for SmartCantoneseConfig {
     fn default() -> Self {
         Self {
-            scheme: CantoneseScheme::Yale,
+            scheme: CantoneseScheme::NewYale,
             fuzzy_lazy_sounds: false,
             enable_initial_abbreviations: false,
             selection_keys: "1234567890".chars().collect(),
@@ -3195,10 +3195,11 @@ impl EngineSession {
             let cfg = rt.smart_cantonese_config();
             let mut probe_schemes = vec![cfg.scheme];
             for alt_sc in [
+                CantoneseScheme::NewYale,
                 CantoneseScheme::Yale,
-                CantoneseScheme::Jyutping,
                 CantoneseScheme::SidneyLau,
                 CantoneseScheme::EduHK,
+                CantoneseScheme::Jyutping,
             ] {
                 if !probe_schemes.contains(&alt_sc) {
                     probe_schemes.push(alt_sc);
@@ -3244,11 +3245,12 @@ impl EngineSession {
             let lbl_canto = ui_loc.pick("粵語", "粤语", "Cantonese");
             for cand_text in found_texts.into_iter().take(18) {
                 let mut meta = Vec::new();
+                let mut jp_meta: Option<String> = None;
                 if cand_text.chars().count() == 1 {
                     let rds = cantonese::lookup_cantonese_readings(&rt.lexicon, &cand_text);
                     if !rds.is_empty() {
                         meta.push(format!("{lbl_yale}:{}", cantonese::format_reverse_lookup_yale(&rds[..rds.len().min(2)])));
-                        meta.push(format!("{lbl_jp}:{}", cantonese::format_reverse_lookup_jyutping(&rds[..rds.len().min(2)])));
+                        jp_meta = Some(format!("{lbl_jp}:{}", cantonese::format_reverse_lookup_jyutping(&rds[..rds.len().min(2)])));
                     }
                 } else {
                     let mut yale_parts = Vec::new();
@@ -3263,7 +3265,7 @@ impl EngineSession {
                     }
                     if !yale_parts.is_empty() {
                         meta.push(format!("{lbl_yale}:{}", yale_parts.join(" ")));
-                        meta.push(format!("{lbl_jp}:{}", jp_parts.join(" ")));
+                        jp_meta = Some(format!("{lbl_jp}:{}", jp_parts.join(" ")));
                     }
                 }
                 if let Some(tbl) = cj5.as_ref().or(cj3.as_ref()) {
@@ -3277,6 +3279,9 @@ impl EngineSession {
                     if !rads.is_empty() {
                         meta.push(format!("{lbl_st5}:{}", rads[0]));
                     }
+                }
+                if let Some(jp) = jp_meta {
+                    meta.push(jp);
                 }
                 let label = if meta.is_empty() {
                     format!("{cand_text}  [{lbl_canto}:{canto_q}]")
@@ -4423,7 +4428,18 @@ impl EngineSession {
                     .lexicon
                     .find_unigrams(target_q)
                     .iter()
-                    .any(|h| h.value == choice.text);
+                    .any(|h| h.value == choice.text)
+                    || target_q
+                        .strip_prefix("@C:@ny:")
+                        .and_then(|ny_k| {
+                            rt.lexicon
+                                .system_cin("Generic-NewYale-cin")
+                                .map(|ny| (ny, ny_k))
+                        })
+                        .and_then(|(ny, ny_k)| {
+                            ny.entries.get(ny_k).map(|v| v.contains(&choice.text))
+                        })
+                        .unwrap_or(false);
                 let db_path = rt.user_phrase_db_path();
                 let persisted = user_db::forget_or_exclude_smart_candidate(
                     &db_path,
@@ -9274,10 +9290,10 @@ go 哥
         newyale.scname = "新耶鲁".to_string();
 
         let pair_count: usize = newyale.entries.values().map(|v| v.len()).sum();
-        assert_eq!(pair_count, 162_493, "Bundled NewYale.cin must preserve all 162,493 %chardef pairs");
+        assert_eq!(pair_count, 160_070, "Bundled NewYale.cin must preserve all 160,070 %chardef pairs");
 
         // Ranking verification: colloquial 撐 on Page 1, bound morpheme 麼 ahead of 仫/耱,
-        // HK standard 床/群 ahead of 牀/羣, and unified ngo/or/ngoh/ngor/oh.
+        // HK standard 床/群 ahead of 牀/羣, unified ngo/or/ngoh/ngor/oh, and Jyutping demoted last on colliding j- keys.
         for key in ["caang", "chaang"] {
             let vals = newyale.lookup_exact(key);
             let idx = vals.iter().position(|s| s == "撐").expect("撐 in caang/chaang");
@@ -9299,6 +9315,24 @@ go 哥
         let idx_kwan_grp = kwan.iter().position(|s| s == "群").expect("群 in kwan");
         let idx_kwan_old = kwan.iter().position(|s| s == "羣").expect("羣 in kwan");
         assert!(idx_kwan_gwaan < 10 && idx_kwan_grp < 10 && idx_kwan_grp < idx_kwan_old);
+
+        for (key, non_jp, jp_char) in [
+            ("jan", "真", "人"),
+            ("jau", "走", "有"),
+            ("jat", "質", "一"),
+            ("jyu", "主", "魚"),
+            ("joeng", "張", "楊"),
+        ] {
+            let vals = newyale.lookup_exact(key);
+            let idx_non = vals.iter().position(|s| s == non_jp).expect("non-Jyutping char");
+            let idx_jp = vals.iter().position(|s| s == jp_char).expect("Jyutping char");
+            assert!(
+                idx_non < 10 && idx_non < idx_jp,
+                "NewYale '{key}' must rank non-Jyutping '{non_jp}' (#{}) on Page 1 strictly ahead of Jyutping '{jp_char}' (#{})",
+                idx_non + 1,
+                idx_jp + 1
+            );
+        }
 
         let ngo = newyale.lookup_exact("ngo");
         assert_eq!(ngo.first().map(|s| s.as_str()), Some("我"));
@@ -10122,8 +10156,8 @@ abc 乙
         assert!(foc_del.tool_tip_text.contains("企"), "Focused Delete must exclude highlighted candidate, got {:?}", foc_del.tool_tip_text);
         sess.clear();
 
-        // 3. Issue #8: `mo` and `moh` across all 4 SmartCantonese schemes, plus exact `moho` preservation.
-        for scheme in ["Yale", "Jyutping", "SidneyLau", "EduHK"] {
+        // 3. Issue #8: `mo` and `moh` across all 5 SmartCantonese schemes (NewYale default first, Jyutping last), plus exact `moho` preservation.
+        for scheme in ["NewYale", "Yale", "SidneyLau", "EduHK", "Jyutping"] {
             fs::write(
                 user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
                 format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>{scheme}</string></dict></plist>\n"),
@@ -10257,6 +10291,332 @@ abc 乙
         assert_eq!(sp.committed_text, "摸", "Default Space must commit #1 candidate immediately");
         assert!(sp.candidate_header.is_empty());
 
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_smart_cantonese_newyale_default_and_jyutping_last() {
+        const NEWYALE_RAW: &str = include_str!("../../DataTables/NewYale.cin");
+        let mut newyale = CinTable::parse_str("Generic-NewYale-cin", NEWYALE_RAW)
+            .expect("parse bundled NewYale.cin");
+        newyale.ename = "NewYale".to_string();
+        newyale.cname = "新耶魯".to_string();
+        newyale.tcname = "新耶魯".to_string();
+        newyale.scname = "新耶鲁".to_string();
+
+        let root = std::env::temp_dir().join(format!(
+            "kk_smart_canto_newyale_default_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        let mut unigrams: BTreeMap<String, Vec<(String, f32, f32)>> = BTreeMap::new();
+        unigrams.insert("@C:ngo".to_string(), vec![("我".to_string(), -2.1, -0.3)]);
+        unigrams.insert("@C:hai".to_string(), vec![("係".to_string(), -2.2, -0.3)]);
+        unigrams.insert("@C:hoeng".to_string(), vec![("香".to_string(), -2.5, -0.3)]);
+        unigrams.insert("@C:gong".to_string(), vec![("港".to_string(), -2.5, -0.3)]);
+        unigrams.insert("@C:jan".to_string(), vec![("人".to_string(), -2.0, -0.3)]);
+        unigrams.insert("@C:zan".to_string(), vec![("真".to_string(), -2.3, -0.3)]);
+        unigrams.insert("@C:zau".to_string(), vec![("走".to_string(), -2.4, -0.3), ("就".to_string(), -2.5, -0.3), ("舊".to_string(), -2.6, -0.3)]);
+        unigrams.insert("@C:zo".to_string(), vec![("在".to_string(), -2.4, -0.3)]);
+        unigrams.insert("@C:jat".to_string(), vec![("一".to_string(), -1.9, -0.3)]);
+        unigrams.insert("@C:wai".to_string(), vec![("為".to_string(), -3.2, -0.3)]);
+        unigrams.insert("@C:zoeng".to_string(), vec![("張".to_string(), -2.5, -0.3)]);
+        unigrams.insert("@C:hok".to_string(), vec![("學".to_string(), -2.5, -0.3)]);
+        unigrams.insert("@C:jau".to_string(), vec![("有".to_string(), -1.95, -0.3), ("友".to_string(), -2.5, -0.3)]);
+        unigrams.insert("@C:caa".to_string(), vec![("茶".to_string(), -2.2, -0.3)]);
+        unigrams.insert("@C:ng".to_string(), vec![("五".to_string(), -2.2, -0.3)]);
+        unigrams.insert("@C:caang".to_string(), vec![("橙".to_string(), -2.5, -0.3), ("撐".to_string(), -2.6, -0.3)]);
+        unigrams.insert("@C:ngo-hai".to_string(), vec![("我係".to_string(), -1.8, -0.25)]);
+        unigrams.insert("@C:ngo-zau".to_string(), vec![("我就".to_string(), -2.4, -0.25)]);
+        unigrams.insert("@C:ngo-jau".to_string(), vec![("我有".to_string(), -1.6, -0.25)]);
+        unigrams.insert("@C:hoeng-gong-jan".to_string(), vec![("香港人".to_string(), -1.7, -0.25)]);
+        unigrams.insert("@C:zan-hai".to_string(), vec![("真係".to_string(), -2.1, -0.25)]);
+        unigrams.insert("@C:jan-hai".to_string(), vec![("人係".to_string(), -2.0, -0.25)]);
+        unigrams.insert("@C:zan-wai".to_string(), vec![("真偽".to_string(), -5.8, -0.25)]);
+        unigrams.insert("@C:jan-wai".to_string(), vec![("因為".to_string(), -2.0, -0.25)]);
+        unigrams.insert("@C:hou".to_string(), vec![("好".to_string(), -2.0, -0.3)]);
+        unigrams.insert("@C:jau-hou".to_string(), vec![("有好".to_string(), -2.0, -0.25)]);
+        unigrams.insert("@C:zoeng-hok".to_string(), vec![("張學".to_string(), -2.5, -0.25)]);
+        unigrams.insert("@C:zoeng-hok-jau".to_string(), vec![("張學友".to_string(), -1.8, -0.25)]);
+        unigrams.insert("@CA:zm".to_string(), vec![("怎麼".to_string(), -4.2, -0.25)]);
+        unigrams.insert("@CA:jm".to_string(), vec![("有冇".to_string(), -2.0, -0.25)]);
+        unigrams.insert("@C:aa".to_string(), vec![("阿".to_string(), -2.0, -0.3)]);
+        unigrams.insert("@C:baa".to_string(), vec![("爸".to_string(), -2.1, -0.3)]);
+        unigrams.insert("@C:aa-baa".to_string(), vec![("阿爸".to_string(), -1.7, -0.25)]);
+        unigrams.insert("@CP:aa-baa".to_string(), vec![("阿爸:34".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:阿".to_string(), vec![("aa3".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:爸".to_string(), vec![("baa1".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:真".to_string(), vec![("zan1".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:人".to_string(), vec![("jan4".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:走".to_string(), vec![("zau2".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:就".to_string(), vec![("zau6".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:舊".to_string(), vec![("zau6".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:有".to_string(), vec![("jau5".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:撐".to_string(), vec![("caang3".to_string(), 0.0, 0.0)]);
+        unigrams.insert("@CR:麼".to_string(), vec![("mo1".to_string(), 0.0, 0.0)]);
+
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.11-newyale-default-test".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![newyale],
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh_HK".to_string())
+            .expect("init default SmartCantonese rt");
+        assert_eq!(
+            rt.lexicon.decoded_system_cin_count(),
+            0,
+            "Startup must not decode Generic-NewYale-cin before typing"
+        );
+        assert_eq!(rt.primary_input_method(), "SmartCantonese");
+        assert_eq!(rt.smart_cantonese_config().scheme, CantoneseScheme::NewYale);
+
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+        assert_eq!(
+            rt.lexicon.decoded_system_cin_count(),
+            0,
+            "Activating SmartCantonese must not decode Generic-NewYale-cin before typing"
+        );
+
+        let type_keys = |sess: &mut EngineSession, rt: &mut EngineRuntime, s: &str| -> StepSnapshot {
+            sess.clear();
+            let mut snap = StepSnapshot::default();
+            for b in s.bytes() {
+                snap = sess.handle_ov_key(rt, b as u32, 0, "");
+            }
+            snap
+        };
+
+        // Multi-habit continuous phrases under default SmartCantonese (NewYale):
+        assert_eq!(type_keys(&mut sess, &mut rt, "orhaiheungkongyan").composing_text, "我係香港人");
+        assert_eq!(type_keys(&mut sess, &mut rt, "janhai").composing_text, "真係");
+        assert_eq!(type_keys(&mut sess, &mut rt, "cheonghokyow").composing_text, "張學友");
+        assert_eq!(type_keys(&mut sess, &mut rt, "zoenghokjau").composing_text, "張學友");
+        assert_eq!(type_keys(&mut sess, &mut rt, "abaah").composing_text, "阿爸");
+
+        // Single-character NewYale.cin rankings & anti-split:
+        let caang = type_keys(&mut sess, &mut rt, "caang");
+        assert_eq!(caang.composing_text, "橙");
+        assert!(caang.candidates.iter().take(10).any(|c| c == "撐"), "caang missing 撐 on Page 1: {:?}", caang.candidates);
+
+        let moh = type_keys(&mut sess, &mut rt, "moh");
+        let idx_moh = moh.all_candidates.iter().position(|c| c == "麼").expect("麼 in moh");
+        assert!(idx_moh < 6, "moh must place 麼 on Page 1 (expected <=#5), got #{}", idx_moh + 1);
+
+        // Colliding `jan` / `jau`: non-Jyutping BMP strictly ahead of Jyutping BMP.
+        let jan = type_keys(&mut sess, &mut rt, "jan");
+        let p_zan = jan.all_candidates.iter().position(|c| c == "真").expect("真 in jan");
+        let p_jan = jan.all_candidates.iter().position(|c| c == "人").expect("人 in jan");
+        assert!(p_zan < 10 && p_zan < p_jan, "jan must rank 真 (#{}) before 人 (#{})", p_zan + 1, p_jan + 1);
+
+        let jau = type_keys(&mut sess, &mut rt, "jau");
+        let p_zau = jau.all_candidates.iter().position(|c| c == "走").expect("走 in jau");
+        let p_jau = jau.all_candidates.iter().position(|c| c == "有").expect("有 in jau");
+        assert!(p_zau < 10 && p_zau < p_jau, "jau must rank 走 (#{}) before 有 (#{})", p_zau + 1, p_jau + 1);
+
+        // Tier 4b incomplete-prefix (`j`) and trailing partial-syllable prediction (`ngoj`) keep Jyutping strictly last.
+        let pref_j = type_keys(&mut sess, &mut rt, "j");
+        let p_j_non_jp = pref_j
+            .all_candidates
+            .iter()
+            .position(|c| matches!(c.as_str(), "在" | "真" | "走"))
+            .expect("non-Jyutping j* candidate on `j`");
+        let p_j_jp = pref_j
+            .all_candidates
+            .iter()
+            .position(|c| matches!(c.as_str(), "一" | "有" | "人"))
+            .expect("Jyutping j* candidate on `j`");
+        assert!(
+            p_j_non_jp < p_j_jp,
+            "Incomplete `j` must rank non-Jyutping (#{}) before Jyutping (#{}): {:?}",
+            p_j_non_jp + 1,
+            p_j_jp + 1,
+            pref_j.all_candidates
+        );
+        let ngoj = type_keys(&mut sess, &mut rt, "ngoj");
+        assert_eq!(ngoj.composing_text, "我就", "ngoj must predict non-Jyutping 我就 over Jyutping 我有");
+        let p_ngozau = ngoj.all_candidates.iter().position(|c| c == "我就").expect("我就 in ngoj");
+        let p_ngojau = ngoj.all_candidates.iter().position(|c| c == "我有").expect("我有 in ngoj");
+        assert!(
+            p_ngozau < p_ngojau,
+            "ngoj must rank 我就 (#{}) before 我有 (#{})",
+            p_ngozau + 1,
+            p_ngojau + 1
+        );
+
+        // Lexicographic falsifier: `@C:zan-wai` (`真偽`, -5.80) beats `@C:jan-wai` (`因為`, -2.00)
+        // across a 3.80 log10 gap on both full `janwai` and prefix-colliding trailing `janw`,
+        // while deferred Jyutping `有好` (-2.00) never promotes ahead of non-Jyutping singles on `jauh`,
+        // and unique-Jyutping trailing prefixes (`zoengh`, `zoenghokj`) still predict live phrases.
+        let janwai = type_keys(&mut sess, &mut rt, "janwai");
+        assert_eq!(janwai.composing_text, "真偽", "janwai must pick non-Jyutping 真偽 (-5.80) over 因為 (-2.00)");
+        assert_eq!(janwai.candidates.first().map(|s| s.as_str()), Some("真偽"));
+        let p_zw_full = janwai.all_candidates.iter().position(|c| c == "真偽").expect("真偽 in janwai");
+        let p_yw_full = janwai.all_candidates.iter().position(|c| c == "因為").expect("因為 in janwai");
+        assert!(p_zw_full < p_yw_full, "janwai must rank 真偽 (#{}) ahead of 因為 (#{})", p_zw_full + 1, p_yw_full + 1);
+
+        let janw = type_keys(&mut sess, &mut rt, "janw");
+        assert_eq!(janw.composing_text, "真偽", "prefix-colliding janw must predict 真偽 over 因為");
+        let p_zw = janw.all_candidates.iter().position(|c| c == "真偽").expect("真偽 in janw");
+        let p_yw = janw.all_candidates.iter().position(|c| c == "因為").expect("因為 in janw");
+        assert!(p_zw < p_yw, "janw must rank 真偽 (#{}) ahead of 因為 (#{})", p_zw + 1, p_yw + 1);
+
+        let jauh = type_keys(&mut sess, &mut rt, "jauh");
+        let p_jauh_zau = jauh.all_candidates.iter().position(|c| c == "就").expect("就 in jauh");
+        let p_jauh_yh = jauh.all_candidates.iter().position(|c| c == "有好").expect("有好 in jauh");
+        assert!(
+            p_jauh_zau < p_jauh_yh,
+            "deferred Jyutping 有好 (#{}) must not promote ahead of non-Jyutping single 就 (#{}) on jauh",
+            p_jauh_yh + 1,
+            p_jauh_zau + 1
+        );
+
+        let zoengh = type_keys(&mut sess, &mut rt, "zoengh");
+        assert!(
+            !zoengh.composing_text.ends_with('h') && zoengh.composing_text.chars().count() == 2,
+            "unique-Jyutping trailing prefix `zoengh` must predict a 2-char phrase, got `{}`",
+            zoengh.composing_text
+        );
+        let zoenghokj = type_keys(&mut sess, &mut rt, "zoenghokj");
+        assert_eq!(zoenghokj.composing_text, "張學友", "unique-Jyutping `zoenghokj` must predict 張學友");
+        assert_eq!(zoenghokj.candidates.first().map(|s| s.as_str()), Some("張學友"));
+
+        // Non-vacuous cross-key dynamic-frequency, override & bigram isolation:
+        // commit via `'1'` (invoking `apply_candidate_index` -> `record_cantonese_candidate_choice` +
+        // `apply_candidate_choice`), assert `rt.user_cache` is genuinely populated, and verify
+        // colliding `jan`, `jau`, `janhai`, `ngojau`, and `@CA:` `jm` stay strictly non-Jyutping first!
+        let _ = type_keys(&mut sess, &mut rt, "yan");
+        let c_yan = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(c_yan.committed_text, "人");
+        let _ = type_keys(&mut sess, &mut rt, "yau");
+        let c_yau = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(c_yau.committed_text, "有");
+        let _ = type_keys(&mut sess, &mut rt, "yanhai");
+        let c_yanhai = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(c_yanhai.committed_text, "人係");
+        // Progressive selection on `ngoyau` (`Home` -> pick `我` -> pick `有`) records bigram ("我", "@C:jau", "有") = -0.15.
+        let _ = type_keys(&mut sess, &mut rt, "ngoyau");
+        let ny_home = sess.handle_ov_key(&mut rt, KEY_HOME, 0, "");
+        let idx_ngo = ny_home.candidates.iter().position(|c| c == "我").expect("我 in ngoyau Home");
+        let after_ngo = sess.handle_ov_key(&mut rt, (b'1' + idx_ngo as u8) as u32, 0, "");
+        let idx_yau = after_ngo.candidates.iter().position(|c| c == "有").expect("有 after 我 in ngoyau");
+        let c_ngoyau = sess.handle_ov_key(&mut rt, (b'1' + idx_yau as u8) as u32, 0, "");
+        assert_eq!(c_ngoyau.committed_text, "我有");
+        // Also populate explicit legacy overrides alongside candidate_freqs so both paths are tested.
+        rt.user_cache.overrides.insert("@C:jan".to_string(), "人".to_string());
+        rt.user_cache.overrides.insert("@C:jau".to_string(), "有".to_string());
+        rt.user_cache.overrides.insert("@C:jan-hai".to_string(), "人係".to_string());
+
+        assert!(
+            rt.user_cache
+                .candidate_freqs
+                .get("@C:jan")
+                .and_then(|m| m.get("人"))
+                .map(|&(c, _)| c >= 1)
+                .unwrap_or(false),
+            "yan + '1' must genuinely populate user_cache.candidate_freqs[@C:jan][人]"
+        );
+        assert!(
+            rt.user_cache
+                .candidate_freqs
+                .get("@C:jau")
+                .and_then(|m| m.get("有"))
+                .map(|&(c, _)| c >= 1)
+                .unwrap_or(false),
+            "yau + '1' must genuinely populate user_cache.candidate_freqs[@C:jau][有]"
+        );
+        assert!(
+            rt.user_cache
+                .candidate_freqs
+                .get("@C:jan-hai")
+                .and_then(|m| m.get("人係"))
+                .map(|&(c, _)| c >= 1)
+                .unwrap_or(false),
+            "yanhai + '1' must genuinely populate user_cache.candidate_freqs[@C:jan-hai][人係]"
+        );
+        assert!(
+            rt.user_cache
+                .bigrams
+                .contains_key(&("我".to_string(), "@C:jau".to_string(), "有".to_string())),
+            "progressive ngoyau selection must populate user_cache.bigrams[(我, @C:jau, 有)]"
+        );
+
+        let jan_after = type_keys(&mut sess, &mut rt, "jan");
+        assert_eq!(jan_after.composing_text, "真", "yan -> 人 must not hijack jan composing text");
+        assert_eq!(jan_after.candidates.first().map(|s| s.as_str()), Some("真"), "yan -> 人 must not hijack jan #1");
+        let p_zan2 = jan_after.all_candidates.iter().position(|c| c == "真").expect("真 in jan after yan");
+        let p_jan2 = jan_after.all_candidates.iter().position(|c| c == "人").expect("人 in jan after yan");
+        assert!(p_zan2 < p_jan2, "jan after yan -> 人 must keep 真 (#{}) ahead of 人 (#{})", p_zan2 + 1, p_jan2 + 1);
+
+        let jau_after = type_keys(&mut sess, &mut rt, "jau");
+        assert_ne!(jau_after.composing_text, "有", "yau -> 有 must not hijack jau composing text");
+        let p_zau2 = jau_after.all_candidates.iter().position(|c| c == "走").expect("走 in jau after yau");
+        let p_jau2 = jau_after.all_candidates.iter().position(|c| c == "有").expect("有 in jau after yau");
+        assert!(p_zau2 < 10 && p_zau2 < p_jau2, "jau after yau -> 有 must keep 走 (#{}) ahead of 有 (#{})", p_zau2 + 1, p_jau2 + 1);
+
+        let janhai_after = type_keys(&mut sess, &mut rt, "janhai");
+        assert_eq!(janhai_after.composing_text, "真係", "yanhai -> 人係 must not hijack janhai");
+        let p_zh = janhai_after.candidates.iter().position(|c| c == "真係").expect("真係 in janhai");
+        if let Some(p_jh) = janhai_after.candidates.iter().position(|c| c == "人係") {
+            assert!(p_zh < p_jh, "janhai must rank 真係 (#{}) ahead of 人係 (#{})", p_zh + 1, p_jh + 1);
+        }
+
+        let ngojau_after = type_keys(&mut sess, &mut rt, "ngojau");
+        assert_eq!(ngojau_after.composing_text, "我就", "learned bigram (我, @C:jau, 有) must not hijack ngojau");
+        assert_eq!(ngojau_after.candidates.first().map(|s| s.as_str()), Some("我就"));
+        if let Some(p_ny) = ngojau_after.all_candidates.iter().position(|c| c == "我有") {
+            let p_nz = ngojau_after.all_candidates.iter().position(|c| c == "我就").expect("我就 in ngojau");
+            assert!(p_nz < p_ny, "ngojau must rank 我就 (#{}) ahead of 我有 (#{})", p_nz + 1, p_ny + 1);
+        }
+
+        // Colliding `@CA:` abbreviation isolation: enabling abbreviations and committing `ym -> 有冇`
+        // must populate `@CA:jm` without hijacking colliding `jm` away from non-Jyutping `@CA:zm` (`怎麼`).
+        fs::write(
+            rt.user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        let _ = type_keys(&mut sess, &mut rt, "ym");
+        let c_ym = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(c_ym.committed_text, "有冇");
+        rt.user_cache.overrides.insert("@CA:jm".to_string(), "有冇".to_string());
+        assert!(
+            rt.user_cache
+                .candidate_freqs
+                .get("@CA:jm")
+                .and_then(|m| m.get("有冇"))
+                .map(|&(c, _)| c >= 1)
+                .unwrap_or(false),
+            "ym + '1' must genuinely populate user_cache.candidate_freqs[@CA:jm][有冇]"
+        );
+        let jm_after = type_keys(&mut sess, &mut rt, "jm");
+        assert_eq!(jm_after.composing_text, "怎麼", "ym -> 有冇 must not hijack colliding @CA: jm");
+        let p_zm = jm_after.all_candidates.iter().position(|c| c == "怎麼").expect("怎麼 in jm");
+        if let Some(p_jm) = jm_after.all_candidates.iter().position(|c| c == "有冇") {
+            assert!(p_zm < p_jm, "jm must rank 怎麼 (#{}) ahead of 有冇 (#{})", p_zm + 1, p_jm + 1);
+        }
+        // Unique-Jyutping-start phrase `zoenghokjau` and multi-habit `cheonghokyow` remain intact.
+        assert_eq!(type_keys(&mut sess, &mut rt, "zoenghokjau").composing_text, "張學友");
+        assert_eq!(type_keys(&mut sess, &mut rt, "cheonghokyow").composing_text, "張學友");
+
+        sess.deactivate(&mut rt);
         drop(rt);
         let _ = fs::remove_dir_all(&root);
     }
