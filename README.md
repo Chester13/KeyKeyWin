@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.13" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.14" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 and WOW64 x86" height="24" /></a>
     <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
@@ -76,13 +76,13 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 | Package | Description | Size |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.13.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Setup-1.0.13.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~15.3 MiB` |
-| [`KeyKeyWin-Portable-1.0.13-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Portable-1.0.13-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `~14.8 MiB` |
-| [All Releases (`v1.0.13`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/SHA256SUMS.txt) (exact byte sizes & SHA-256 checksums) | - |
+| **[`KeyKeyWin-Setup-1.0.14.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.14/KeyKeyWin-Setup-1.0.14.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~15.3 MiB` |
+| [`KeyKeyWin-Portable-1.0.14-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.14/KeyKeyWin-Portable-1.0.14-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `~14.8 MiB` |
+| [All Releases (`v1.0.14`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.14/SHA256SUMS.txt) (exact byte sizes & SHA-256 checksums) | - |
 
 ### 3-Step GUI Setup (Reboot Required After Install)
 
-1. **Download & run [`KeyKeyWin-Setup-1.0.13.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Setup-1.0.13.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
+1. **Download & run [`KeyKeyWin-Setup-1.0.14.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.14/KeyKeyWin-Setup-1.0.14.exe)** *(if Windows SmartScreen prompts on an unsigned open-source `.exe`, click **More info** → **Run anyway**)*.
 2. **Personalize in one screen:** Click **Next &gt;**, then pick your UI language (`繁體中文`, `简体中文`, or `English`), default input method (*Smart Cantonese: NewYale*, *NewYale single-char `.cin`*, *Smart Cantonese: Classic Yale*, *RelaxHK Cantonese (`鬆馳粵拼`)*, *Quick 5 HK*, *Cangjie 5 HK*, *Quick 3*, *Cangjie 3*, *5-Stroke*, *Smart Phonetic*, or *Smart Cantonese: LSHK Jyutping*), theme (*Windows 11 Auto* or *Classic KeyKey Purple*), and optionally pre-import a custom `.cin` file, then click **Install Now** (`立即安裝`).
 3. **Reboot Windows, then press `Win + Space` anywhere on Windows 11** to switch to **KeyKey**. Rebooting after installation or upgrade is required so every system host and app loads the new KeyKeyWin engine cleanly and operates properly.
 
@@ -98,9 +98,9 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 - **Silent GUI installer:**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.13.exe --quiet
+  .\KeyKeyWin-Setup-1.0.14.exe --quiet
   ```
-- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.13-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Portable-1.0.13-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
+- **Portable ZIP:** Extract [`KeyKeyWin-Portable-1.0.14-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.14/KeyKeyWin-Portable-1.0.14-win11.zip) and double-click `Install-KeyKeyWin.cmd`, or run:
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -196,7 +196,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 
 **KeyKeyWin** is a **ground-up clean-room build, not a fork** of 2008 C++98/Objective-C code and never a compromised cross-platform wrapper. Every subsystem is engineered cleanly for **Windows 11 and future versions of Windows** so Traditional Chinese and Cantonese typists have a dependable native IME built to last decades.
 
-| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.13`, 2026) |
+| Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.14`, 2026) |
 | :--- | :--- | :--- |
 | **Linguistic Core** | C++98 raw pointers, 2009 SQLite `3.6.11`, 2007 Expat `2.0.1` | Pure-Rust `EngineRust/` with **zero external Cargo crates** and static CRT (`/MT`, `+crt-static`, **zero VC++ Redistributable needed**) |
 | **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`~15.3 MiB` setup) |
@@ -299,7 +299,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.13.exe), portable ZIP & SHA256SUMS.txt
+# 6. Stage single-file GUI installer (dist\KeyKeyWin-Setup-1.0.14.exe), portable ZIP & SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 
