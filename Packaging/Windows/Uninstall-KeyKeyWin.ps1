@@ -23,19 +23,17 @@ $tipIdTw = "0404:$tipClsid$tipProfileGuid"
 $msQuickHkTip = "0404:{531FDEBF-9B4C-4A43-A2AA-960E8FCDC732}{6024B45F-5C54-11D4-B921-0080C882687E}"
 $msBopomofoTip = "0404:{B115690A-EA02-48D5-A231-E3578D2FDF80}{B2F9C502-1742-11D4-9790-0080C882687E}"
 
-if (-not ("KeyKeyWinNative.InputTipInterop" -as [type])) {
-    Add-Type -Namespace "KeyKeyWinNative" -Name "InputTipInterop" -MemberDefinition @"
-[System.Runtime.InteropServices.DllImport("input.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
-public static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
-
-[System.Runtime.InteropServices.DllImport("input.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
-public static extern bool InstallLayoutOrTipUserReg(
-    string pszUserReg,
-    string pszSystemReg,
-    string pszSoftwareReg,
-    string psz,
-    uint dwFlags);
-"@
+function Invoke-KeyKeyAddType {
+    param([Parameter(Mandatory = $true)][scriptblock]$Action)
+    $hadLib = Test-Path Env:\LIB
+    $savedLib = $env:LIB
+    try {
+        if ($hadLib) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+        & $Action
+    } finally {
+        if ($hadLib) { $env:LIB = $savedLib }
+        elseif (Test-Path Env:\LIB) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+    }
 }
 
 $tsfInteropCs = Join-Path $PSScriptRoot "TsfHotSwapInterop.cs"
@@ -49,112 +47,12 @@ if (-not (Test-Path -LiteralPath $tsfInteropCs)) {
     throw "Missing required TsfHotSwapInterop.cs alongside Uninstall-KeyKeyWin.ps1 ('$PSScriptRoot')."
 }
 if (-not ("KeyKeyWinNative.TsfHotSwapInterop" -as [type])) {
-    Add-Type -Path $tsfInteropCs
+    Invoke-KeyKeyAddType { Add-Type -Path $tsfInteropCs }
 }
 
 function Resolve-RoamingAppDataForSid {
-    param(
-        [string]$Sid
-    )
-    if ([string]::IsNullOrWhiteSpace($Sid)) {
-        return $null
-    }
-
-    $callerTokenSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $isSameSid = [string]::Equals($Sid, $callerTokenSid, [StringComparison]::OrdinalIgnoreCase)
-    $userScopedVars = if ($isSameSid) {
-        @('USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOME', 'TEMP', 'TMP')
-    } else {
-        @('USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'TEMP', 'TMP')
-    }
-    $rawProfilePath = $null
-    $hklm64 = $null
-    $profRegKey = $null
-    try {
-        $hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
-            [Microsoft.Win32.RegistryHive]::LocalMachine,
-            [Microsoft.Win32.RegistryView]::Registry64)
-        $profRegKey = $hklm64.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$Sid", $false)
-        if ($profRegKey) {
-            $rawProfilePath = [string]$profRegKey.GetValue(
-                "ProfileImagePath", $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        }
-    } finally {
-        if ($profRegKey) { $profRegKey.Dispose() }
-        if ($hklm64) { $hklm64.Dispose() }
-    }
-    if ([string]::IsNullOrWhiteSpace($rawProfilePath)) {
-        return $null
-    }
-
-    $expandedProfile = [regex]::Replace(
-        $rawProfilePath,
-        '%([^%]+)%',
-        [System.Text.RegularExpressions.MatchEvaluator]{
-            param($m)
-            $varName = $m.Groups[1].Value
-            if ($userScopedVars -contains $varName.ToUpperInvariant()) {
-                return $m.Value
-            }
-            $val = [Environment]::GetEnvironmentVariable($varName)
-            if ($null -ne $val) { return $val }
-            return $m.Value
-        }
-    )
-    if ([string]::IsNullOrWhiteSpace($expandedProfile) -or
-        ($expandedProfile -match '%') -or
-        ($expandedProfile -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\/])')) {
-        return $null
-    }
-
-    $candidateAppData = $null
-    $usfRegKey = [Microsoft.Win32.Registry]::Users.OpenSubKey(
-        "$Sid\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", $false)
-    if ($null -eq $usfRegKey -and $isSameSid) {
-        $usfRegKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey(
-            "Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", $false)
-    }
-    try {
-        if ($usfRegKey) {
-            $rawAppData = [string]$usfRegKey.GetValue(
-                "AppData", $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-            if (-not [string]::IsNullOrWhiteSpace($rawAppData)) {
-                $expandedAppData = [regex]::Replace(
-                    $rawAppData,
-                    '%([^%]+)%',
-                    [System.Text.RegularExpressions.MatchEvaluator]{
-                        param($m)
-                        $varName = $m.Groups[1].Value
-                        if ([string]::Equals($varName, 'USERPROFILE', [StringComparison]::OrdinalIgnoreCase)) {
-                            return $expandedProfile
-                        }
-                        if ($userScopedVars -contains $varName.ToUpperInvariant()) {
-                            return $m.Value
-                        }
-                        $val = [Environment]::GetEnvironmentVariable($varName)
-                        if ($null -ne $val) { return $val }
-                        return $m.Value
-                    }
-                )
-                if (-not [string]::IsNullOrWhiteSpace($expandedAppData) -and
-                    ($expandedAppData -notmatch '%') -and
-                    ($expandedAppData -match '^([A-Za-z]:[\\/]|\\\\[^\\/])') -and
-                    (Test-Path -LiteralPath $expandedAppData)) {
-                    $candidateAppData = $expandedAppData
-                }
-            }
-        }
-    } finally {
-        if ($usfRegKey) { $usfRegKey.Dispose() }
-    }
-
-    if ([string]::IsNullOrWhiteSpace($candidateAppData)) {
-        $fallbackAppData = Join-Path $expandedProfile "AppData\Roaming"
-        if (Test-Path -LiteralPath $fallbackAppData) {
-            $candidateAppData = $fallbackAppData
-        }
-    }
-    return $candidateAppData
+    param([string]$Sid)
+    return [KeyKeyWinNative.TsfHotSwapInterop]::ResolveRoamingAppDataForSid($Sid)
 }
 
 function Resolve-TargetUserContext {
@@ -162,68 +60,11 @@ function Resolve-TargetUserContext {
         [string]$RequestedSid,
         [string]$RequestedAppData
     )
-    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-
-    if (-not [string]::IsNullOrWhiteSpace($RequestedSid)) {
-        if (-not [string]::IsNullOrWhiteSpace($RequestedAppData)) {
-            return [pscustomobject]@{
-                CurrentSid = $currentSid
-                Sid        = $RequestedSid
-                AppData    = $RequestedAppData
-            }
-        }
-        if ([string]::Equals($RequestedSid, $currentSid, [StringComparison]::OrdinalIgnoreCase)) {
-            $canonicalCurrentAppData = Resolve-RoamingAppDataForSid -Sid $currentSid
-            return [pscustomobject]@{
-                CurrentSid = $currentSid
-                Sid        = $currentSid
-                AppData    = $(if (-not [string]::IsNullOrWhiteSpace($canonicalCurrentAppData)) { $canonicalCurrentAppData } else { $env:APPDATA })
-            }
-        }
-        $resolvedForeignAppData = Resolve-RoamingAppDataForSid -Sid $RequestedSid
-        if ([string]::IsNullOrWhiteSpace($resolvedForeignAppData)) {
-            throw "Cannot resolve Roaming AppData directory for TargetUserSid '$RequestedSid'. Supply -TargetUserAppData explicitly."
-        }
-        return [pscustomobject]@{
-            CurrentSid = $currentSid
-            Sid        = $RequestedSid
-            AppData    = $resolvedForeignAppData
-        }
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($RequestedAppData)) {
-        return [pscustomobject]@{
-            CurrentSid = $currentSid
-            Sid        = $currentSid
-            AppData    = $RequestedAppData
-        }
-    }
-
-    $resolvedSid = $currentSid
-    $canonicalCurrentAppData = Resolve-RoamingAppDataForSid -Sid $currentSid
-    $resolvedAppData = if (-not [string]::IsNullOrWhiteSpace($canonicalCurrentAppData)) { $canonicalCurrentAppData } else { $env:APPDATA }
-
-    try {
-        $mySessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
-        $explorer = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$mySessionId" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($explorer) {
-            $owner = Invoke-CimMethod -InputObject $explorer -MethodName GetOwnerSid -ErrorAction SilentlyContinue
-            if ($owner -and -not [string]::IsNullOrWhiteSpace($owner.Sid) -and $owner.Sid -ne $currentSid) {
-                $candidateAppData = Resolve-RoamingAppDataForSid -Sid $owner.Sid
-                if (-not [string]::IsNullOrWhiteSpace($candidateAppData)) {
-                    $resolvedSid = $owner.Sid
-                    $resolvedAppData = $candidateAppData
-                }
-            }
-        }
-    } catch {
-        # Fall back to the current process token when desktop shell probing is unavailable.
-    }
-
+    $ctx = [KeyKeyWinNative.TsfHotSwapInterop]::ResolveTargetUserContext($RequestedSid, $RequestedAppData)
     return [pscustomobject]@{
-        CurrentSid = $currentSid
-        Sid        = $resolvedSid
-        AppData    = $resolvedAppData
+        CurrentSid = $ctx.CurrentSid
+        Sid        = $ctx.Sid
+        AppData    = $ctx.AppData
     }
 }
 
@@ -1248,12 +1089,6 @@ if (-not [string]::IsNullOrWhiteSpace($targetCtx.Sid)) {
         }
     }
 }
-if (-not ("KeyKeyWinNative.ShellAssocInterop" -as [type])) {
-    Add-Type -Namespace "KeyKeyWinNative" -Name "ShellAssocInterop" -MemberDefinition @"
-[System.Runtime.InteropServices.DllImport("shell32.dll")]
-public static extern void SHChangeNotify(int wEventId, uint uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);
-"@
-}
 [KeyKeyWinNative.ShellAssocInterop]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 
 # Sweep only stale (>10 min old) unlocked ProgramData\KeyKeyWin-Uninst-* folders not owned by any running uninstaller.
@@ -1288,13 +1123,21 @@ try {
 
 function Initialize-KeyKeyPendingFileOps {
     if (-not ("KeyKeyWinNative.PendingFileOps" -as [type])) {
-        Add-Type -Namespace "KeyKeyWinNative" -Name "PendingFileOps" -MemberDefinition @"
+        $hadLib = Test-Path Env:\LIB
+        $savedLib = $env:LIB
+        try {
+            if ($hadLib) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+            Add-Type -Namespace "KeyKeyWinNative" -Name "PendingFileOps" -MemberDefinition @"
 [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 public static extern bool MoveFileExRename(string lpExistingFileName, string lpNewFileName, int dwFlags);
 
 [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
 public static extern bool MoveFileExDeleteOnReboot(string lpExistingFileName, System.IntPtr lpNewFileName, int dwFlags);
 "@
+        } finally {
+            if ($hadLib) { $env:LIB = $savedLib }
+            elseif (Test-Path Env:\LIB) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+        }
     }
 }
 

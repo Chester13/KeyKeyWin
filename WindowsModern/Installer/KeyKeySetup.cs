@@ -6,8 +6,9 @@
 // - Spawns itself elevated (--elevated-worker) to extract its own embedded KeyKeyPayload.zip
 //   directly into an Admin-only %ProgramData%\KeyKeyWin-Setup-<guid> directory (zero %TEMP%
 //   or user-writable --install-dir TOCTOU / CWE-377 / CWE-732) with strict Zip-Slip path
-//   canonicalization (CWE-22), delegating canonical COM/TSF/ACL registration to
-//   Install-KeyKeyWin.ps1 with CreateNoWindow=true (zero console windows).
+//   canonicalization (CWE-22), executing canonical COM/TSF/ACL installation directly in compiled
+//   C# via TsfHotSwapInterop.InstallMachinePackage (zero hidden scripting, runtime compiler,
+//   WSH COM, WMI, or Windows shell-process termination).
 //
 
 using System;
@@ -393,33 +394,16 @@ namespace KeyKeyInstaller
                 CreateAdminOnlyDirectory(stagingDir);
                 ExtractEmbeddedPayloadSafe(stagingDir);
 
-                string psScript = Path.Combine(stagingDir, "Install-KeyKeyWin.ps1");
-                if (!File.Exists(psScript))
-                {
-                    WriteErrLog(stageId, targetSid, "Install-KeyKeyWin.ps1 was missing from embedded payload.");
-                    return 2;
-                }
-
-                var psArgs = new StringBuilder();
-                psArgs.Append("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ").Append(QuoteArg(psScript));
-                psArgs.Append(" -InstallDir ").Append(QuoteArg(cleanInstallDir));
-                psArgs.Append(" -NoElevate");
-                if (skipTipEnable)
-                    psArgs.Append(" -SkipLanguageListUpdate");
-                if (!string.IsNullOrWhiteSpace(targetSid))
-                    psArgs.Append(" -TargetUserSid ").Append(QuoteArg(targetSid));
-                if (!string.IsNullOrWhiteSpace(targetAppData))
-                    psArgs.Append(" -TargetUserAppData ").Append(QuoteArg(targetAppData));
-
-                string psStdout;
-                string psStderr;
-                int rc = RunHiddenPowerShell(psArgs.ToString(), out psStdout, out psStderr);
-                if (rc != 0)
-                {
-                    string psMsg = !string.IsNullOrWhiteSpace(psStderr) ? psStderr : psStdout;
-                    WriteErrLog(stageId, targetSid, string.IsNullOrWhiteSpace(psMsg) ? ("Install-KeyKeyWin.ps1 exited with code " + rc) : psMsg);
-                }
-                return rc;
+                TsfHotSwapInterop.InstallMachinePackage(
+                    stagingDir,
+                    cleanInstallDir,
+                    ReleaseVersion,
+                    targetSid,
+                    targetAppData,
+                    skipTipEnable,
+                    dir => EnsureSmartCantoneseDefaults(dir, null),
+                    Path.Combine(stagingDir, "TsfHotSwapInterop.cs"));
+                return 0;
             }
             catch (Exception ex)
             {
@@ -928,35 +912,6 @@ namespace KeyKeyInstaller
             }
             catch
             {
-            }
-        }
-
-        private static int RunHiddenPowerShell(string arguments, out string stdoutOut, out string stderrOut)
-        {
-            stdoutOut = "";
-            stderrOut = "";
-            string psExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
-            if (!File.Exists(psExe)) psExe = "powershell.exe";
-            var psi = new ProcessStartInfo
-            {
-                FileName = psExe,
-                Arguments = arguments,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
-            };
-            using (Process p = Process.Start(psi))
-            {
-                if (p == null) return 1;
-                Task<string> stderrTask = p.StandardError.ReadToEndAsync();
-                string stdout = p.StandardOutput.ReadToEnd();
-                p.WaitForExit();
-                string stderr = stderrTask.GetAwaiter().GetResult();
-                stdoutOut = (stdout ?? "").Trim();
-                stderrOut = (stderr ?? "").Trim();
-                return p.ExitCode;
             }
         }
 
@@ -1794,8 +1749,57 @@ namespace KeyKeyInstaller
                 //    and confirm both are hidden immediately without touching any other process.
                 VerifyDismissAllKeyKeyPopupWindowsSelfTest();
 
+                // 10. Hermetic self-test for native compiled installer SSOT helpers:
+                //     IShellLinkW .lnk shortcut round-trip, CreateHardLinkOrCopy, and SID Roaming AppData lookup.
+                string lnkTargetDir = Path.Combine(isolatedDir, "lnk_target");
+                Directory.CreateDirectory(lnkTargetDir);
+                string lnkTargetExe = Path.Combine(lnkTargetDir, "KeyKeyPreferences.exe");
+                File.WriteAllText(lnkTargetExe, "dummy-target", new UTF8Encoding(false));
+                string lnkPath = Path.Combine(isolatedDir, "shortcut_out", "KeyKey Preferences.lnk");
+                string expectedDesc = "KeyKey Preferences and User Phrase Editor (Windows 11)";
+                TsfHotSwapInterop.CreateShortcutLnk(lnkPath, lnkTargetExe, lnkTargetDir, lnkTargetExe, 0, expectedDesc);
+                if (!File.Exists(lnkPath) || new FileInfo(lnkPath).Length <= 0)
+                    throw new Exception("CreateShortcutLnk did not write a non-empty .lnk file.");
+                string readWork, readDesc, readIcon;
+                int readIconIdx;
+                string readTarget = TsfHotSwapInterop.ReadShortcutTargetForTest(lnkPath, out readWork, out readDesc, out readIcon, out readIconIdx);
+                if (!string.Equals(Path.GetFullPath(readTarget), Path.GetFullPath(lnkTargetExe), StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(Path.GetFullPath(readWork), Path.GetFullPath(lnkTargetDir), StringComparison.OrdinalIgnoreCase) ||
+                    readDesc != expectedDesc ||
+                    !string.Equals(Path.GetFullPath(readIcon), Path.GetFullPath(lnkTargetExe), StringComparison.OrdinalIgnoreCase) ||
+                    readIconIdx != 0)
+                {
+                    throw new Exception(
+                        "IShellLinkW shortcut round-trip mismatch: target='" + readTarget +
+                        "', work='" + readWork + "', desc='" + readDesc + "', icon='" + readIcon + "," + readIconIdx + "'.");
+                }
+
+                string hlSrc = Path.Combine(isolatedDir, "hl_src.bin");
+                string hlDst = Path.Combine(isolatedDir, "hl_dst_dir", "hl_dst.bin");
+                File.WriteAllText(hlSrc, "keykey-hardlink-check", new UTF8Encoding(false));
+                TsfHotSwapInterop.CreateHardLinkOrCopy(hlDst, hlSrc);
+                if (!File.Exists(hlDst) || File.ReadAllText(hlDst, Encoding.UTF8) != "keykey-hardlink-check")
+                    throw new Exception("CreateHardLinkOrCopy failed content parity verification.");
+
+                string selfSid = WindowsIdentity.GetCurrent().User.Value;
+                string resolvedAppData = TsfHotSwapInterop.ResolveRoamingAppDataForSid(selfSid);
+                if (string.IsNullOrWhiteSpace(resolvedAppData) || !Directory.Exists(resolvedAppData))
+                    throw new Exception("ResolveRoamingAppDataForSid failed to resolve current user's Roaming AppData: '" + resolvedAppData + "'");
+                string sessionOwnerSid = TsfHotSwapInterop.TryResolveDesktopExplorerOwnerSid();
+                if (Process.GetCurrentProcess().SessionId > 0)
+                {
+                    if (string.IsNullOrWhiteSpace(sessionOwnerSid))
+                        throw new Exception("TryResolveDesktopExplorerOwnerSid returned empty in interactive desktop session.");
+                    var parsedSessionSid = new SecurityIdentifier(sessionOwnerSid);
+                    if (!string.Equals(parsedSessionSid.Value, sessionOwnerSid, StringComparison.OrdinalIgnoreCase))
+                        throw new Exception("TryResolveDesktopExplorerOwnerSid returned malformed SID: " + sessionOwnerSid);
+                }
+                TargetUserContext selfCtx = TsfHotSwapInterop.ResolveTargetUserContext("", "");
+                if (selfCtx == null || string.IsNullOrWhiteSpace(selfCtx.Sid) || string.IsNullOrWhiteSpace(selfCtx.AppData) || !Directory.Exists(selfCtx.AppData))
+                    throw new Exception("ResolveTargetUserContext failed for current desktop user.");
+
                 Directory.Delete(isolatedDir, true);
-                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization, .cin pre-import, 13-scenario additive 0x0404 coexistence & cleanup, popup sweep).");
+                Console.WriteLine("KeyKeyWin-Setup self-test PASSED (embedded payload verified, 3 locales x 6 DPI scales zero-clip fresh & upgrade layout, HK personalization, .cin pre-import, 13-scenario additive 0x0404 coexistence & cleanup, popup sweep, IShellLinkW/hardlink/WTS-SID/AppData SSOT).");
                 return 0;
             }
             catch (Exception ex)
@@ -3322,7 +3326,7 @@ namespace KeyKeyInstaller
                     }
 
                     // Run elevated installation FIRST so canceling UAC never mutates %APPDATA%\KeyKey and
-                    // Install-KeyKeyWin.ps1 sets AppContainer ACLs + Low-IL inheritance before creating plists.
+                    // TsfHotSwapInterop.InstallMachinePackage sets AppContainer ACLs + Low-IL inheritance before creating plists.
                     int workerRc = LaunchElevatedInstall(_installDir, _callerSid, _callerAppData, isWizardTargetCurrentUser, out errDetail);
                     if (workerRc != 0)
                     {

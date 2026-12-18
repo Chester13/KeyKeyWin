@@ -11,8 +11,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -22,6 +26,55 @@ using Microsoft.Win32;
 
 namespace KeyKeyWinNative
 {
+    public static class InputTipInterop
+    {
+        [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        public static extern bool InstallLayoutOrTip(string psz, uint dwFlags);
+
+        [DllImport("input.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        public static extern bool InstallLayoutOrTipUserReg(
+            string pszUserReg,
+            string pszSystemReg,
+            string pszSoftwareReg,
+            string psz,
+            uint dwFlags);
+    }
+
+    public static class ShellAssocInterop
+    {
+        [DllImport("shell32.dll")]
+        public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+    }
+
+    public static class PendingFileOps
+    {
+        [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool MoveFileExRename(string lpExistingFileName, string lpNewFileName, int dwFlags);
+
+        [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool MoveFileExDeleteOnReboot(string lpExistingFileName, IntPtr lpNewFileName, int dwFlags);
+    }
+
+    public sealed class TargetUserContext
+    {
+        public string CurrentSid;
+        public string Sid;
+        public string AppData;
+    }
+
+    public sealed class CinAssociationSnapshot
+    {
+        public int Captured;
+        public int KeyExisted;
+        public string ProgId = "";
+        public int HadContentType;
+        public string ContentType = "";
+        public int ContentTypeKind = (int)RegistryValueKind.String;
+        public int HadPerceivedType;
+        public string PerceivedType = "";
+        public int PerceivedTypeKind = (int)RegistryValueKind.String;
+        public int OpenWithExisted;
+    }
     [StructLayout(LayoutKind.Sequential)]
     public struct TF_INPUTPROCESSORPROFILE
     {
@@ -2584,6 +2637,1419 @@ namespace KeyKeyWinNative
             }
             sb.Append('"');
             return sb.ToString();
+        }
+
+        private static readonly Guid ClsidShellLink = new Guid("00021401-0000-0000-C000-000000000046");
+        private const uint TokenQuery = 0x0008;
+        private const string UninstallRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
+
+        [ComImport]
+        [Guid("000214F9-0000-0000-C000-000000000046")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellLinkW
+        {
+            [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+            [PreserveSig] int GetIDList(out IntPtr ppidl);
+            [PreserveSig] int SetIDList(IntPtr pidl);
+            [PreserveSig] int GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cch);
+            [PreserveSig] int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            [PreserveSig] int GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cch);
+            [PreserveSig] int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+            [PreserveSig] int GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cch);
+            [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+            [PreserveSig] int GetHotkey(out ushort pwHotkey);
+            [PreserveSig] int SetHotkey(ushort wHotkey);
+            [PreserveSig] int GetShowCmd(out int piShowCmd);
+            [PreserveSig] int SetShowCmd(int iShowCmd);
+            [PreserveSig] int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cch, out int piIcon);
+            [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+            [PreserveSig] int SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+            [PreserveSig] int Resolve(IntPtr hwnd, uint fFlags);
+            [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
+
+        [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern bool WTSQuerySessionInformationW(
+            IntPtr hServer,
+            int sessionId,
+            int wtsInfoClass,
+            out IntPtr ppBuffer,
+            out int pBytesReturned);
+
+        [DllImport("wtsapi32.dll", ExactSpelling = true)]
+        private static extern void WTSFreeMemory(IntPtr pMemory);
+
+        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("advapi32.dll", SetLastError = true, ExactSpelling = true)]
+        private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private const int WtsUserName = 5;
+        private const int WtsDomainName = 7;
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+
+        private static void RunStaThrowing(Action action)
+        {
+            Exception captured = null;
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    action();
+                }
+                catch (Exception ex)
+                {
+                    captured = ex;
+                }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            if (!t.Join(15000))
+            {
+                throw new TimeoutException("STA COM operation timed out.");
+            }
+            if (captured != null)
+            {
+                throw new InvalidOperationException(captured.Message, captured);
+            }
+        }
+
+        // Creates a Windows .lnk shortcut directly through Shell COM IShellLinkW + IPersistFile
+        // (zero WScript.Shell / wshom.ocx dependency).
+        public static void CreateShortcutLnk(
+            string shortcutPath,
+            string targetPath,
+            string workingDirectory,
+            string iconPath,
+            int iconIndex,
+            string description)
+        {
+            if (string.IsNullOrWhiteSpace(shortcutPath))
+                throw new ArgumentException("Shortcut path must not be empty.", "shortcutPath");
+            if (string.IsNullOrWhiteSpace(targetPath))
+                throw new ArgumentException("Target path must not be empty.", "targetPath");
+
+            string parentDir = Path.GetDirectoryName(shortcutPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            RunStaThrowing(() =>
+            {
+                object rawLink = null;
+                try
+                {
+                    Type shellLinkType = Type.GetTypeFromCLSID(ClsidShellLink, true);
+                    rawLink = Activator.CreateInstance(shellLinkType);
+                    var link = (IShellLinkW)rawLink;
+                    Marshal.ThrowExceptionForHR(link.SetPath(targetPath));
+                    if (!string.IsNullOrEmpty(workingDirectory))
+                    {
+                        Marshal.ThrowExceptionForHR(link.SetWorkingDirectory(workingDirectory));
+                    }
+                    if (!string.IsNullOrEmpty(iconPath))
+                    {
+                        Marshal.ThrowExceptionForHR(link.SetIconLocation(iconPath, iconIndex));
+                    }
+                    if (!string.IsNullOrEmpty(description))
+                    {
+                        Marshal.ThrowExceptionForHR(link.SetDescription(description));
+                    }
+                    var persist = (IPersistFile)rawLink;
+                    persist.Save(shortcutPath, true);
+                }
+                finally
+                {
+                    if (rawLink != null)
+                    {
+                        try { Marshal.FinalReleaseComObject(rawLink); } catch { }
+                    }
+                }
+            });
+        }
+
+        public static string ReadShortcutTargetForTest(
+            string shortcutPath,
+            out string workingDir,
+            out string description,
+            out string iconPath,
+            out int iconIndex)
+        {
+            string targetOut = "";
+            string workOut = "";
+            string descOut = "";
+            string iconOut = "";
+            int idxOut = 0;
+
+            RunStaThrowing(() =>
+            {
+                object rawLink = null;
+                try
+                {
+                    Type shellLinkType = Type.GetTypeFromCLSID(ClsidShellLink, true);
+                    rawLink = Activator.CreateInstance(shellLinkType);
+                    var persist = (IPersistFile)rawLink;
+                    persist.Load(shortcutPath, 0);
+                    var link = (IShellLinkW)rawLink;
+                    var sbTarget = new StringBuilder(1024);
+                    var sbWork = new StringBuilder(1024);
+                    var sbDesc = new StringBuilder(1024);
+                    var sbIcon = new StringBuilder(1024);
+                    Marshal.ThrowExceptionForHR(link.GetPath(sbTarget, sbTarget.Capacity, IntPtr.Zero, 0));
+                    Marshal.ThrowExceptionForHR(link.GetWorkingDirectory(sbWork, sbWork.Capacity));
+                    Marshal.ThrowExceptionForHR(link.GetDescription(sbDesc, sbDesc.Capacity));
+                    int iIdx;
+                    Marshal.ThrowExceptionForHR(link.GetIconLocation(sbIcon, sbIcon.Capacity, out iIdx));
+                    targetOut = sbTarget.ToString();
+                    workOut = sbWork.ToString();
+                    descOut = sbDesc.ToString();
+                    iconOut = sbIcon.ToString();
+                    idxOut = iIdx;
+                }
+                finally
+                {
+                    if (rawLink != null)
+                    {
+                        try { Marshal.FinalReleaseComObject(rawLink); } catch { }
+                    }
+                }
+            });
+
+            workingDir = workOut;
+            description = descOut;
+            iconPath = iconOut;
+            iconIndex = idxOut;
+            return targetOut;
+        }
+
+        private static string TryQueryWtsSessionString(int sessionId, int infoClass)
+        {
+            IntPtr pBuf = IntPtr.Zero;
+            int bytes = 0;
+            try
+            {
+                if (!WTSQuerySessionInformationW(IntPtr.Zero, sessionId, infoClass, out pBuf, out bytes) ||
+                    pBuf == IntPtr.Zero || bytes <= 0)
+                {
+                    return null;
+                }
+                string val = Marshal.PtrToStringUni(pBuf);
+                return string.IsNullOrWhiteSpace(val) ? null : val.Trim();
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (pBuf != IntPtr.Zero)
+                {
+                    try { WTSFreeMemory(pBuf); } catch { }
+                }
+            }
+        }
+
+        // Resolves the interactive desktop session owner's SID without WMI or PROCESS_ALL_ACCESS:
+        // primary path uses inbox wtsapi32!WTSQuerySessionInformationW (works across Over-the-Shoulder
+        // UAC without SeDebugPrivilege and never opens explorer.exe); fallback opens explorer.exe
+        // strictly with least-privilege PROCESS_QUERY_LIMITED_INFORMATION (0x1000).
+        public static string TryResolveDesktopExplorerOwnerSid()
+        {
+            int mySessionId;
+            try
+            {
+                mySessionId = Process.GetCurrentProcess().SessionId;
+            }
+            catch
+            {
+                return null;
+            }
+
+            try
+            {
+                string userName = TryQueryWtsSessionString(mySessionId, WtsUserName);
+                if (!string.IsNullOrWhiteSpace(userName))
+                {
+                    string domainName = TryQueryWtsSessionString(mySessionId, WtsDomainName);
+                    NTAccount account = !string.IsNullOrWhiteSpace(domainName)
+                        ? new NTAccount(domainName, userName)
+                        : new NTAccount(userName);
+                    var sid = account.Translate(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                    if (sid != null && !string.IsNullOrWhiteSpace(sid.Value))
+                    {
+                        return sid.Value;
+                    }
+                }
+            }
+            catch { }
+
+            Process[] explorers = null;
+            try
+            {
+                explorers = Process.GetProcessesByName("explorer");
+            }
+            catch
+            {
+                return null;
+            }
+
+            string foundSid = null;
+            for (int i = 0; i < explorers.Length; ++i)
+            {
+                Process proc = explorers[i];
+                try
+                {
+                    if (foundSid == null && proc.SessionId == mySessionId)
+                    {
+                        IntPtr hProc = IntPtr.Zero;
+                        IntPtr hToken = IntPtr.Zero;
+                        try
+                        {
+                            hProc = OpenProcess(ProcessQueryLimitedInformation, false, proc.Id);
+                            if (hProc != IntPtr.Zero && OpenProcessToken(hProc, TokenQuery, out hToken) && hToken != IntPtr.Zero)
+                            {
+                                using (var wi = new WindowsIdentity(hToken))
+                                {
+                                    if (wi.User != null && !string.IsNullOrWhiteSpace(wi.User.Value))
+                                    {
+                                        foundSid = wi.User.Value;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            if (hToken != IntPtr.Zero)
+                            {
+                                try { CloseHandle(hToken); } catch { }
+                            }
+                            if (hProc != IntPtr.Zero)
+                            {
+                                try { CloseHandle(hProc); } catch { }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { proc.Dispose(); } catch { }
+                }
+            }
+            return foundSid;
+        }
+
+        private static bool IsValidRootedFileSystemPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || path.IndexOf('%') >= 0)
+            {
+                return false;
+            }
+            return Regex.IsMatch(path, @"^([A-Za-z]:[\\/]|\\\\[^\\/])");
+        }
+
+        private static string ExpandNonUserEnvVars(string raw, HashSet<string> userScopedVars, string userProfileReplacement)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return raw;
+            return Regex.Replace(raw, @"%([^%]+)%", m =>
+            {
+                string varName = m.Groups[1].Value;
+                if (userProfileReplacement != null &&
+                    string.Equals(varName, "USERPROFILE", StringComparison.OrdinalIgnoreCase))
+                {
+                    return userProfileReplacement;
+                }
+                if (userScopedVars.Contains(varName.ToUpperInvariant()))
+                {
+                    return m.Value;
+                }
+                string val = Environment.GetEnvironmentVariable(varName);
+                return val != null ? val : m.Value;
+            });
+        }
+
+        public static string ResolveRoamingAppDataForSid(string sid)
+        {
+            if (string.IsNullOrWhiteSpace(sid))
+            {
+                return null;
+            }
+
+            string callerTokenSid = "";
+            using (WindowsIdentity curId = WindowsIdentity.GetCurrent())
+            {
+                if (curId != null && curId.User != null)
+                {
+                    callerTokenSid = curId.User.Value;
+                }
+            }
+            bool isSameSid = string.Equals(sid, callerTokenSid, StringComparison.OrdinalIgnoreCase);
+            var userScopedVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME", "TEMP", "TMP"
+            };
+            if (!isSameSid)
+            {
+                userScopedVars.Add("HOMEDRIVE");
+                userScopedVars.Add("HOMEPATH");
+                userScopedVars.Add("USERNAME");
+            }
+
+            string rawProfilePath = null;
+            using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey profRegKey = hklm64.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + sid, false))
+            {
+                if (profRegKey != null)
+                {
+                    rawProfilePath = profRegKey.GetValue(
+                        "ProfileImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(rawProfilePath))
+            {
+                return null;
+            }
+
+            string expandedProfile = ExpandNonUserEnvVars(rawProfilePath, userScopedVars, null);
+            if (!IsValidRootedFileSystemPath(expandedProfile))
+            {
+                return null;
+            }
+
+            string candidateAppData = null;
+            RegistryKey usfRegKey = null;
+            try
+            {
+                usfRegKey = Registry.Users.OpenSubKey(
+                    sid + @"\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", false);
+                if (usfRegKey == null && isSameSid)
+                {
+                    usfRegKey = Registry.CurrentUser.OpenSubKey(
+                        @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", false);
+                }
+                if (usfRegKey != null)
+                {
+                    string rawAppData = usfRegKey.GetValue(
+                        "AppData", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                    if (!string.IsNullOrWhiteSpace(rawAppData))
+                    {
+                        string expandedAppData = ExpandNonUserEnvVars(rawAppData, userScopedVars, expandedProfile);
+                        if (IsValidRootedFileSystemPath(expandedAppData) && Directory.Exists(expandedAppData))
+                        {
+                            candidateAppData = expandedAppData;
+                        }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (usfRegKey != null) usfRegKey.Dispose();
+            }
+
+            if (string.IsNullOrWhiteSpace(candidateAppData))
+            {
+                string fallbackAppData = Path.Combine(expandedProfile, @"AppData\Roaming");
+                if (Directory.Exists(fallbackAppData))
+                {
+                    candidateAppData = fallbackAppData;
+                }
+            }
+            return candidateAppData;
+        }
+
+        public static TargetUserContext ResolveTargetUserContext(string requestedSid, string requestedAppData)
+        {
+            string currentSid = "";
+            using (WindowsIdentity curId = WindowsIdentity.GetCurrent())
+            {
+                if (curId != null && curId.User != null)
+                {
+                    currentSid = curId.User.Value;
+                }
+            }
+            string envAppData = Environment.GetEnvironmentVariable("APPDATA") ?? "";
+
+            if (!string.IsNullOrWhiteSpace(requestedSid))
+            {
+                if (!string.IsNullOrWhiteSpace(requestedAppData))
+                {
+                    return new TargetUserContext
+                    {
+                        CurrentSid = currentSid,
+                        Sid = requestedSid,
+                        AppData = requestedAppData
+                    };
+                }
+                if (string.Equals(requestedSid, currentSid, StringComparison.OrdinalIgnoreCase))
+                {
+                    string canonicalCurrent = ResolveRoamingAppDataForSid(currentSid);
+                    return new TargetUserContext
+                    {
+                        CurrentSid = currentSid,
+                        Sid = currentSid,
+                        AppData = !string.IsNullOrWhiteSpace(canonicalCurrent) ? canonicalCurrent : envAppData
+                    };
+                }
+                string resolvedForeign = ResolveRoamingAppDataForSid(requestedSid);
+                if (string.IsNullOrWhiteSpace(resolvedForeign))
+                {
+                    throw new InvalidOperationException(
+                        "Cannot resolve Roaming AppData directory for TargetUserSid '" + requestedSid +
+                        "'. Supply -TargetUserAppData explicitly.");
+                }
+                return new TargetUserContext
+                {
+                    CurrentSid = currentSid,
+                    Sid = requestedSid,
+                    AppData = resolvedForeign
+                };
+            }
+
+            if (!string.IsNullOrWhiteSpace(requestedAppData))
+            {
+                return new TargetUserContext
+                {
+                    CurrentSid = currentSid,
+                    Sid = currentSid,
+                    AppData = requestedAppData
+                };
+            }
+
+            string resolvedSid = currentSid;
+            string canonicalCurAppData = ResolveRoamingAppDataForSid(currentSid);
+            string resolvedAppData = !string.IsNullOrWhiteSpace(canonicalCurAppData) ? canonicalCurAppData : envAppData;
+
+            try
+            {
+                string ownerSid = TryResolveDesktopExplorerOwnerSid();
+                if (!string.IsNullOrWhiteSpace(ownerSid) &&
+                    !string.Equals(ownerSid, currentSid, StringComparison.OrdinalIgnoreCase))
+                {
+                    string candidateAppData = ResolveRoamingAppDataForSid(ownerSid);
+                    if (!string.IsNullOrWhiteSpace(candidateAppData))
+                    {
+                        resolvedSid = ownerSid;
+                        resolvedAppData = candidateAppData;
+                    }
+                }
+            }
+            catch { }
+
+            return new TargetUserContext
+            {
+                CurrentSid = currentSid,
+                Sid = resolvedSid,
+                AppData = resolvedAppData
+            };
+        }
+
+        private static int RunSystemTool(string exePath, string arguments, out string combinedOutput)
+        {
+            var sbOut = new StringBuilder();
+            var sbErr = new StringBuilder();
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
+            };
+            // Never propagate a potentially malformed %LIB% into child system tools.
+            psi.EnvironmentVariables.Remove("LIB");
+
+            using (var p = new Process { StartInfo = psi })
+            {
+                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sbOut) sbOut.AppendLine(e.Data); };
+                p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (sbErr) sbErr.AppendLine(e.Data); };
+                if (!p.Start())
+                {
+                    combinedOutput = "Failed to start " + exePath;
+                    return -1;
+                }
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                p.WaitForExit();
+                string errText = sbErr.ToString().Trim();
+                string outText = sbOut.ToString().Trim();
+                combinedOutput = !string.IsNullOrEmpty(errText) ? errText : outText;
+                return p.ExitCode;
+            }
+        }
+
+        private static string ResolveSystemExe(string fileName)
+        {
+            string full = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), fileName);
+            return File.Exists(full) ? full : fileName;
+        }
+
+        private static void RunIcaclsStrict(string arguments, string errorDescription)
+        {
+            string output;
+            int rc = RunSystemTool(ResolveSystemExe("icacls.exe"), arguments, out output);
+            if (rc != 0)
+            {
+                string detail = string.IsNullOrEmpty(output) ? "" : (" (" + output + ")");
+                throw new InvalidOperationException(errorDescription + " (exit code " + rc + ")" + detail);
+            }
+        }
+
+        private static void RunIcaclsBestEffort(string arguments)
+        {
+            try
+            {
+                string ignored;
+                RunSystemTool(ResolveSystemExe("icacls.exe"), arguments, out ignored);
+            }
+            catch { }
+        }
+
+        public static void CreateHardLinkOrCopy(string linkPath, string existingTargetPath)
+        {
+            if (string.IsNullOrWhiteSpace(linkPath))
+                throw new ArgumentException("Link path must not be empty.", "linkPath");
+            if (string.IsNullOrWhiteSpace(existingTargetPath) || !File.Exists(existingTargetPath))
+                throw new FileNotFoundException("Hard link target does not exist.", existingTargetPath);
+
+            string parentDir = Path.GetDirectoryName(linkPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            if (File.Exists(linkPath))
+            {
+                try { File.Delete(linkPath); } catch { }
+            }
+            if (File.Exists(linkPath))
+            {
+                // Never overwrite a live memory-mapped KLM in-place; move it aside into a same-volume quarantine folder first.
+                if (!TryRetireLockedFileOnVolume(linkPath))
+                {
+                    throw new IOException("Could not remove or quarantine existing locked file '" + linkPath + "' before linking new runtime.");
+                }
+            }
+            if (!CreateHardLinkW(linkPath, existingTargetPath, IntPtr.Zero))
+            {
+                if (File.Exists(linkPath))
+                {
+                    throw new IOException("Cannot stage '" + linkPath + "' because a locked file still occupies the destination path.");
+                }
+                File.Copy(existingTargetPath, linkPath, true);
+            }
+        }
+
+        public static void InitializeUserDataPermissions(string userDataDir, string targetSid, string currentSid)
+        {
+            if (string.IsNullOrWhiteSpace(userDataDir))
+                throw new ArgumentException("User data directory must not be empty.", "userDataDir");
+
+            string mandarinUserDir = Path.Combine(userDataDir, "OVIMMandarinPackage");
+            string dataTablesUserDir = Path.Combine(userDataDir, "DataTables");
+            Directory.CreateDirectory(mandarinUserDir);
+            Directory.CreateDirectory(Path.Combine(dataTablesUserDir, "Generic"));
+
+            string qUser = QuoteCommandLineArg(userDataDir);
+            string qDt = QuoteCommandLineArg(dataTablesUserDir);
+            string qMand = QuoteCommandLineArg(mandarinUserDir);
+
+            if (!string.IsNullOrWhiteSpace(targetSid) &&
+                !string.Equals(targetSid, currentSid, StringComparison.OrdinalIgnoreCase))
+            {
+                RunIcaclsStrict(
+                    qUser + " /grant " + QuoteCommandLineArg("*" + targetSid + ":(OI)(CI)F") + " /T /Q",
+                    "icacls failed granting desktop user Full Control on '" + userDataDir + "'");
+                // Under Over-the-Shoulder UAC, transfer file ownership to the desktop user so Medium-IL
+                // File.Replace() in KeyKeySetup / KeyKeyPreferences never hits owner-metadata ACL friction.
+                RunIcaclsBestEffort(qUser + " /setowner " + QuoteCommandLineArg("*" + targetSid) + " /T /Q");
+            }
+
+            RunIcaclsStrict(
+                qUser + " /remove \"*S-1-15-2-1\" /T /Q",
+                "icacls failed clearing existing AppContainer ACEs on '" + userDataDir + "'");
+            RunIcaclsStrict(
+                qUser + " /grant \"*S-1-15-2-1:(OI)(CI)RX\" \"*S-1-15-2-1:(R,X,WD,DC)\" \"*S-1-15-2-1:(OI)(NP)(IO)M\" /Q",
+                "icacls failed configuring narrowed root ACL on '" + userDataDir + "'");
+            RunIcaclsStrict(
+                qUser + " /setintegritylevel \"(OI)(NP)L\" /Q",
+                "icacls failed setting Low integrity level on '" + userDataDir + "'");
+
+            foreach (FileInfo fi in new DirectoryInfo(userDataDir).GetFiles())
+            {
+                RunIcaclsStrict(
+                    QuoteCommandLineArg(fi.FullName) + " /setintegritylevel L /Q",
+                    "icacls failed setting Low integrity level on root file '" + fi.FullName + "'");
+            }
+
+            RunIcaclsStrict(
+                qDt + " /setintegritylevel \"(OI)(CI)M\" /T /Q",
+                "icacls failed setting Medium integrity level on '" + dataTablesUserDir + "'");
+            foreach (FileInfo fi in new DirectoryInfo(dataTablesUserDir).GetFiles("*", SearchOption.AllDirectories))
+            {
+                RunIcaclsStrict(
+                    QuoteCommandLineArg(fi.FullName) + " /setintegritylevel M /Q",
+                    "icacls failed setting Medium integrity level on DataTables file '" + fi.FullName + "'");
+            }
+
+            RunIcaclsStrict(
+                qMand + " /grant \"*S-1-15-2-1:(OI)(CI)M\" /Q",
+                "icacls failed configuring AppContainer Modify ACL on '" + mandarinUserDir + "'");
+            RunIcaclsStrict(
+                qMand + " /setintegritylevel \"(OI)(CI)L\" /T /Q",
+                "icacls failed setting Low integrity level on '" + mandarinUserDir + "'");
+            // Windows icacls /setintegritylevel "(OI)(CI)L" /T silently skips preserved files that carry an explicit
+            // Medium Mandatory Level:(NW) label after uninstall; lower every file under OVIMMandarinPackage explicitly.
+            foreach (FileInfo fi in new DirectoryInfo(mandarinUserDir).GetFiles("*", SearchOption.AllDirectories))
+            {
+                RunIcaclsStrict(
+                    QuoteCommandLineArg(fi.FullName) + " /setintegritylevel L /Q",
+                    "icacls failed setting Low integrity level on user database file '" + fi.FullName + "'");
+            }
+        }
+
+        public static CinAssociationSnapshot ReadCinSnapshotFromUninstallKey(RegistryKey uninstRegRead)
+        {
+            var snap = new CinAssociationSnapshot();
+            if (uninstRegRead == null) return snap;
+
+            const RegistryValueOptions noExpand = RegistryValueOptions.DoNotExpandEnvironmentNames;
+            object rawCap = uninstRegRead.GetValue("PreviousCinSnapshotCaptured", null, noExpand);
+            if (rawCap != null) snap.Captured = Convert.ToInt32(rawCap, CultureInfo.InvariantCulture);
+            object rawEx = uninstRegRead.GetValue("PreviousCinKeyExisted", null, noExpand);
+            if (rawEx != null) snap.KeyExisted = Convert.ToInt32(rawEx, CultureInfo.InvariantCulture);
+            object rawProg = uninstRegRead.GetValue("PreviousCinProgId", null, noExpand);
+            if (rawProg != null) snap.ProgId = Convert.ToString(rawProg, CultureInfo.InvariantCulture) ?? "";
+            object rawHadCt = uninstRegRead.GetValue("PreviousCinHadContentType", null, noExpand);
+            if (rawHadCt != null) snap.HadContentType = Convert.ToInt32(rawHadCt, CultureInfo.InvariantCulture);
+            object rawCt = uninstRegRead.GetValue("PreviousCinContentType", null, noExpand);
+            if (rawCt != null) snap.ContentType = Convert.ToString(rawCt, CultureInfo.InvariantCulture) ?? "";
+            object rawCtKind = uninstRegRead.GetValue("PreviousCinContentTypeKind", null, noExpand);
+            if (rawCtKind != null) snap.ContentTypeKind = Convert.ToInt32(rawCtKind, CultureInfo.InvariantCulture);
+            object rawHadPt = uninstRegRead.GetValue("PreviousCinHadPerceivedType", null, noExpand);
+            if (rawHadPt != null) snap.HadPerceivedType = Convert.ToInt32(rawHadPt, CultureInfo.InvariantCulture);
+            object rawPt = uninstRegRead.GetValue("PreviousCinPerceivedType", null, noExpand);
+            if (rawPt != null) snap.PerceivedType = Convert.ToString(rawPt, CultureInfo.InvariantCulture) ?? "";
+            object rawPtKind = uninstRegRead.GetValue("PreviousCinPerceivedTypeKind", null, noExpand);
+            if (rawPtKind != null) snap.PerceivedTypeKind = Convert.ToInt32(rawPtKind, CultureInfo.InvariantCulture);
+            object rawOw = uninstRegRead.GetValue("PreviousCinOpenWithExisted", null, noExpand);
+            if (rawOw != null) snap.OpenWithExisted = Convert.ToInt32(rawOw, CultureInfo.InvariantCulture);
+            return snap;
+        }
+
+        public static void SaveCinSnapshotToUninstallKey(CinAssociationSnapshot snapshot)
+        {
+            if (snapshot == null) throw new ArgumentNullException("snapshot");
+            using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey uKey = hklm64.CreateSubKey(UninstallRegistrySubKey))
+            {
+                if (uKey == null)
+                {
+                    throw new InvalidOperationException("Could not open HKLM\\" + UninstallRegistrySubKey + " for writing.");
+                }
+                uKey.SetValue("PreviousCinKeyExisted", snapshot.KeyExisted, RegistryValueKind.DWord);
+                uKey.SetValue("PreviousCinHadContentType", snapshot.HadContentType, RegistryValueKind.DWord);
+                uKey.SetValue("PreviousCinHadPerceivedType", snapshot.HadPerceivedType, RegistryValueKind.DWord);
+                uKey.SetValue("PreviousCinOpenWithExisted", snapshot.OpenWithExisted, RegistryValueKind.DWord);
+                if (!string.IsNullOrWhiteSpace(snapshot.ProgId))
+                {
+                    uKey.SetValue("PreviousCinProgId", snapshot.ProgId, RegistryValueKind.String);
+                }
+                else
+                {
+                    uKey.DeleteValue("PreviousCinProgId", false);
+                }
+                if (snapshot.HadContentType == 1)
+                {
+                    uKey.SetValue("PreviousCinContentType", snapshot.ContentType ?? "", RegistryValueKind.String);
+                    uKey.SetValue("PreviousCinContentTypeKind", snapshot.ContentTypeKind, RegistryValueKind.DWord);
+                }
+                else
+                {
+                    uKey.DeleteValue("PreviousCinContentType", false);
+                    uKey.DeleteValue("PreviousCinContentTypeKind", false);
+                }
+                if (snapshot.HadPerceivedType == 1)
+                {
+                    uKey.SetValue("PreviousCinPerceivedType", snapshot.PerceivedType ?? "", RegistryValueKind.String);
+                    uKey.SetValue("PreviousCinPerceivedTypeKind", snapshot.PerceivedTypeKind, RegistryValueKind.DWord);
+                }
+                else
+                {
+                    uKey.DeleteValue("PreviousCinPerceivedType", false);
+                    uKey.DeleteValue("PreviousCinPerceivedTypeKind", false);
+                }
+                // Commit Captured=1 only AFTER every snapshot payload field is durable.
+                uKey.SetValue("PreviousCinSnapshotCaptured", snapshot.Captured, RegistryValueKind.DWord);
+            }
+        }
+
+        public static CinAssociationSnapshot RegisterCinAssociation(
+            RegistryKey classesRoot,
+            string prefExePath,
+            CinAssociationSnapshot existingSnapshot,
+            Action<CinAssociationSnapshot> onBeforeMutate)
+        {
+            if (classesRoot == null) throw new ArgumentNullException("classesRoot");
+            if (string.IsNullOrWhiteSpace(prefExePath)) throw new ArgumentException("Preferences executable path must not be empty.", "prefExePath");
+
+            var snap = new CinAssociationSnapshot
+            {
+                Captured = 1,
+                KeyExisted = 0,
+                ProgId = "",
+                HadContentType = 0,
+                ContentType = "",
+                ContentTypeKind = (int)RegistryValueKind.String,
+                HadPerceivedType = 0,
+                PerceivedType = "",
+                PerceivedTypeKind = (int)RegistryValueKind.String,
+                OpenWithExisted = 0
+            };
+
+            if (existingSnapshot != null && existingSnapshot.Captured == 1)
+            {
+                snap.KeyExisted = existingSnapshot.KeyExisted;
+                snap.ProgId = existingSnapshot.ProgId ?? "";
+                snap.HadContentType = existingSnapshot.HadContentType;
+                snap.ContentType = existingSnapshot.ContentType ?? "";
+                snap.ContentTypeKind = existingSnapshot.ContentTypeKind;
+                snap.HadPerceivedType = existingSnapshot.HadPerceivedType;
+                snap.PerceivedType = existingSnapshot.PerceivedType ?? "";
+                snap.PerceivedTypeKind = existingSnapshot.PerceivedTypeKind;
+                snap.OpenWithExisted = existingSnapshot.OpenWithExisted;
+            }
+            else
+            {
+                string priorProg = (existingSnapshot != null && existingSnapshot.ProgId != null) ? existingSnapshot.ProgId : "";
+                using (RegistryKey existingCinKey = classesRoot.OpenSubKey(".cin", false))
+                {
+                    if (existingCinKey != null)
+                    {
+                        const RegistryValueOptions noExpand = RegistryValueOptions.DoNotExpandEnvironmentNames;
+                        string existingDefault = Convert.ToString(existingCinKey.GetValue("", "", noExpand), CultureInfo.InvariantCulture) ?? "";
+                        bool isAlreadyKeyKey = string.Equals(existingDefault, "KeyKeyWin.CinFile", StringComparison.OrdinalIgnoreCase);
+                        if (isAlreadyKeyKey)
+                        {
+                            snap.ProgId = priorProg;
+                            snap.KeyExisted = !string.IsNullOrWhiteSpace(priorProg) ? 1 : 0;
+                        }
+                        else
+                        {
+                            snap.KeyExisted = 1;
+                            snap.ProgId = !string.IsNullOrWhiteSpace(existingDefault) ? existingDefault : priorProg;
+                            object ctVal = existingCinKey.GetValue("Content Type", null, noExpand);
+                            if (ctVal != null)
+                            {
+                                snap.HadContentType = 1;
+                                snap.ContentType = Convert.ToString(ctVal, CultureInfo.InvariantCulture) ?? "";
+                                snap.ContentTypeKind = (int)existingCinKey.GetValueKind("Content Type");
+                            }
+                            object ptVal = existingCinKey.GetValue("PerceivedType", null, noExpand);
+                            if (ptVal != null)
+                            {
+                                snap.HadPerceivedType = 1;
+                                snap.PerceivedType = Convert.ToString(ptVal, CultureInfo.InvariantCulture) ?? "";
+                                snap.PerceivedTypeKind = (int)existingCinKey.GetValueKind("PerceivedType");
+                            }
+                            using (RegistryKey owKey = existingCinKey.OpenSubKey("OpenWithProgids", false))
+                            {
+                                if (owKey != null)
+                                {
+                                    snap.OpenWithExisted = 1;
+                                }
+                            }
+                        }
+                    }
+                    else if (!string.IsNullOrWhiteSpace(priorProg))
+                    {
+                        snap.KeyExisted = 1;
+                        snap.ProgId = priorProg;
+                    }
+                }
+            }
+
+            if (onBeforeMutate != null)
+            {
+                onBeforeMutate(snap);
+            }
+
+            using (RegistryKey progKey = classesRoot.CreateSubKey("KeyKeyWin.CinFile"))
+            {
+                if (progKey == null) throw new InvalidOperationException("Failed to create KeyKeyWin.CinFile ProgId key.");
+                progKey.SetValue("", "KeyKey Input Method Table");
+                progKey.SetValue("AlwaysShowExt", "");
+                using (RegistryKey iconKey = progKey.CreateSubKey("DefaultIcon"))
+                {
+                    if (iconKey != null) iconKey.SetValue("", prefExePath + ",0");
+                }
+                using (RegistryKey cmdKey = progKey.CreateSubKey(@"shell\open\command"))
+                {
+                    if (cmdKey != null) cmdKey.SetValue("", QuoteCommandLineArg(prefExePath) + " \"%1\"");
+                }
+            }
+
+            using (RegistryKey cinKey = classesRoot.CreateSubKey(".cin"))
+            {
+                if (cinKey == null) throw new InvalidOperationException("Failed to create .cin extension key.");
+                cinKey.SetValue("", "KeyKeyWin.CinFile");
+                cinKey.SetValue("Content Type", "text/plain");
+                cinKey.SetValue("PerceivedType", "text");
+                using (RegistryKey owSub = cinKey.CreateSubKey("OpenWithProgids"))
+                {
+                    if (owSub != null) owSub.SetValue("KeyKeyWin.CinFile", "");
+                }
+            }
+
+            return snap;
+        }
+
+        public static void RegisterUiHostAutorun(RegistryKey baseRoot, string uiHostExePath)
+        {
+            if (baseRoot == null) throw new ArgumentNullException("baseRoot");
+            if (string.IsNullOrWhiteSpace(uiHostExePath)) throw new ArgumentException("UI host executable path must not be empty.", "uiHostExePath");
+
+            using (RegistryKey runKey = baseRoot.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"))
+            {
+                if (runKey == null) throw new InvalidOperationException("Failed to open Run autorun registry key.");
+                runKey.SetValue("KeyKeyUIHost", QuoteCommandLineArg(uiHostExePath) + " --background", RegistryValueKind.String);
+            }
+        }
+
+        public static bool TestRegisteredInprocServer(RegistryView view, string expectedPath)
+        {
+            try
+            {
+                // Verify explicit HKLM\SOFTWARE\Classes\CLSID (never merged HKCR) so stale HKCU\Software\Classes
+                // shadow keys cannot mask machine-wide registration errors.
+                using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                using (RegistryKey sub = root.OpenSubKey(@"SOFTWARE\Classes\CLSID\" + TipClsidStr + @"\InprocServer32", false))
+                {
+                    if (sub == null) return false;
+                    string actual = sub.GetValue("") as string;
+                    return string.Equals(actual, expectedPath, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void RemoveExperimentalRotatedKeyKeyMachineKeys()
+        {
+            RegistryView[] views = new[] { RegistryView.Registry64, RegistryView.Registry32 };
+            string[] parents = new[] { @"SOFTWARE\Classes\CLSID", @"SOFTWARE\Microsoft\CTF\TIP" };
+            for (int vi = 0; vi < views.Length; ++vi)
+            {
+                try
+                {
+                    using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, views[vi]))
+                    {
+                        for (int pi = 0; pi < parents.Length; ++pi)
+                        {
+                            try
+                            {
+                                using (RegistryKey parent = hklm.OpenSubKey(parents[pi], false))
+                                {
+                                    if (parent == null) continue;
+                                    string[] children = parent.GetSubKeyNames();
+                                    for (int ci = 0; ci < children.Length; ++ci)
+                                    {
+                                        if (IsExperimentalRotatedClsid(children[ci]))
+                                        {
+                                            try { hklm.DeleteSubKeyTree(parents[pi] + "\\" + children[ci], false); } catch { }
+                                        }
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                using (RegistryKey hklm64 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (RegistryKey uKey = hklm64.OpenSubKey(UninstallRegistrySubKey, true))
+                {
+                    if (uKey != null)
+                    {
+                        uKey.DeleteValue("ActiveTipClsid", false);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static bool IsRuntimeDirectoryUnused(string dirPath)
+        {
+            if (string.IsNullOrWhiteSpace(dirPath) || !Directory.Exists(dirPath))
+            {
+                return false;
+            }
+            FileInfo[] files;
+            try
+            {
+                files = new DirectoryInfo(dirPath).GetFiles("*", SearchOption.AllDirectories);
+            }
+            catch
+            {
+                return false;
+            }
+            for (int i = 0; i < files.Length; ++i)
+            {
+                try
+                {
+                    using (FileStream fs = File.Open(files[i].FullName, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    {
+                    }
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public static void StopInstalledKeyKeyPreferences(string rootInstallDir)
+        {
+            if (string.IsNullOrWhiteSpace(rootInstallDir)) return;
+            string prefix = rootInstallDir.TrimEnd('\\', '/') + "\\";
+            Process[] procs;
+            try { procs = Process.GetProcessesByName("KeyKeyPreferences"); } catch { return; }
+            for (int i = 0; i < procs.Length; ++i)
+            {
+                using (Process p = procs[i])
+                {
+                    try
+                    {
+                        string pPath = p.MainModule != null ? p.MainModule.FileName : null;
+                        if (!string.IsNullOrWhiteSpace(pPath) &&
+                            pPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (p.CloseMainWindow())
+                            {
+                                p.WaitForExit(1500);
+                            }
+                            if (!p.HasExited)
+                            {
+                                p.Kill();
+                                p.WaitForExit(1000);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        public static void StopRetiredKeyKeyUiHost(string rootInstallDir, string keepExePath)
+        {
+            if (string.IsNullOrWhiteSpace(rootInstallDir)) return;
+            string prefix = rootInstallDir.TrimEnd('\\', '/') + "\\";
+            Process[] procs;
+            try { procs = Process.GetProcessesByName("KeyKeyUIHost"); } catch { return; }
+            for (int i = 0; i < procs.Length; ++i)
+            {
+                using (Process p = procs[i])
+                {
+                    try
+                    {
+                        string pPath = p.MainModule != null ? p.MainModule.FileName : null;
+                        if (!string.IsNullOrWhiteSpace(pPath) &&
+                            pPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (!string.IsNullOrWhiteSpace(keepExePath) &&
+                                string.Equals(pPath, keepExePath, StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+                            p.Kill();
+                            p.WaitForExit(1000);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        // Canonical elevated machine installation orchestrator shared by KeyKeyWin-Setup-*.exe
+        // (direct compiled execution with zero PowerShell/csc.exe/WScript.Shell/WMI/SearchHost kills)
+        // and Install-KeyKeyWin.ps1.
+        public static string InstallMachinePackage(
+            string sourceDir,
+            string installDir,
+            string displayVersion,
+            string targetUserSid,
+            string targetUserAppData,
+            bool skipLanguageListUpdate,
+            Action<string> ensureSmartCantonesePlistDefaults,
+            string interopCsSourcePath = null)
+        {
+            if (string.IsNullOrWhiteSpace(sourceDir))
+                throw new ArgumentException("Source directory must not be empty.", "sourceDir");
+            if (string.IsNullOrWhiteSpace(installDir))
+                throw new ArgumentException("Install directory must not be empty.", "installDir");
+            if (string.IsNullOrWhiteSpace(displayVersion))
+                throw new ArgumentException("Display version must not be empty.", "displayVersion");
+
+            string cleanSourceDir = Path.GetFullPath(sourceDir);
+            string cleanInstallDir = Path.GetFullPath(installDir);
+            if (cleanInstallDir.Length > 3)
+            {
+                cleanInstallDir = cleanInstallDir.TrimEnd('\\', '/');
+            }
+
+            string effectiveInteropCs = !string.IsNullOrWhiteSpace(interopCsSourcePath)
+                ? Path.GetFullPath(interopCsSourcePath)
+                : Path.Combine(cleanSourceDir, "TsfHotSwapInterop.cs");
+            if (!File.Exists(effectiveInteropCs) || new FileInfo(effectiveInteropCs).Length <= 0)
+            {
+                throw new FileNotFoundException("Missing or empty TsfHotSwapInterop.cs: " + effectiveInteropCs, effectiveInteropCs);
+            }
+
+            string[] required = new[]
+            {
+                "KeyKeyTSF64.dll",
+                "KeyKeyTSF32.dll",
+                "KeyKeyPhraseHelper.dll",
+                "KeyKeyPreferences.exe",
+                "KeyKeyUIHost.exe",
+                @"Databases\KeyKeyLexicon.klm",
+                @"DataTables\Relaxhk.cin",
+                @"DataTables\NewYale.cin",
+                "Uninstall-KeyKeyWin.ps1",
+                "LICENSE.txt",
+                "THIRD_PARTY_NOTICES.md"
+            };
+            for (int i = 0; i < required.Length; ++i)
+            {
+                string fullRel = Path.Combine(cleanSourceDir, required[i]);
+                if (!File.Exists(fullRel) || new FileInfo(fullRel).Length <= 0)
+                {
+                    throw new FileNotFoundException("Missing or empty package file: " + required[i] + " in " + cleanSourceDir, fullRel);
+                }
+            }
+
+            string prevDll64 = null;
+            string prevDll32 = null;
+            CinAssociationSnapshot existingCinSnapshot = new CinAssociationSnapshot();
+            using (RegistryKey hklm64Read = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey uninstRegRead = hklm64Read.OpenSubKey(UninstallRegistrySubKey, false))
+            {
+                if (uninstRegRead != null)
+                {
+                    string activeRt = uninstRegRead.GetValue("ActiveRuntimeDir", "") as string;
+                    if (!string.IsNullOrWhiteSpace(activeRt))
+                    {
+                        string cand64 = Path.Combine(activeRt, "KeyKeyTSF64.dll");
+                        string cand32 = Path.Combine(activeRt, "KeyKeyTSF32.dll");
+                        if (File.Exists(cand64)) prevDll64 = cand64;
+                        if (File.Exists(cand32)) prevDll32 = cand32;
+                    }
+                    existingCinSnapshot = ReadCinSnapshotFromUninstallKey(uninstRegRead);
+                }
+            }
+
+            // Use a versioned runtime folder inside cleanInstallDir so upgrading never collides with DLLs locked by open apps.
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            string runtimeDir = Path.Combine(cleanInstallDir, "runtime-" + stamp);
+            if (Directory.Exists(runtimeDir))
+            {
+                runtimeDir = runtimeDir + "-" + GetCurrentProcessId().ToString(CultureInfo.InvariantCulture);
+            }
+            Directory.CreateDirectory(Path.Combine(runtimeDir, "Databases"));
+            Directory.CreateDirectory(Path.Combine(runtimeDir, "DataTables"));
+
+            File.Copy(Path.Combine(cleanSourceDir, "KeyKeyTSF64.dll"), Path.Combine(runtimeDir, "KeyKeyTSF64.dll"), true);
+            File.Copy(Path.Combine(cleanSourceDir, "KeyKeyTSF32.dll"), Path.Combine(runtimeDir, "KeyKeyTSF32.dll"), true);
+            File.Copy(Path.Combine(cleanSourceDir, "KeyKeyPhraseHelper.dll"), Path.Combine(runtimeDir, "KeyKeyPhraseHelper.dll"), true);
+            File.Copy(Path.Combine(cleanSourceDir, "KeyKeyPreferences.exe"), Path.Combine(runtimeDir, "KeyKeyPreferences.exe"), true);
+            File.Copy(Path.Combine(cleanSourceDir, "KeyKeyUIHost.exe"), Path.Combine(runtimeDir, "KeyKeyUIHost.exe"), true);
+            string optKeyKeyDb = Path.Combine(cleanSourceDir, @"Databases\KeyKey.db");
+            if (File.Exists(optKeyKeyDb))
+            {
+                File.Copy(optKeyKeyDb, Path.Combine(runtimeDir, @"Databases\KeyKey.db"), true);
+            }
+            File.Copy(Path.Combine(cleanSourceDir, @"Databases\KeyKeyLexicon.klm"), Path.Combine(runtimeDir, @"Databases\KeyKeyLexicon.klm"), true);
+            File.Copy(Path.Combine(cleanSourceDir, @"DataTables\Relaxhk.cin"), Path.Combine(runtimeDir, @"DataTables\Relaxhk.cin"), true);
+            File.Copy(Path.Combine(cleanSourceDir, @"DataTables\NewYale.cin"), Path.Combine(runtimeDir, @"DataTables\NewYale.cin"), true);
+            File.Copy(Path.Combine(cleanSourceDir, "LICENSE.txt"), Path.Combine(runtimeDir, "LICENSE.txt"), true);
+            File.Copy(Path.Combine(cleanSourceDir, "THIRD_PARTY_NOTICES.md"), Path.Combine(runtimeDir, "THIRD_PARTY_NOTICES.md"), true);
+
+            // Pre-stage top-level uninstaller and legal notices before switching COM registration
+            // so copy failures leave the previous runtime active and registered.
+            File.Copy(Path.Combine(cleanSourceDir, "Uninstall-KeyKeyWin.ps1"), Path.Combine(cleanInstallDir, "Uninstall-KeyKeyWin.ps1"), true);
+            File.Copy(effectiveInteropCs, Path.Combine(cleanInstallDir, "TsfHotSwapInterop.cs"), true);
+            string optUninstExe = Path.Combine(cleanSourceDir, "KeyKeyUninstall.exe");
+            if (File.Exists(optUninstExe))
+            {
+                File.Copy(optUninstExe, Path.Combine(cleanInstallDir, "KeyKeyUninstall.exe"), true);
+            }
+            File.Copy(Path.Combine(cleanSourceDir, "LICENSE.txt"), Path.Combine(cleanInstallDir, "LICENSE.txt"), true);
+            File.Copy(Path.Combine(cleanSourceDir, "THIRD_PARTY_NOTICES.md"), Path.Combine(cleanInstallDir, "THIRD_PARTY_NOTICES.md"), true);
+
+            // Grant Read+Execute to ALL APPLICATION PACKAGES (S-1-15-2-1) strictly (never continue-on-error).
+            RunIcaclsStrict(
+                QuoteCommandLineArg(cleanInstallDir) + " /grant \"*S-1-15-2-1:(OI)(CI)RX\" /Q",
+                "icacls failed granting read/execute on '" + cleanInstallDir + "'");
+            string[] topFiles = new[] { "Uninstall-KeyKeyWin.ps1", "TsfHotSwapInterop.cs", "KeyKeyUninstall.exe", "LICENSE.txt", "THIRD_PARTY_NOTICES.md" };
+            for (int i = 0; i < topFiles.Length; ++i)
+            {
+                string topPath = Path.Combine(cleanInstallDir, topFiles[i]);
+                if (File.Exists(topPath))
+                {
+                    RunIcaclsStrict(
+                        QuoteCommandLineArg(topPath) + " /grant \"*S-1-15-2-1:RX\" /Q",
+                        "icacls failed granting read/execute on '" + topPath + "'");
+                }
+            }
+            RunIcaclsStrict(
+                QuoteCommandLineArg(runtimeDir) + " /grant \"*S-1-15-2-1:(OI)(CI)RX\" /T /Q",
+                "icacls failed granting read/execute on '" + runtimeDir + "'");
+
+            // Stage top-level InstallDir\Databases\KeyKeyLexicon.klm via NTFS hard link (0 extra disk bytes, copy fallback).
+            string topDbDir = Path.Combine(cleanInstallDir, "Databases");
+            Directory.CreateDirectory(topDbDir);
+            string rtKlmPath = Path.Combine(runtimeDir, @"Databases\KeyKeyLexicon.klm");
+            string topKlmPath = Path.Combine(topDbDir, "KeyKeyLexicon.klm");
+            CreateHardLinkOrCopy(topKlmPath, rtKlmPath);
+            RunIcaclsStrict(
+                QuoteCommandLineArg(topDbDir) + " /grant \"*S-1-15-2-1:(OI)(CI)RX\" /T /Q",
+                "icacls failed granting read/execute on '" + topDbDir + "'");
+            RunIcaclsBestEffort(QuoteCommandLineArg(topDbDir) + " /grant \"*S-1-15-2-2:(OI)(CI)RX\" /T /Q");
+
+            // Configure %APPDATA%\KeyKey defaults and ACLs before switching COM registration.
+            TargetUserContext targetCtx = ResolveTargetUserContext(targetUserSid, targetUserAppData);
+            if (string.IsNullOrWhiteSpace(targetCtx.AppData))
+            {
+                throw new InvalidOperationException("Cannot resolve target user Roaming AppData directory for SID '" + targetCtx.Sid + "'.");
+            }
+            string userDataDir = Path.Combine(targetCtx.AppData, "KeyKey");
+            if (ensureSmartCantonesePlistDefaults != null)
+            {
+                try
+                {
+                    ensureSmartCantonesePlistDefaults(userDataDir);
+                }
+                catch (Exception plistEx)
+                {
+                    try { Console.Error.WriteLine("[KeyKeyInstall] Warning: SmartCantonese.plist default normalization failed: " + plistEx.Message); } catch { }
+                }
+            }
+            InitializeUserDataPermissions(userDataDir, targetCtx.Sid, targetCtx.CurrentSid);
+
+            // Register 64-bit and 32-bit (WOW64) TSF COM servers and verify InprocServer32 before switching active runtime.
+            string dll64 = Path.Combine(runtimeDir, "KeyKeyTSF64.dll");
+            string dll32 = Path.Combine(runtimeDir, "KeyKeyTSF32.dll");
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string regsvr64 = Path.Combine(winDir, @"System32\regsvr32.exe");
+            string regsvr32 = Path.Combine(winDir, @"SysWOW64\regsvr32.exe");
+
+            try
+            {
+                string regOut64;
+                int rc64 = RunSystemTool(regsvr64, "/s " + QuoteCommandLineArg(dll64), out regOut64);
+                if (rc64 != 0)
+                {
+                    throw new InvalidOperationException("regsvr32 (x64) failed with exit code " + rc64);
+                }
+                if (!TestRegisteredInprocServer(RegistryView.Registry64, dll64))
+                {
+                    throw new InvalidOperationException("HKLM\\SOFTWARE\\Classes\\CLSID\\" + TipClsidStr + "\\InprocServer32 (x64) verification failed for '" + dll64 + "'");
+                }
+
+                if (File.Exists(regsvr32))
+                {
+                    string regOut32;
+                    int rc32 = RunSystemTool(regsvr32, "/s " + QuoteCommandLineArg(dll32), out regOut32);
+                    if (rc32 != 0)
+                    {
+                        throw new InvalidOperationException("regsvr32 (x86) failed with exit code " + rc32);
+                    }
+                    if (!TestRegisteredInprocServer(RegistryView.Registry32, dll32))
+                    {
+                        throw new InvalidOperationException("HKLM\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\" + TipClsidStr + "\\InprocServer32 (x86) verification failed for '" + dll32 + "'");
+                    }
+                }
+            }
+            catch
+            {
+                try
+                {
+                    string ignoredOut;
+                    if (!string.IsNullOrEmpty(prevDll64) && File.Exists(prevDll64))
+                    {
+                        RunSystemTool(regsvr64, "/s " + QuoteCommandLineArg(prevDll64), out ignoredOut);
+                    }
+                    if (!string.IsNullOrEmpty(prevDll32) && File.Exists(prevDll32) && File.Exists(regsvr32))
+                    {
+                        RunSystemTool(regsvr32, "/s " + QuoteCommandLineArg(prevDll32), out ignoredOut);
+                    }
+                    if (Directory.Exists(runtimeDir))
+                    {
+                        Directory.Delete(runtimeDir, true);
+                    }
+                }
+                catch { }
+                throw;
+            }
+
+            RemoveExperimentalRotatedKeyKeyMachineKeys();
+
+            // Create Start Menu shortcut for Preferences & Phrase Editor via pure Win32 IShellLinkW COM.
+            string prefExe = Path.Combine(runtimeDir, "KeyKeyPreferences.exe");
+            string startMenuDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                @"Microsoft\Windows\Start Menu\Programs\KeyKey");
+            CreateShortcutLnk(
+                Path.Combine(startMenuDir, "KeyKey Preferences.lnk"),
+                prefExe,
+                runtimeDir,
+                prefExe,
+                0,
+                "KeyKey Preferences and User Phrase Editor (Windows 11)");
+
+            // Register Windows Explorer .cin double-click association via 64-bit HKLM, persisting snapshot first.
+            CinAssociationSnapshot cinSnapshot;
+            using (RegistryKey hklm64Classes = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey classesSubKey = hklm64Classes.CreateSubKey(@"Software\Classes"))
+            {
+                cinSnapshot = RegisterCinAssociation(
+                    classesSubKey,
+                    prefExe,
+                    existingCinSnapshot,
+                    SaveCinSnapshotToUninstallKey);
+            }
+            ShellAssocInterop.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+
+            string uiHostPath = Path.Combine(runtimeDir, "KeyKeyUIHost.exe");
+            using (RegistryKey hklm64Run = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            {
+                RegisterUiHostAutorun(hklm64Run, uiHostPath);
+            }
+
+            // Record complete Windows 11 Installed Apps metadata in 64-bit HKLM.
+            string uninstallScript = Path.Combine(cleanInstallDir, "Uninstall-KeyKeyWin.ps1");
+            string uninstallExe = Path.Combine(cleanInstallDir, "KeyKeyUninstall.exe");
+            long runtimeBytes = 0;
+            try
+            {
+                foreach (FileInfo fi in new DirectoryInfo(runtimeDir).GetFiles("*", SearchOption.AllDirectories))
+                {
+                    runtimeBytes += fi.Length;
+                }
+            }
+            catch { }
+            int estimatedSizeKb = (int)Math.Max(1L, (runtimeBytes + 1023L) / 1024L);
+            string uninstallCmd = File.Exists(uninstallExe)
+                ? QuoteCommandLineArg(uninstallExe)
+                : ("powershell.exe -NoProfile -ExecutionPolicy Bypass -File " + QuoteCommandLineArg(uninstallScript) + " -InstallDir " + QuoteCommandLineArg(cleanInstallDir));
+            string quietUninstallCmd = File.Exists(uninstallExe)
+                ? (QuoteCommandLineArg(uninstallExe) + " --quiet")
+                : ("powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File " + QuoteCommandLineArg(uninstallScript) + " -InstallDir " + QuoteCommandLineArg(cleanInstallDir));
+
+            using (RegistryKey hklm64Uninst = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey uKey = hklm64Uninst.CreateSubKey(UninstallRegistrySubKey))
+            {
+                if (uKey == null)
+                {
+                    throw new InvalidOperationException("Failed to create HKLM\\" + UninstallRegistrySubKey);
+                }
+                uKey.SetValue("DisplayName", "KeyKey for Windows 11", RegistryValueKind.String);
+                uKey.SetValue("DisplayVersion", displayVersion, RegistryValueKind.String);
+                uKey.SetValue("Publisher", "Keith Li", RegistryValueKind.String);
+                uKey.SetValue("DisplayIcon", prefExe + ",0", RegistryValueKind.String);
+                uKey.SetValue("InstallLocation", cleanInstallDir, RegistryValueKind.String);
+                uKey.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture), RegistryValueKind.String);
+                uKey.SetValue("EstimatedSize", estimatedSizeKb, RegistryValueKind.DWord);
+                uKey.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                uKey.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                uKey.SetValue("URLInfoAbout", "https://github.com/keithligh/KeyKeyWin", RegistryValueKind.String);
+                uKey.SetValue("ActiveRuntimeDir", runtimeDir, RegistryValueKind.String);
+                uKey.SetValue("UninstallString", uninstallCmd, RegistryValueKind.String);
+                uKey.SetValue("QuietUninstallString", quietUninstallCmd, RegistryValueKind.String);
+            }
+            if (cinSnapshot != null)
+            {
+                SaveCinSnapshotToUninstallKey(cinSnapshot);
+            }
+
+            if (!skipLanguageListUpdate)
+            {
+                bool isCurrentUser = string.Equals(targetCtx.CurrentSid, targetCtx.Sid, StringComparison.OrdinalIgnoreCase);
+                bool nativeOk = EnableKeyKeyTipForUser(targetCtx.Sid, isCurrentUser, userDataDir, null);
+                if (!nativeOk)
+                {
+                    throw new InvalidOperationException(
+                        "Failed to enable KeyKey TIP ('" + TipId + "') for user SID '" + targetCtx.Sid +
+                        "' (isCurrentUser=" + isCurrentUser + ").");
+                }
+            }
+
+            // Stop only KeyKey's own user-mode helpers; never force-kill Windows inbox SearchHost.exe.
+            StopInstalledKeyKeyPreferences(cleanInstallDir);
+            StopRetiredKeyKeyUiHost(cleanInstallDir, uiHostPath);
+
+            try
+            {
+                string[] dirs = Directory.GetDirectories(cleanInstallDir, "runtime-*");
+                for (int i = 0; i < dirs.Length; ++i)
+                {
+                    if (string.Equals(dirs[i], runtimeDir, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsRuntimeDirectoryUnused(dirs[i]))
+                    {
+                        try { Directory.Delete(dirs[i], true); } catch { }
+                    }
+                    else
+                    {
+                        // Mark still-mapped retired runtime directories so AppContainer hosts evict on next Deactivate/SharedInstance.
+                        try
+                        {
+                            string evictFile = Path.Combine(dirs[i], ".keykey_evicted");
+                            File.WriteAllText(evictFile, "1", new UTF8Encoding(false));
+                            RunIcaclsBestEffort(QuoteCommandLineArg(evictFile) + " /grant \"*S-1-15-2-1:RX\" /Q");
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+
+            // Best-effort sweep of unlocked temporary pending-delete quarantine folders left by prior uninstalls.
+            try
+            {
+                string sysTemp = Path.Combine(winDir, "Temp");
+                SweepStaleQuarantineDirectories(sysTemp, null, true);
+                string instRoot = Path.GetPathRoot(Path.GetFullPath(cleanInstallDir));
+                string sysTempRoot = Path.GetPathRoot(Path.GetFullPath(sysTemp));
+                if (!string.IsNullOrWhiteSpace(instRoot) &&
+                    !string.Equals(instRoot, sysTempRoot, StringComparison.OrdinalIgnoreCase) &&
+                    IsFixedReadyNtfsRoot(instRoot))
+                {
+                    string crossQRoot = Path.Combine(instRoot, "KeyKeyWin-PendingDelete");
+                    SweepStaleQuarantineDirectories(crossQRoot, null, true);
+                }
+            }
+            catch { }
+
+            return runtimeDir;
         }
     }
 }

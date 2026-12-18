@@ -72,11 +72,11 @@
 
 ## 下載及安裝
 
-**Windows 11（`x64` 及 `x86`）：** 所有元件打包於單一約 `15.2 MiB` 安裝程式，無需另外下載 VC++ Redistributable 或 `.NET`。
+**Windows 11（`x64` 及 `x86`）：** 所有元件打包於單一約 `15.3 MiB` 安裝程式，無需另外下載 VC++ Redistributable 或 `.NET`。
 
 | 安裝檔案 | 說明 | 檔案大小 |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.11.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/KeyKeyWin-Setup-1.0.11.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~15.2 MiB` |
+| **[`KeyKeyWin-Setup-1.0.11.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/KeyKeyWin-Setup-1.0.11.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~15.3 MiB` |
 | [`KeyKeyWin-Portable-1.0.11-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/KeyKeyWin-Portable-1.0.11-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~14.8 MiB` |
 | [所有版本（`v1.0.11`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
 
@@ -199,7 +199,7 @@
 | 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.11`，2026） |
 | :--- | :--- | :--- |
 | **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static`，**免裝 VC++ 執行階段**） |
-| **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（約 `15.2 MiB` 安裝包） |
+| **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（約 `15.3 MiB` 安裝包） |
 | **個人詞庫同步** | 跨處理程序 `BaseIMEServer.exe` RPC（於 AppContainer / UIPI 失效） | 直接連結 Windows 11 內建 **`winsqlite3.dll`（WAL 模式）**，以 `data_version` 版本號實現跨程式無鎖即時同步 |
 | **粵語與香港支援** | 僅支援簡單 `.cin` 查表或偏重台灣注音 | **連續智慧粵語 Viterbi 引擎**（新耶魯預設／耶魯／劉錫祥／教院／粵拼排最後）+ Keith Li **鬆馳粵拼（RelaxHK）** + 跨習慣 **新耶魯（NewYale）** + 精修香港 **速成／倉頡 `5代` 與 `3代`** + HKSCS 第二平面 |
 | **Windows 11 原生體驗** | 舊式 IMM32 `.ime` 與 `.NET 2.0` 視窗 | 原生處理程序內 `x64` + `x86` **TSF（`IMMERSIVESUPPORT`）**、每螢幕 DPI **Direct2D/DirectWrite** 與全螢幕 UILess 支援 |

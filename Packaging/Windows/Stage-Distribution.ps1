@@ -64,7 +64,7 @@ $verChecks = @(
     @{ Path = "EngineRust\src\bin\cooker.rs";                 Pattern = """$verEsc-win11-2026""" },
     @{ Path = "EngineRust\src\klm.rs";                        Pattern = "String::from\(""$verEsc-win11""\)" },
     @{ Path = "Tools\BuildDatabase.py";                       Pattern = "default=""$verEsc-win11-2026""" },
-    @{ Path = "Packaging\Windows\Install-KeyKeyWin.ps1";      Pattern = """DisplayVersion""\s+-Value\s+""$verEsc""" },
+    @{ Path = "Packaging\Windows\Install-KeyKeyWin.ps1";      Pattern = '\$installDisplayVersion\s*=\s*"' + $verEsc + '"' },
     @{ Path = "Packaging\Windows\Stage-Distribution.ps1";     Pattern = "\[string\]\`$ReleaseVersion\s*=\s*""$verEsc""" },
     @{ Path = "Packaging\Windows\ReleaseNotes.md";            Pattern = "(?m)^## KeyKey for Windows 11 v$verEsc\r?$[\s\S]*^### \u7E41\u9AD4\u4E2D\u6587\r?$[\s\S]*^### English\r?$[\s\S]*KeyKeyWin-Setup-$verEsc\.exe[\s\S]*KeyKeyWin-Portable-$verEsc-win11\.zip" },
     @{ Path = "WindowsModern\Core\KeyKeyPhraseHelper.rc";     Pattern = "FILEVERSION $verCommaEsc[\s\S]*PRODUCTVERSION $verCommaEsc[\s\S]*""FileVersion"",\s*""$verEsc\.0""[\s\S]*""ProductVersion"",\s*""$verEsc-win11-2026""" },
@@ -158,7 +158,15 @@ foreach ($binName in @("KeyKeyTSF64.dll", "KeyKeyTSF32.dll", "KeyKeyPhraseHelper
 }
 
 # Build compressed embedded payload archive for the single-file GUI installer.
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+$hadStageLib = Test-Path Env:\LIB
+$savedStageLib = $env:LIB
+try {
+    if ($hadStageLib) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+} finally {
+    if ($hadStageLib) { $env:LIB = $savedStageLib }
+    elseif (Test-Path Env:\LIB) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+}
 $payloadZip = Join-Path $BuildX64 "KeyKeyPayload.zip"
 if (Test-Path $payloadZip) { Remove-Item -Path $payloadZip -Force }
 [System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
@@ -191,30 +199,39 @@ $instSrc = Join-Path $RepoRoot "WindowsModern\Installer"
 $prefSrc = Join-Path $RepoRoot "WindowsModern\Preferences"
 $iconPath = Join-Path $RepoRoot "WindowsModern\Resources\KeyKey.ico"
 
-& $cscExe `
-    /nologo `
-    /target:winexe `
-    /platform:x64 `
-    /optimize+ `
-    /utf8output `
-    "/win32manifest:$instSrc\app.manifest" `
-    "/win32icon:$iconPath" `
-    "/resource:$iconPath,KeyKey.ico" `
-    "/resource:$payloadZip,KeyKeyPayload.zip" `
-    "/out:$setupOut" `
-    /r:System.dll `
-    /r:System.Drawing.dll `
-    /r:System.Windows.Forms.dll `
-    /r:System.Xml.dll `
-    /r:System.IO.Compression.dll `
-    /r:System.IO.Compression.FileSystem.dll `
-    "$instSrc\KeyKeySetup.cs" `
-    "$instSrc\TsfHotSwapInterop.cs" `
-    "$prefSrc\PlistStore.cs" `
-    "$prefSrc\CinHelper.cs" `
-    "$prefSrc\WinFormsDpiHelper.cs"
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to compile single-file setup executable: $setupOut (exit code $LASTEXITCODE)"
+$hadCscLib = Test-Path Env:\LIB
+$savedCscLib = $env:LIB
+try {
+    if ($hadCscLib) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+    & $cscExe `
+        /nologo `
+        /target:winexe `
+        /platform:x64 `
+        /optimize+ `
+        /utf8output `
+        "/win32manifest:$instSrc\app.manifest" `
+        "/win32icon:$iconPath" `
+        "/resource:$iconPath,KeyKey.ico" `
+        "/resource:$payloadZip,KeyKeyPayload.zip" `
+        "/out:$setupOut" `
+        /r:System.dll `
+        /r:System.Drawing.dll `
+        /r:System.Windows.Forms.dll `
+        /r:System.Xml.dll `
+        /r:System.IO.Compression.dll `
+        /r:System.IO.Compression.FileSystem.dll `
+        "$instSrc\KeyKeySetup.cs" `
+        "$instSrc\TsfHotSwapInterop.cs" `
+        "$prefSrc\PlistStore.cs" `
+        "$prefSrc\CinHelper.cs" `
+        "$prefSrc\WinFormsDpiHelper.cs"
+    $cscExitCode = $LASTEXITCODE
+} finally {
+    if ($hadCscLib) { $env:LIB = $savedCscLib }
+    elseif (Test-Path Env:\LIB) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+}
+if ($cscExitCode -ne 0) {
+    throw "Failed to compile single-file setup executable: $setupOut (exit code $cscExitCode)"
 }
 
 # Build-time self-test gate: verify embedded payload, localization, .cin validation, and multi-DPI zero-clip layout.
@@ -286,6 +303,64 @@ try {
     }
 } finally {
     Remove-Item -LiteralPath $psSeedTestRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Build-time zero-LotL & %LIB% (CS1668) regression gate:
+# 1. KeyKeySetup.cs must execute machine installation directly in compiled C# (zero PowerShell/WSH/WMI/SearchHost kills).
+# 2. Install/Uninstall PowerShell scripts must never use WScript.Shell, WMI Win32_Process, or SearchHost force-kills.
+# 3. Install-KeyKeyWin.ps1 Invoke-KeyKeyAddType must compile TsfHotSwapInterop.cs cleanly when LIB='%LIB%' and restore LIB.
+$setupCsTxt = Get-Content -LiteralPath (Join-Path $instSrc "KeyKeySetup.cs") -Raw -Encoding UTF8
+if ($setupCsTxt -match 'powershell\.exe|-ExecutionPolicy|RunHiddenPowerShell|WScript\.Shell|Get-CimInstance|SearchHost') {
+    throw "Zero-LotL gate FAILED: WindowsModern\Installer\KeyKeySetup.cs contains a forbidden scripting/WSH/WMI/SearchHost reference ($($Matches[0]))."
+}
+foreach ($psGateFile in @("Install-KeyKeyWin.ps1", "Uninstall-KeyKeyWin.ps1")) {
+    $psGateTxt = Get-Content -LiteralPath (Join-Path $scriptDir $psGateFile) -Raw -Encoding UTF8
+    if ($psGateTxt -match 'WScript\.Shell|Get-CimInstance|Invoke-CimMethod|Restart-StaleKeyKeySearchHost') {
+        throw "Zero-LotL gate FAILED: Packaging\Windows\$psGateFile contains a forbidden WSH/WMI/SearchHost reference ($($Matches[0]))."
+    }
+}
+$libSmokeScript = Join-Path $env:TEMP ("KeyKeyLibSmoke_" + [Guid]::NewGuid().ToString("N") + ".ps1")
+try {
+    $smokeBody = @'
+param([string]$InstallPs1, [string]$InteropCs)
+$ErrorActionPreference = 'Stop'
+if ($env:LIB -ne '%LIB%') { throw "Smoke test expected LIB='%LIB%', got '$env:LIB'" }
+$t = $null; $e = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($InstallPs1, [ref]$t, [ref]$e)
+if ($e -and $e.Count -gt 0) { throw "Parse error in $InstallPs1" }
+$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-KeyKeyAddType' }, $true)
+if ($null -eq $fn) { throw "Invoke-KeyKeyAddType not found in $InstallPs1" }
+. ([scriptblock]::Create($fn.Extent.Text))
+Invoke-KeyKeyAddType { Add-Type -Path $InteropCs }
+if (-not ('KeyKeyWinNative.TsfHotSwapInterop' -as [type])) { throw 'TsfHotSwapInterop failed to load under LIB=%LIB%' }
+if ($env:LIB -ne '%LIB%') { throw "Invoke-KeyKeyAddType failed to restore LIB='%LIB%'; got '$env:LIB'" }
+'@
+    [System.IO.File]::WriteAllText($libSmokeScript, $smokeBody, (New-Object System.Text.UTF8Encoding($false)))
+    $psExeSmoke = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (-not (Test-Path -LiteralPath $psExeSmoke)) { $psExeSmoke = "powershell.exe" }
+    $smokePsi = New-Object System.Diagnostics.ProcessStartInfo
+    $smokePsi.FileName = $psExeSmoke
+    $smokePsi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$libSmokeScript`" -InstallPs1 `"$installPs1Path`" -InteropCs `"$(Join-Path $instSrc 'TsfHotSwapInterop.cs')`""
+    $smokePsi.UseShellExecute = $false
+    $smokePsi.CreateNoWindow = $true
+    $smokePsi.RedirectStandardOutput = $true
+    $smokePsi.RedirectStandardError = $true
+    $smokePsi.EnvironmentVariables["LIB"] = "%LIB%"
+    $smokeProc = [System.Diagnostics.Process]::Start($smokePsi)
+    try {
+        $smokeErrTask = $smokeProc.StandardError.ReadToEndAsync()
+        $smokeOut = $smokeProc.StandardOutput.ReadToEnd()
+        $smokeProc.WaitForExit()
+        $smokeErr = $smokeErrTask.GetAwaiter().GetResult()
+        if ($smokeProc.ExitCode -ne 0) {
+            $detail = if (-not [string]::IsNullOrWhiteSpace($smokeErr)) { $smokeErr.Trim() } else { $smokeOut.Trim() }
+            throw "LIB='%LIB%' CS1668 smoke gate FAILED (exit $($smokeProc.ExitCode)): $detail"
+        }
+    } finally {
+        $smokeProc.Dispose()
+    }
+} finally {
+    Remove-Item -LiteralPath $libSmokeScript -Force -ErrorAction SilentlyContinue
 }
 
 Invoke-OptionalCodeSign -TargetPath $setupOut

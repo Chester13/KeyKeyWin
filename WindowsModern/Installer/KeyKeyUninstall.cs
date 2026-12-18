@@ -477,6 +477,8 @@ namespace KeyKeyInstaller
                 RedirectStandardError = true,
                 WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
             };
+            // Never propagate a corrupted %LIB% (e.g. unexpanded literal '%LIB%') into child PowerShell Add-Type/csc.exe (CS1668).
+            psi.EnvironmentVariables.Remove("LIB");
             using (Process p = Process.Start(psi))
             {
                 if (p == null) return 1;
@@ -1724,8 +1726,90 @@ namespace KeyKeyInstaller
                 if (psRc != 0)
                     throw new Exception("Uninstaller symmetry PowerShell self-test failed (rc=" + psRc + "): " + psErr);
 
+                // Adversarial CS1668 regression check: verify Install-KeyKeyWin.ps1 & Uninstall-KeyKeyWin.ps1
+                // Invoke-KeyKeyAddType and standalone Initialize-KeyKeyPendingFileOps succeed under poisoned
+                // LIB='%LIB%;C:\NonExistent_KeyKey_CS1668_Test' and restore $env:LIB verbatim.
+                const string poisonedLib = @"%LIB%;C:\NonExistent_KeyKey_CS1668_Test";
+                string psExePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+                if (!File.Exists(psExePath)) psExePath = "powershell.exe";
+
+                string libTestScript1 = Path.Combine(isolatedDir, "verify_lib_guard_main.ps1");
+                File.WriteAllText(
+                    libTestScript1,
+                    "param([string]$InstallPs1, [string]$UninstallPs1, [string]$InteropCs, [string]$ExpectedLib)\r\n" +
+                    "$ErrorActionPreference = 'Stop'\r\n" +
+                    "if ($env:LIB -ne $ExpectedLib) { throw \"Expected poisoned LIB on entry; got '$env:LIB'\" }\r\n" +
+                    "function Import-SingleFunc([string]$Path, [string]$Name) {\r\n" +
+                    "  $t=$null; $e=$null\r\n" +
+                    "  $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$t, [ref]$e)\r\n" +
+                    "  if ($e -and $e.Count -gt 0) { throw \"Parse error in $Path\" }\r\n" +
+                    "  $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true)\r\n" +
+                    "  if ($null -eq $fn) { throw \"Missing $Name in $Path\" }\r\n" +
+                    "  return [scriptblock]::Create($fn.Extent.Text)\r\n" +
+                    "}\r\n" +
+                    ". (Import-SingleFunc $InstallPs1 'Invoke-KeyKeyAddType')\r\n" +
+                    "Invoke-KeyKeyAddType { Add-Type -Path $InteropCs }\r\n" +
+                    "if (-not ('KeyKeyWinNative.TsfHotSwapInterop' -as [type]) -or -not ('KeyKeyWinNative.InputTipInterop' -as [type]) -or -not ('KeyKeyWinNative.ShellAssocInterop' -as [type]) -or -not ('KeyKeyWinNative.PendingFileOps' -as [type])) {\r\n" +
+                    "  throw 'TsfHotSwapInterop.cs missing expected unified native interop types'\r\n" +
+                    "}\r\n" +
+                    "if ($env:LIB -ne $ExpectedLib) { throw \"Install Invoke-KeyKeyAddType did not restore LIB: '$env:LIB'\" }\r\n" +
+                    ". (Import-SingleFunc $UninstallPs1 'Invoke-KeyKeyAddType')\r\n" +
+                    "Invoke-KeyKeyAddType { Add-Type -TypeDefinition 'public class KeyKeyLibGuardUninstallCheck {}' }\r\n" +
+                    "if (-not ('KeyKeyLibGuardUninstallCheck' -as [type])) { throw 'Uninstall Invoke-KeyKeyAddType failed' }\r\n" +
+                    "if ($env:LIB -ne $ExpectedLib) { throw \"Uninstall Invoke-KeyKeyAddType did not restore LIB: '$env:LIB'\" }\r\n",
+                    new UTF8Encoding(false));
+
+                string libTestScript2 = Path.Combine(isolatedDir, "verify_lib_guard_pending_fallback.ps1");
+                File.WriteAllText(
+                    libTestScript2,
+                    "param([string]$UninstallPs1, [string]$ExpectedLib)\r\n" +
+                    "$ErrorActionPreference = 'Stop'\r\n" +
+                    "if ($env:LIB -ne $ExpectedLib) { throw \"Expected poisoned LIB on entry; got '$env:LIB'\" }\r\n" +
+                    "$t=$null; $e=$null\r\n" +
+                    "$ast = [System.Management.Automation.Language.Parser]::ParseFile($UninstallPs1, [ref]$t, [ref]$e)\r\n" +
+                    "if ($e -and $e.Count -gt 0) { throw \"Parse error in $UninstallPs1\" }\r\n" +
+                    "$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Initialize-KeyKeyPendingFileOps' }, $true)\r\n" +
+                    "if ($null -eq $fn) { throw 'Missing Initialize-KeyKeyPendingFileOps' }\r\n" +
+                    ". ([scriptblock]::Create($fn.Extent.Text))\r\n" +
+                    "Initialize-KeyKeyPendingFileOps\r\n" +
+                    "if (-not ('KeyKeyWinNative.PendingFileOps' -as [type])) { throw 'Standalone Initialize-KeyKeyPendingFileOps failed to compile PendingFileOps' }\r\n" +
+                    "if ($env:LIB -ne $ExpectedLib) { throw \"Standalone Initialize-KeyKeyPendingFileOps did not restore LIB: '$env:LIB'\" }\r\n",
+                    new UTF8Encoding(false));
+
+                foreach (string[] runSpec in new[]
+                {
+                    new[] { "Invoke-KeyKeyAddType", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + QuoteArg(libTestScript1) + " -InstallPs1 " + QuoteArg(installPs1) + " -UninstallPs1 " + QuoteArg(uninstallPs1) + " -InteropCs " + QuoteArg(interopCs) + " -ExpectedLib " + QuoteArg(poisonedLib) },
+                    new[] { "Initialize-KeyKeyPendingFileOps", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + QuoteArg(libTestScript2) + " -UninstallPs1 " + QuoteArg(uninstallPs1) + " -ExpectedLib " + QuoteArg(poisonedLib) }
+                })
+                {
+                    var libPsi = new ProcessStartInfo
+                    {
+                        FileName = psExePath,
+                        Arguments = runSpec[1],
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
+                    };
+                    libPsi.EnvironmentVariables["LIB"] = poisonedLib;
+                    using (Process lp = Process.Start(libPsi))
+                    {
+                        if (lp == null) throw new Exception("Failed to launch poisoned-LIB regression test (" + runSpec[0] + ").");
+                        Task<string> errT = lp.StandardError.ReadToEndAsync();
+                        string outT = lp.StandardOutput.ReadToEnd();
+                        lp.WaitForExit();
+                        string errRes = errT.GetAwaiter().GetResult();
+                        if (lp.ExitCode != 0)
+                        {
+                            string detail = !string.IsNullOrWhiteSpace(errRes) ? errRes.Trim() : (outT ?? "").Trim();
+                            throw new Exception("Poisoned %LIB% CS1668 regression test (" + runSpec[0] + ") failed (rc=" + lp.ExitCode + "): " + detail);
+                        }
+                    }
+                }
+
                 Directory.Delete(isolatedDir, true);
-                Console.WriteLine("KeyKeyUninstall self-test PASSED (3 locales x 6 DPI scales zero-clip layout, preserve-user-data default, CLI arg builder, targetAppData locale, Win32 QuoteArg, bounded self-cleanup, error sanitizer, MoveFileExW IntPtr.Zero contract, live mapped DLL + running EXE immediate quarantine removal, per-file Medium-IL reset, .cin symmetry, Explorer FileExts & cross-SID User Profile cleanup).");
+                Console.WriteLine("KeyKeyUninstall self-test PASSED (3 locales x 6 DPI scales zero-clip layout, preserve-user-data default, CLI arg builder, targetAppData locale, Win32 QuoteArg, bounded self-cleanup, error sanitizer, MoveFileExW IntPtr.Zero contract, live mapped DLL + running EXE immediate quarantine removal, per-file Medium-IL reset, .cin symmetry, Explorer FileExts & cross-SID User Profile cleanup, poisoned %LIB% CS1668 guard).");
                 return 0;
             }
             catch (Exception ex)

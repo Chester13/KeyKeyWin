@@ -72,11 +72,11 @@ If you loved the crisp speed, floating bar, and zero-bloat feel of classic KeyKe
 
 ## Download and Install
 
-**下載及安裝（Windows 11 `x64` & `x86`）:** Everything fits in a single `~15.2 MiB` installer with no VC++ Redistributable or `.NET` download required.
+**下載及安裝（Windows 11 `x64` & `x86`）:** Everything fits in a single `~15.3 MiB` installer with no VC++ Redistributable or `.NET` download required.
 
 | Package | Description | Size |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.11.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/KeyKeyWin-Setup-1.0.11.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~15.2 MiB` |
+| **[`KeyKeyWin-Setup-1.0.11.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/KeyKeyWin-Setup-1.0.11.exe)** | **Recommended:** Single-file Windows 11 GUI Installer (`繁體中文` / `English` / `简体中文`) | `~15.3 MiB` |
 | [`KeyKeyWin-Portable-1.0.11-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/KeyKeyWin-Portable-1.0.11-win11.zip) | Portable archive with PowerShell install/uninstall scripts | `~14.8 MiB` |
 | [All Releases (`v1.0.11`)](https://github.com/keithligh/KeyKeyWin/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.11/SHA256SUMS.txt) (exact byte sizes & SHA-256 checksums) | - |
 
@@ -199,7 +199,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 | Dimension | Legacy 2009 KeyKey / Wrappers | KeyKeyWin (`v1.0.11`, 2026) |
 | :--- | :--- | :--- |
 | **Linguistic Core** | C++98 raw pointers, 2009 SQLite `3.6.11`, 2007 Expat `2.0.1` | Pure-Rust `EngineRust/` with **zero external Cargo crates** and static CRT (`/MT`, `+crt-static`, **zero VC++ Redistributable needed**) |
-| **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`~15.2 MiB` setup) |
+| **Lexicon Memory** | Per-keystroke SQLite lookups or unshared per-process tables | **`KKLM2026` (`KeyKeyLexicon.klm`, `~35 MB`)** zero-copy `MapViewOfFile` shared across all `x64` & `WOW64` processes (`~15.3 MiB` setup) |
 | **User Phrase Sync** | Out-of-process `BaseIMEServer.exe` RPC (broken by AppContainer/UIPI) | Windows 11 inbox **`winsqlite3.dll` in WAL mode** with lock-free cross-process `data_version` epoch sync |
 | **Cantonese & HK Suite** | Basic `.cin` lookups or Taiwan-only Mandarin focus | **Continuous Cantonese Viterbi** (*NewYale* default, *Yale*, *Sidney Lau*, *EduHK*, *Jyutping* last) + Keith Li's **RelaxHK (`鬆馳粵拼`)** + multi-habit **NewYale (`新耶魯`)** + curated HK **Quick/Cangjie `5代` & `3代`** + HKSCS Plane-2 |
 | **Windows 11 Native UI** | Legacy IMM32 `.ime` & `.NET 2.0` dialogs | Native in-process `x64` + `x86` **TSF (`IMMERSIVESUPPORT`)**, Per-Monitor DPI **Direct2D/DirectWrite**, & fullscreen UILess support |
