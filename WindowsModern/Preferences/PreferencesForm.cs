@@ -2249,7 +2249,7 @@ namespace KeyKeyPreferences
             _cmbCjPunctStyle.SelectedIndexChanged += (s, e) =>
             {
                 if (_loadingCjSimplex) return;
-                MirrorCangjieStringOption("UseOverrideTable", SelectedComboKey(_cmbCjPunctStyle, string.Empty));
+                MirrorCangjieStringOption("UseOverrideTable", EffectivePunctuationStyleKey(_cmbCjPunctStyle));
             };
             AddRow(cjGrid, T("標點符號樣式：", "标点符号样式：", "Punctuation Style:"), _cmbCjPunctStyle);
 
@@ -2323,7 +2323,7 @@ namespace KeyKeyPreferences
             _cmbSimplexPunctStyle.SelectedIndexChanged += (s, e) =>
             {
                 if (_loadingCjSimplex) return;
-                MirrorSimplexStringOption("UseOverrideTable", SelectedComboKey(_cmbSimplexPunctStyle, string.Empty));
+                MirrorSimplexStringOption("UseOverrideTable", EffectivePunctuationStyleKey(_cmbSimplexPunctStyle));
             };
             AddRow(simGrid, T("標點符號樣式：", "标点符号样式：", "Punctuation Style:"), _cmbSimplexPunctStyle);
 
@@ -2363,6 +2363,11 @@ namespace KeyKeyPreferences
                 new KeyValuePair<string, string>("Punctuations-cj-halfwidth-cin", T("使用半形標點符號", "使用半角标点符号", "Use half-width punctuations"))
             });
             cmb.DisplayMember = "Value";
+            cmb.SelectedIndexChanged += (s, e) =>
+            {
+                if (_suppressDirty || _loadingCjSimplex || _loadingGenericPane || cmb.SelectedIndex < 0) return;
+                cmb.Tag = null;
+            };
             cmb.SizeChanged += (s, e) =>
             {
                 for (Control p = cmb.Parent; p != null; p = p.Parent)
@@ -4733,6 +4738,43 @@ namespace KeyKeyPreferences
             return fallback;
         }
 
+        private static void SelectPunctuationStyleCombo(ComboBox cmb, string key)
+        {
+            if (cmb == null) return;
+            string norm = key ?? string.Empty;
+            for (int i = 0; i < cmb.Items.Count; ++i)
+            {
+                if (cmb.Items[i] is KeyValuePair<string, string>)
+                {
+                    var kv = (KeyValuePair<string, string>)cmb.Items[i];
+                    if (string.Equals(kv.Key, norm, StringComparison.Ordinal))
+                    {
+                        cmb.Tag = null;
+                        cmb.SelectedIndex = i;
+                        return;
+                    }
+                }
+            }
+            // Preserve custom non-preset UseOverrideTable values in Tag without mutating ComboBox.Items
+            // (keeping DPI ComboBox width verification deterministic) and leave SelectedIndex = -1 so
+            // selecting any of the 3 presets (including index 0) fires SelectedIndexChanged and clears Tag.
+            cmb.SelectedIndex = -1;
+            cmb.Tag = norm;
+        }
+
+        private static string EffectivePunctuationStyleKey(ComboBox cmb)
+        {
+            if (cmb != null)
+            {
+                string custom = cmb.Tag as string;
+                if (!string.IsNullOrEmpty(custom))
+                {
+                    return custom;
+                }
+            }
+            return SelectedComboKey(cmb, string.Empty);
+        }
+
         private List<ModuleListItem> BuildAllModuleItems()
         {
             var list = new List<ModuleListItem>();
@@ -4952,7 +4994,7 @@ namespace KeyKeyPreferences
             if (!_genericDocs.TryGetValue(_activeGenericModuleId, out doc) || doc == null) return;
 
             doc.SetString("MaximumRadicalLength", ((int)_numGenMaxLen.Value).ToString());
-            doc.SetString("UseOverrideTable", SelectedComboKey(_cmbGenPunctStyle, string.Empty));
+            doc.SetString("UseOverrideTable", EffectivePunctuationStyleKey(_cmbGenPunctStyle));
             doc.SetBool("ShouldCommitAtMaximumRadicalLength", _chkGenCommitAtMax.Checked);
             doc.SetBool("UseDynamicFrequency", _chkGenDynamicFreq.Checked);
             doc.SetBool("ClearReadingBufferAtCompositionError", _chkGenClearOnError.Checked);
@@ -4988,7 +5030,7 @@ namespace KeyKeyPreferences
                         "点击左侧“导入 .cin...”、拖曳 .cin 文件到此窗口，或在资源管理器双击 .cin 文件即可安装。",
                         "Click \"Import .cin...\", drag & drop a .cin file here, or double-click any .cin file in Windows Explorer.");
                     _numGenMaxLen.Value = 20;
-                    SelectComboByKey(_cmbGenPunctStyle, string.Empty);
+                    SelectPunctuationStyleCombo(_cmbGenPunctStyle, string.Empty);
                     _chkGenCommitAtMax.Checked = false;
                     _chkGenDynamicFreq.Checked = true;
                     _chkGenClearOnError.Checked = false;
@@ -5077,7 +5119,7 @@ namespace KeyKeyPreferences
                     doc.SetBool("ClearReadingBufferAtCompositionError", false);
                 }
                 _numGenMaxLen.Value = Math.Max(_numGenMaxLen.Minimum, Math.Min(_numGenMaxLen.Maximum, maxLen));
-                SelectComboByKey(_cmbGenPunctStyle, doc.GetString("UseOverrideTable", string.Empty));
+                SelectPunctuationStyleCombo(_cmbGenPunctStyle, doc.GetString("UseOverrideTable", string.Empty));
                 _chkGenCommitAtMax.Checked = doc.GetBool("ShouldCommitAtMaximumRadicalLength", false);
                 _chkGenDynamicFreq.Checked = doc.GetBool("UseDynamicFrequency", true);
                 _chkGenClearOnError.Checked = clearErr;
@@ -5196,7 +5238,7 @@ namespace KeyKeyPreferences
                     string cjMatchZero = _cjDoc.GetString("MatchZeroOrMoreChar", "*");
                     string cjMatchOne = _cjDoc.GetString("MatchOneChar", "?");
                     _chkCjWildcard.Checked = !string.IsNullOrEmpty(cjMatchZero) || !string.IsNullOrEmpty(cjMatchOne);
-                    SelectComboByKey(_cmbCjPunctStyle, _cjDoc.GetString("UseOverrideTable", string.Empty));
+                    SelectPunctuationStyleCombo(_cmbCjPunctStyle, _cjDoc.GetString("UseOverrideTable", string.Empty));
                     string cjEnc = _cjDoc.GetString("UseCharactersSupportedByEncoding", string.Empty);
                     _chkCjAllowNonBig5.Checked = !string.Equals(cjEnc, "BIG-5", StringComparison.OrdinalIgnoreCase);
                 }
@@ -5214,7 +5256,7 @@ namespace KeyKeyPreferences
                     _chkSimplexSpaceFirst.Checked = _simplexDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false);
                     _chkSimplexAutoCompose.Checked = simAuto;
                     _chkSimplexClearOnError.Checked = simClear;
-                    SelectComboByKey(_cmbSimplexPunctStyle, _simplexDoc.GetString("UseOverrideTable", string.Empty));
+                    SelectPunctuationStyleCombo(_cmbSimplexPunctStyle, _simplexDoc.GetString("UseOverrideTable", string.Empty));
                     string simEnc = _simplexDoc.GetString("UseCharactersSupportedByEncoding", string.Empty);
                     _chkSimplexAllowNonBig5.Checked = !string.Equals(simEnc, "BIG-5", StringComparison.OrdinalIgnoreCase);
                 }
@@ -5297,7 +5339,7 @@ namespace KeyKeyPreferences
             SelectComboByKey(_cmbCantoSpaceMode, cantoSpaceSends ? "SendCandidate" : "NextPage");
             int cantoBufSize = _cantoneseDoc.GetInt("ComposingTextBufferSize", 15);
             _numCantoBufferSize.Value = Math.Max(_numCantoBufferSize.Minimum, Math.Min(_numCantoBufferSize.Maximum, cantoBufSize));
-            SelectComboByKey(_cmbCantoPunctStyle, _cantoneseDoc.GetString("UseOverrideTable", string.Empty));
+            SelectPunctuationStyleCombo(_cmbCantoPunctStyle, _cantoneseDoc.GetString("UseOverrideTable", string.Empty));
             _chkCantoDynamicFreq.Checked = _cantoneseDoc.GetBool("UseDynamicFrequency", true);
             _chkCantoNumericTones.Checked = _cantoneseDoc.GetBool("AllowNumericToneInput", false);
             _chkCantoEscClears.Checked = _cantoneseDoc.GetBool("ClearComposingTextWithEsc", true);
@@ -5466,7 +5508,7 @@ namespace KeyKeyPreferences
             _cantoneseDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey",
                 string.Equals(SelectedComboKey(_cmbCantoSpaceMode, "SendCandidate"), "SendCandidate", StringComparison.Ordinal));
             _cantoneseDoc.SetString("ComposingTextBufferSize", ((int)_numCantoBufferSize.Value).ToString());
-            _cantoneseDoc.SetString("UseOverrideTable", SelectedComboKey(_cmbCantoPunctStyle, string.Empty));
+            _cantoneseDoc.SetString("UseOverrideTable", EffectivePunctuationStyleKey(_cmbCantoPunctStyle));
             _cantoneseDoc.SetBool("UseDynamicFrequency", _chkCantoDynamicFreq.Checked);
             _cantoneseDoc.SetBool("AllowNumericToneInput", _chkCantoNumericTones.Checked);
             _cantoneseDoc.SetBool("ClearComposingTextWithEsc", _chkCantoEscClears.Checked);
@@ -7218,6 +7260,66 @@ namespace KeyKeyPreferences
             finally
             {
                 try { if (File.Exists(tempCinSrc)) File.Delete(tempCinSrc); } catch { }
+            }
+
+            // 9. Post-v1.0.13 CodeRabbit hardening: custom non-preset UseOverrideTable values in .plist
+            //    must survive PopulateControls / Generic pane option edits without mutating ComboBox.Items,
+            //    and selecting any preset (including index 0 Full-Width) must clear the custom Tag cleanly.
+            string origCantoPunct = _cantoneseDoc.GetString("UseOverrideTable", string.Empty);
+            PlistDocument nyDocForPunct = _genericDocs["Generic-NewYale-cin"];
+            string origNyPunct = nyDocForPunct.GetString("UseOverrideTable", string.Empty);
+            bool origNyDynFreq = nyDocForPunct.GetBool("UseDynamicFrequency", true);
+            _cantoneseDoc.SetString("UseOverrideTable", "Punctuations-custom-canto-cin");
+            nyDocForPunct.SetString("UseOverrideTable", "Punctuations-custom-gen-cin");
+            _suppressDirty = true;
+            try
+            {
+                PopulateControls();
+            }
+            finally
+            {
+                _suppressDirty = false;
+            }
+            bool customCantoPreserved =
+                _cmbCantoPunctStyle.Items.Count == 3 &&
+                _cmbCantoPunctStyle.SelectedIndex == -1 &&
+                string.Equals(EffectivePunctuationStyleKey(_cmbCantoPunctStyle), "Punctuations-custom-canto-cin", StringComparison.Ordinal);
+            SelectPage(_tabGeneric);
+            bool customGenSelected = SelectGenericModuleForTest("Generic-NewYale-cin");
+            bool customGenLoaded =
+                customGenSelected &&
+                _cmbGenPunctStyle.Items.Count == 3 &&
+                _cmbGenPunctStyle.SelectedIndex == -1 &&
+                string.Equals(EffectivePunctuationStyleKey(_cmbGenPunctStyle), "Punctuations-custom-gen-cin", StringComparison.Ordinal);
+            _chkGenDynamicFreq.Checked = !origNyDynFreq;
+            bool customGenSurvivedOtherEdit =
+                string.Equals(nyDocForPunct.GetString("UseOverrideTable", string.Empty), "Punctuations-custom-gen-cin", StringComparison.Ordinal);
+            _cmbGenPunctStyle.SelectedIndex = 0; // Explicitly pick Full-Width preset (index 0)
+            bool customGenClearedToPreset0 =
+                _cmbGenPunctStyle.Tag == null &&
+                string.Equals(nyDocForPunct.GetString("UseOverrideTable", "x"), string.Empty, StringComparison.Ordinal);
+            _cmbCantoPunctStyle.SelectedIndex = 2; // Explicitly pick Half-Width preset (index 2)
+            bool customCantoClearedToPreset2 =
+                _cmbCantoPunctStyle.Tag == null &&
+                string.Equals(EffectivePunctuationStyleKey(_cmbCantoPunctStyle), "Punctuations-cj-halfwidth-cin", StringComparison.Ordinal);
+
+            _cantoneseDoc.SetString("UseOverrideTable", origCantoPunct);
+            nyDocForPunct.SetString("UseOverrideTable", origNyPunct);
+            nyDocForPunct.SetBool("UseDynamicFrequency", origNyDynFreq);
+            _suppressDirty = true;
+            try
+            {
+                PopulateControls();
+            }
+            finally
+            {
+                _suppressDirty = false;
+            }
+            SelectPage(_tabGeneral);
+            if (!customCantoPreserved || !customGenLoaded || !customGenSurvivedOtherEdit ||
+                !customGenClearedToPreset0 || !customCantoClearedToPreset2)
+            {
+                return false;
             }
 
             ClearDirty();

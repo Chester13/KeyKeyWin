@@ -166,6 +166,12 @@ public:
     HRESULT applyStepResultForTest(ITfContext* context, const KeyKeyStepResult& result) {
         return applyStepResult(context, result, true);
     }
+    void toggleSymbolWindowForTest(const RECT* explicitAnchor = nullptr, bool activateKeyboardNav = false) {
+        toggleSymbolWindow(explicitAnchor, activateKeyboardNav);
+    }
+    void togglePunctuationKeyboardForTest(const RECT& caretRect) {
+        togglePunctuationKeyboard(caretRect);
+    }
 
     // Exposed for deterministic TSF range-attribute unit testing.
     static void ApplyDisplayAttributesToRange(TfEditCookie ec,

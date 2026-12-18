@@ -1065,6 +1065,11 @@ impl EngineRuntime {
         }
     }
 
+    /// Upper safety ceiling for exact-key `.cin` candidate buckets (`NewYale v1.0.0` reaches 740
+    /// on `ji`, 627 on `chi`/`tsi`, and 473 on `yun`) so every bundled/custom exact-key homophone
+    /// remains reachable via paging while still bounding pathological malformed `.cin` files.
+    const MAX_EXACT_GENERIC_CANDIDATES: usize = 4096;
+
     fn lookup_generic_candidates(
         &self,
         module_id: &str,
@@ -1072,6 +1077,7 @@ impl EngineRuntime {
         cfg: &GenericImConfig,
         pat: &str,
         limit: usize,
+        cap_exact: bool,
     ) -> (Vec<String>, bool) {
         let eff_pat = Self::normalize_generic_query_key(module_id, cin, pat);
         let all_wc = !eff_pat.is_empty()
@@ -1168,6 +1174,8 @@ impl EngineRuntime {
         // (shortest stroke length first) so typing the first 3–6 strokes surfaces matching chars live.
         // Gather up to `limit.max(256)` when dynamic frequency is enabled so promoted prefix hits
         // beyond `limit` (e.g. punctuation auto-commit `limit = 4`) are still promoted before truncation.
+        let exact_before_stroke_prefix = cands.len();
+        let mut appended_stroke_prefix = false;
         let stroke_gather_limit = if !has_wc && cfg.use_dynamic_frequency {
             limit.max(256)
         } else {
@@ -1202,6 +1210,7 @@ impl EngineRuntime {
             prefix_hits.sort_by_key(|(len, _)| *len);
             for (_, v) in prefix_hits {
                 cands.push(v);
+                appended_stroke_prefix = true;
                 if cands.len() >= stroke_gather_limit {
                     break;
                 }
@@ -1212,9 +1221,9 @@ impl EngineRuntime {
         {
             cands.retain(|c| win_ffi::is_cp950_encodable(c));
         }
-        // Promote MRU / dynamic-frequency candidates BEFORE truncating to `limit` so auto-commit
-        // queries with small limits (e.g. punctuation auto-commit `limit = 4`) honor promoted #1
-        // choices even when their static table index was `>= 4`.
+        // Promote MRU / dynamic-frequency candidates BEFORE truncating to `effective_cap` so
+        // auto-commit queries with small limits (e.g. punctuation auto-commit `limit = 4`) honor
+        // promoted #1 choices even when their static table index was `>= 4`.
         if !has_wc && cfg.use_dynamic_frequency && cands.len() > 1 {
             if let Some(ordered) = self
                 .user_cache
@@ -1237,8 +1246,17 @@ impl EngineRuntime {
                 cands = reordered;
             }
         }
-        if cands.len() > limit {
-            cands.truncate(limit);
+        let effective_cap = if has_wc || cap_exact {
+            limit
+        } else if appended_stroke_prefix {
+            limit
+                .max(exact_before_stroke_prefix)
+                .min(Self::MAX_EXACT_GENERIC_CANDIDATES)
+        } else {
+            Self::MAX_EXACT_GENERIC_CANDIDATES
+        };
+        if cands.len() > effective_cap {
+            cands.truncate(effective_cap);
         }
         (cands, has_wc)
     }
@@ -4543,7 +4561,7 @@ impl EngineSession {
                     let pat: String = self.generic_keys.iter().collect();
                     let limit = if live { 128 } else { 256 };
                     let (new_items, wc) =
-                        rt.lookup_generic_candidates(&mod_id, &cin, &cfg, &pat, limit);
+                        rt.lookup_generic_candidates(&mod_id, &cin, &cfg, &pat, limit, false);
                     if new_items.is_empty() {
                         self.close_candidates();
                     } else {
@@ -5871,7 +5889,8 @@ impl EngineSession {
             return;
         }
         let limit = if live_compose { 128 } else { 256 };
-        let (cands, is_wildcard) = rt.lookup_generic_candidates(module_id, cin, cfg, &pat, limit);
+        let (cands, is_wildcard) =
+            rt.lookup_generic_candidates(module_id, cin, cfg, &pat, limit, false);
         if cands.is_empty() {
             if send_if_single {
                 self.beep = true;
@@ -6024,7 +6043,7 @@ impl EngineSession {
                     if had_keys {
                         let pat: String = self.generic_keys.iter().collect();
                         let (cands, _) =
-                            rt.lookup_generic_candidates(module_id, &cin, &cfg, &pat, 4);
+                            rt.lookup_generic_candidates(module_id, &cin, &cfg, &pat, 4, true);
                         if let Some(first_cand) = cands.first() {
                             self.generic_keys.clear();
                             self.close_candidates();
@@ -6207,7 +6226,7 @@ impl EngineSession {
                 return true;
             }
             let pat: String = self.generic_keys.iter().collect();
-            let (cands, _) = rt.lookup_generic_candidates(module_id, &cin, &cfg, &pat, 4);
+            let (cands, _) = rt.lookup_generic_candidates(module_id, &cin, &cfg, &pat, 4, true);
             if let Some(first_cand) = cands.first() {
                 let start_len = self.committed.len();
                 self.generic_keys.clear();
@@ -10922,6 +10941,143 @@ abc 乙
         }
         let sep_commit = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(sep_commit.committed_text, "下午");
+
+        sess.deactivate(&mut rt);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_generic_exact_key_preserves_over_256_homophones_while_capping_wildcard_and_stroke5() {
+        let root = std::env::temp_dir().join(format!("kk_generic_exact_cap_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        // Build a synthetic NewYale table with 300 exact homophones under `yun` (`媛` at index 258 / #259)
+        // plus 160 additional distinct `y*` entries so wildcard `y*` exceeds both 128 and 256.
+        let mut newyale_src = String::from(
+            "%gen_inp\n%ename NewYale\n%cname 新耶魯\n%selkey 1234567890\n%auto_compose true\n%keyname begin\ny y\nu u\nn n\na a\nb b\nc c\n%keyname end\n%chardef begin\n",
+        );
+        for i in 0..300u32 {
+            let ch = if i == 258 {
+                '媛'
+            } else {
+                char::from_u32(0x4E00 + i).unwrap()
+            };
+            newyale_src.push_str(&format!("yun {ch}\n"));
+        }
+        for i in 0..160u32 {
+            let ch = char::from_u32(0x5200 + i).unwrap();
+            newyale_src.push_str(&format!("ya{i} {ch}\n"));
+        }
+        newyale_src.push_str("%chardef end\n");
+        let newyale_cin = CinTable::parse_str("Generic-NewYale-cin", &newyale_src).unwrap();
+
+        // Build a synthetic 5-Stroke table with 300 prefix keys starting with `h`.
+        let mut stroke_src = String::from(
+            "%gen_inp\n%ename Stroke5\n%cname 五筆畫\n%selkey 1234567890\n%auto_compose true\n%keyname begin\nh 一\ns 丨\np 丿\nn 丶\nz 乙\n%keyname end\n%chardef begin\nh 一\n",
+        );
+        let alphabet = ['h', 's', 'p', 'n', 'z'];
+        for i in 0..300usize {
+            let k = format!(
+                "h{}{}{}{}",
+                alphabet[(i / 125) % 5],
+                alphabet[(i / 25) % 5],
+                alphabet[(i / 5) % 5],
+                alphabet[i % 5]
+            );
+            let ch = char::from_u32(0x6000 + i as u32).unwrap();
+            stroke_src.push_str(&format!("{k} {ch}\n"));
+        }
+        stroke_src.push_str("%chardef end\n");
+        let stroke_cin = CinTable::parse_str("Generic-stroke5-cin", &stroke_src).unwrap();
+
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.13-test".to_string(),
+            unigrams: BTreeMap::new(),
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![newyale_cin, stroke_cin],
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>Generic-NewYale-cin</string></dict></plist>\n",
+        )
+        .unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.Generic-NewYale-cin.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>ComposeWhileTyping</key><string>true</string><key>MatchZeroOrMoreChar</key><string>*</string></dict></plist>\n",
+        )
+        .unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. Live exact-key `yun` exposes all 300 candidates (including `媛` at #259 / index 258).
+        for b in b"yun" {
+            let _ = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let open = sess.snapshot(&rt, true);
+        assert!(open.candidate_visible);
+        assert_eq!(open.all_candidates.len(), 300);
+        assert_eq!(open.page_count, 30);
+        assert_eq!(open.all_candidates[258], "媛");
+
+        // Paging 25 times with Space locks and reaches page 25 (`#251..#260`), then '9' commits `媛`.
+        for _ in 0..25 {
+            let _ = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        }
+        let p25 = sess.snapshot(&rt, true);
+        assert_eq!(p25.current_page, 25);
+        assert_eq!(p25.candidates[8], "媛");
+        let committed = sess.handle_ov_key(&mut rt, b'9' as u32, 0, "");
+        assert_eq!(committed.committed_text, "媛");
+
+        // 2. Pressing Delete (`handle_candidate_delete_or_exclude`) keeps all 300 exact candidates intact.
+        for b in b"yun" {
+            let _ = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let after_del = sess.handle_ov_key(&mut rt, KEY_DELETE, 0, "");
+        assert!(after_del.candidate_visible);
+        assert_eq!(after_del.all_candidates.len(), 300);
+        let _ = sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 3. Wildcard `y*` remains strictly capped at 128 (live) and 256 (locked).
+        let _ = sess.handle_ov_key(&mut rt, b'y' as u32, 0, "");
+        let wc_live = sess.handle_ov_key(&mut rt, b'*' as u32, 0, "");
+        assert!(wc_live.candidate_visible);
+        assert_eq!(wc_live.all_candidates.len(), 128);
+        let _ = sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.Generic-NewYale-cin.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>ComposeWhileTyping</key><string>false</string><key>MatchZeroOrMoreChar</key><string>*</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        let _ = sess.handle_ov_key(&mut rt, b'y' as u32, 0, "");
+        let _ = sess.handle_ov_key(&mut rt, b'*' as u32, 0, "");
+        let wc_locked = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(wc_locked.candidate_visible);
+        assert_eq!(wc_locked.all_candidates.len(), 256);
+        let _ = sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 4. `Generic-stroke5-cin` live prefix expansion stays strictly capped at 128 (zero overflow / full-table scan).
+        assert!(rt.set_primary_input_method("Generic-stroke5-cin"));
+        let st_live = sess.handle_ov_key(&mut rt, b'h' as u32, 0, "");
+        assert!(st_live.candidate_visible);
+        assert_eq!(st_live.all_candidates.len(), 128);
 
         sess.deactivate(&mut rt);
         drop(rt);

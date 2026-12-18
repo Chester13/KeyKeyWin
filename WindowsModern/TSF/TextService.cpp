@@ -3873,6 +3873,7 @@ void KeyKeyTextService::toggleSymbolWindow(const RECT* explicitAnchor, bool acti
         syncFloatingBar(false, false);
         return;
     }
+    dismissToolTipWindow();
     if (m_runtime && !(m_session && (m_session->isComposing() || m_session->isCandidateVisible()))) {
         m_runtime->checkAndReloadConfigIfNeeded(false);
         syncDynamicPreservedKeys();
@@ -3942,6 +3943,7 @@ void KeyKeyTextService::togglePunctuationKeyboard(const RECT& caretRect) {
         }
         return;
     }
+    dismissToolTipWindow();
     auto app = m_runtime->appearanceSettings();
     if (shouldDelegateToUiHost(m_punctuationKeyboardWindow.hwnd())) {
         m_punctuationKeyboardWindow.hide();

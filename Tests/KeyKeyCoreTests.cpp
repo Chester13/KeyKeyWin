@@ -4188,6 +4188,46 @@ int main(int argc, char* argv[]) {
             Expect(inlineRet.handled && inlineRet.committedText == L"\u4F60\u597D,",
                    "Section 33: SmartCantonese inline `neihhou,` commits 你好, on Return");
         }
+
+        // 4. Exact-key Generic .cin preservation past 256 (`Generic-NewYale-cin` `yun` -> 473 entries,
+        //    reaching `媛` U+5A9B at #259 via PageDown + '9' end-to-end across Rust -> FFI -> C++).
+        Expect(ppRt.setPrimaryInputMethod("Generic-NewYale-cin"),
+               "Section 33: select Generic-NewYale-cin for >256 exact-key reachability check");
+        s33->clearComposition();
+        {
+            KeyKeyStepResult nyOpen;
+            for (char ch : std::string("yun")) {
+                nyOpen = s33->handleOVKey(static_cast<uint32_t>(static_cast<unsigned char>(ch)), 0);
+            }
+            Expect(nyOpen.candidateVisible && nyOpen.allCandidates.size() == 473,
+                   "Section 33: Generic-NewYale-cin `yun` exposes all 473 exact candidates across FFI (not truncated at 128/256)");
+            size_t yuanIdx = std::wstring::npos;
+            for (size_t i = 0; i < nyOpen.allCandidates.size(); ++i) {
+                if (nyOpen.allCandidates[i] == L"\u5A9B") {
+                    yuanIdx = i;
+                    break;
+                }
+            }
+            Expect(yuanIdx != std::wstring::npos && yuanIdx >= 256,
+                   "Section 33: Generic-NewYale-cin `yun` contains 媛 (U+5A9B) past index 256");
+            if (yuanIdx != std::wstring::npos) {
+                const size_t perPage = nyOpen.candidatesPerPage > 0 ? nyOpen.candidatesPerPage : 10;
+                const size_t targetPage = yuanIdx / perPage;
+                const size_t slotInPage = yuanIdx % perPage;
+                KeyKeyStepResult paged = nyOpen;
+                for (size_t p = 0; p < targetPage; ++p) {
+                    paged = s33->handleOVKey(OVKeyCode::PageDown, 0);
+                }
+                Expect(paged.currentPage == targetPage &&
+                       slotInPage < paged.candidates.size() &&
+                       paged.candidates[slotInPage] == L"\u5A9B",
+                       "Section 33: Generic-NewYale-cin `yun` PageDown reaches page containing 媛");
+                const uint32_t selDigit = static_cast<uint32_t>(slotInPage == 9 ? '0' : ('1' + slotInPage));
+                KeyKeyStepResult commitYuan = s33->handleOVKey(selDigit, 0);
+                Expect(commitYuan.handled && commitYuan.committedText == L"\u5A9B",
+                       "Section 33: Generic-NewYale-cin `yun` selects and commits 媛 past #256");
+            }
+        }
         s33->clearComposition();
         s33->deactivate();
     }

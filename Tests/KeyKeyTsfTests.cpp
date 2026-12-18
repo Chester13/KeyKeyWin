@@ -4354,6 +4354,31 @@ int main(int argc, char* argv[]) {
             Expect(!uxSvc->toolTipWindowForTest().isVisible(),
                    "Section 14c: Reverse-lookup tooltip dismisses immediately on mouse click");
 
+            uxSvc->applyStepResultForTest(&uxCtx, tipStep);
+            Expect(uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip re-shown before Floating Bar toggleSymbolWindow check");
+            uxSvc->toggleSymbolWindowForTest(nullptr, false);
+            Expect(!uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: toggleSymbolWindow (Floating Bar [符] path) dismisses active reverse-lookup tooltip");
+            if (uxSvc->symbolWindowForTest().isVisible()) {
+                uxSvc->toggleSymbolWindowForTest(nullptr, false);
+            }
+            Expect(!uxSvc->symbolWindowForTest().isVisible(),
+                   "Section 14c: SymbolWindow closed cleanly after tooltip dismissal check");
+
+            uxSvc->applyStepResultForTest(&uxCtx, tipStep);
+            Expect(uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip re-shown before togglePunctuationKeyboard check");
+            RECT pkAnchor = {200, 200, 202, 224};
+            uxSvc->togglePunctuationKeyboardForTest(pkAnchor);
+            Expect(!uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: togglePunctuationKeyboard dismisses active reverse-lookup tooltip");
+            if (uxSvc->punctuationKeyboardWindowForTest().isVisible()) {
+                uxSvc->togglePunctuationKeyboardForTest(pkAnchor);
+            }
+            Expect(!uxSvc->punctuationKeyboardWindowForTest().isVisible(),
+                   "Section 14c: PunctuationKeyboardWindow closed cleanly after tooltip dismissal check");
+
             SetKeyboardState(tipSavedKeys);
         }
 
