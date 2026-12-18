@@ -38,6 +38,7 @@ $requiredFiles = @(
     (Join-Path $BuildX64 "KeyKeyUninstall.exe"),
     (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm"),
     (Join-Path $RepoRoot "DataTables\Relaxhk.cin"),
+    (Join-Path $RepoRoot "DataTables\NewYale.cin"),
     (Join-Path $scriptDir "Install-KeyKeyWin.cmd"),
     (Join-Path $scriptDir "Install-KeyKeyWin.ps1"),
     (Join-Path $scriptDir "Uninstall-KeyKeyWin.ps1"),
@@ -143,6 +144,7 @@ Copy-Item (Join-Path $BuildX64 "KeyKeyUIHost.exe") -Destination $OutDir -Force
 Copy-Item (Join-Path $BuildX64 "KeyKeyUninstall.exe") -Destination $OutDir -Force
 Copy-Item (Join-Path $DataDir  "Databases\KeyKeyLexicon.klm") -Destination (Join-Path $OutDir "Databases\KeyKeyLexicon.klm") -Force
 Copy-Item (Join-Path $RepoRoot "DataTables\Relaxhk.cin") -Destination (Join-Path $OutDir "DataTables\Relaxhk.cin") -Force
+Copy-Item (Join-Path $RepoRoot "DataTables\NewYale.cin") -Destination (Join-Path $OutDir "DataTables\NewYale.cin") -Force
 
 Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.cmd") -Destination $OutDir -Force
 Copy-Item (Join-Path $scriptDir "Install-KeyKeyWin.ps1") -Destination $OutDir -Force

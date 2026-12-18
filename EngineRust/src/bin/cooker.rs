@@ -1524,6 +1524,25 @@ fn build_relaxhk_cin() -> Result<CinTable, String> {
     Ok(table)
 }
 
+/// Bundled multi-habit Hong Kong Cantonese table (`新耶魯 / NewYale`, MIT compilation; CC-BY-4.0 Adapted Material).
+const NEWYALE_CIN_RAW: &str = include_str!("../../../DataTables/NewYale.cin");
+
+fn build_newyale_cin() -> Result<CinTable, String> {
+    let mut table = CinTable::parse_str("Generic-NewYale-cin", NEWYALE_CIN_RAW)?;
+    table.ename = "NewYale".to_string();
+    table.cname = "新耶魯".to_string();
+    table.tcname = "新耶魯".to_string();
+    table.scname = "新耶鲁".to_string();
+    rebuild_cin_reverse(&mut table);
+    let pair_count: usize = table.entries.values().map(|v| v.len()).sum();
+    println!(
+        "[KeyKeyDbCooker] Bundled Generic-NewYale-cin (新耶魯): codes={}, pairs={}",
+        table.entries.len(),
+        pair_count
+    );
+    Ok(table)
+}
+
 /// Pure-Rust MIT auxiliary table: 32 ASCII punctuation identity pairs (`Punctuations-cj-halfwidth-cin`).
 fn build_halfwidth_punctuations_cin() -> CinTable {
     const ASCII_PUNCTS: &[&str] = &[
@@ -3049,6 +3068,8 @@ fn run() -> Result<(), String> {
     }
     system_cins.push(build_relaxhk_cin()?);
     system_cin_val_idx.push(true);
+    system_cins.push(build_newyale_cin()?);
+    system_cin_val_idx.push(true);
     // Enforce the archaic-variant guard across Cantonese `@C:` / `@CT:` buckets too so
     // `爲`/`僞`/`衆`/`喫`/`个` never outrank standard HK forms (`為`/`偽`/`眾`/`吃`/`個`).
     apply_archaic_variant_guard(&mut unigrams, true);
@@ -3186,6 +3207,7 @@ fn run() -> Result<(), String> {
         "associated_phrases",
         "Mandarin-bpmf-cin",
         "Generic-Relaxhk-cin",
+        "Generic-NewYale-cin",
         "Generic-cj-cin",
         "Generic-simplex-cin",
         "Generic-cj5-hk-cin",

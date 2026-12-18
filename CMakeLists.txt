@@ -49,7 +49,10 @@ file(GLOB_RECURSE RUST_ENGINE_SOURCES CONFIGURE_DEPENDS
     "${RUST_CRATE_DIR}/.cargo/config.toml"
     "${RUST_CRATE_DIR}/src/*.rs"
 )
-list(APPEND RUST_ENGINE_SOURCES "${CMAKE_SOURCE_DIR}/DataTables/Relaxhk.cin")
+list(APPEND RUST_ENGINE_SOURCES
+    "${CMAKE_SOURCE_DIR}/DataTables/Relaxhk.cin"
+    "${CMAKE_SOURCE_DIR}/DataTables/NewYale.cin"
+)
 
 if(KEYKEY_IS_X64)
     set(RUST_COOKER_SRC "${RUST_TARGET_DIR}/KeyKeyDbCooker.exe")

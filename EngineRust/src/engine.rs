@@ -267,6 +267,21 @@ impl GenericImConfig {
                 use_override_table: String::new(),
                 use_encoding: String::new(),
             }
+        } else if lower == "generic-newyale-cin" {
+            // Multi-habit Hong Kong Cantonese table (新耶魯 / NewYale): live auto-compose + dynamic usage-frequency.
+            Self {
+                compose_while_typing: true,
+                clear_reading_on_error: false,
+                should_commit_at_max_radical_length: false,
+                use_dynamic_frequency: true,
+                match_one_char: Some('?'),
+                match_zero_or_more_char: Some('*'),
+                max_radical_length: 12,
+                use_space_as_first_candidate: false,
+                send_first_with_space_one_page: false,
+                use_override_table: String::new(),
+                use_encoding: String::new(),
+            }
         } else if lower == "generic-simplex5-hk-cin" {
             // Hong Kong Quick 5 (速成五代): 2-key head+tail with default frequency learning.
             Self {
@@ -543,6 +558,10 @@ impl EngineRuntime {
 
         if let Some(rhk_name) = self.cin_localized_name_without_decode("Generic-Relaxhk-cin", loc) {
             push_im(&mut list, "Generic-Relaxhk-cin", rhk_name);
+        }
+
+        if let Some(ny_name) = self.cin_localized_name_without_decode("Generic-NewYale-cin", loc) {
+            push_im(&mut list, "Generic-NewYale-cin", ny_name);
         }
 
         if let Some(q5_name) = self.cin_localized_name_without_decode("Generic-simplex5-hk-cin", loc) {
@@ -957,6 +976,7 @@ impl EngineRuntime {
         let mut cfg = GenericImConfig::defaults_for(module_id);
         let lower = module_id.to_ascii_lowercase();
         let is_known_preset = lower == "generic-relaxhk-cin"
+            || lower == "generic-newyale-cin"
             || lower == "generic-simplex5-hk-cin"
             || lower == "generic-stroke5-cin"
             || ((lower.contains("cj") || lower.contains("simplex")) && lower.ends_with("cin"));
@@ -9237,6 +9257,112 @@ go 哥
             let c = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
             assert_eq!(c.committed_text, expected, "RelaxHK variant '{keys}' must produce '{expected}'");
         }
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_newyale_cin_bundle_rankings_and_lazy_decode() {
+        const NEWYALE_RAW: &str = include_str!("../../DataTables/NewYale.cin");
+        let mut newyale = CinTable::parse_str("Generic-NewYale-cin", NEWYALE_RAW)
+            .expect("parse bundled NewYale.cin");
+        newyale.ename = "NewYale".to_string();
+        newyale.cname = "新耶魯".to_string();
+        newyale.tcname = "新耶魯".to_string();
+        newyale.scname = "新耶鲁".to_string();
+
+        let pair_count: usize = newyale.entries.values().map(|v| v.len()).sum();
+        assert_eq!(pair_count, 162_493, "Bundled NewYale.cin must preserve all 162,493 %chardef pairs");
+
+        // Ranking verification: colloquial 撐 on Page 1, bound morpheme 麼 ahead of 仫/耱,
+        // HK standard 床/群 ahead of 牀/羣, and unified ngo/or/ngoh/ngor/oh.
+        for key in ["caang", "chaang"] {
+            let vals = newyale.lookup_exact(key);
+            let idx = vals.iter().position(|s| s == "撐").expect("撐 in caang/chaang");
+            assert!(idx < 10, "NewYale '{key}' must place 撐 on Page 1, got #{}", idx + 1);
+        }
+        let moh = newyale.lookup_exact("moh");
+        let idx_moh = moh.iter().position(|s| s == "麼").expect("麼 in moh");
+        let idx_mu = moh.iter().position(|s| s == "仫").expect("仫 in moh");
+        let idx_mo6 = moh.iter().position(|s| s == "耱").expect("耱 in moh");
+        assert!(idx_moh < 6 && idx_moh < idx_mu && idx_moh < idx_mo6);
+
+        let cong = newyale.lookup_exact("cong");
+        assert_eq!(cong.first().map(|s| s.as_str()), Some("床"));
+        let idx_cong_old = cong.iter().position(|s| s == "牀").expect("牀 in cong");
+        assert!(0 < idx_cong_old);
+
+        let kwan = newyale.lookup_exact("kwan");
+        let idx_kwan_gwaan = kwan.iter().position(|s| s == "關").expect("關 in kwan");
+        let idx_kwan_grp = kwan.iter().position(|s| s == "群").expect("群 in kwan");
+        let idx_kwan_old = kwan.iter().position(|s| s == "羣").expect("羣 in kwan");
+        assert!(idx_kwan_gwaan < 10 && idx_kwan_grp < 10 && idx_kwan_grp < idx_kwan_old);
+
+        let ngo = newyale.lookup_exact("ngo");
+        assert_eq!(ngo.first().map(|s| s.as_str()), Some("我"));
+        for sibling in ["or", "ngoh", "ngor", "oh"] {
+            assert_eq!(newyale.lookup_exact(sibling), ngo, "Unified equivalence group mismatch for '{sibling}'");
+        }
+
+        let root = std::env::temp_dir().join(format!("kk_newyale_bundle_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.11-test".to_string(),
+            unigrams: BTreeMap::new(),
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![newyale],
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), klm_bytes).unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir.clone(), user_dir.clone(), "zh_HK".to_string())
+            .expect("init NewYale rt");
+        assert_eq!(
+            rt.lexicon.decoded_system_cin_count(),
+            0,
+            "available_input_methods must not decode NewYale.cin at startup"
+        );
+        let ims = rt.available_input_methods();
+        assert_eq!(ims[1].identifier, "Generic-NewYale-cin");
+        assert_eq!(ims[1].localized_name, "新耶魯");
+        assert_eq!(rt.lexicon.decoded_system_cin_count(), 0);
+
+        let cn_rt = EngineRuntime::initialize(data_dir.clone(), user_dir.clone(), "zh_CN".to_string()).unwrap();
+        assert_eq!(cn_rt.available_input_methods()[1].localized_name, "新耶鲁");
+        let en_rt = EngineRuntime::initialize(data_dir, user_dir, "en".to_string()).unwrap();
+        assert_eq!(en_rt.available_input_methods()[1].localized_name, "NewYale");
+
+        assert!(rt.set_primary_input_method("Generic-NewYale-cin"));
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // Idle digits 0..9 pass through untouched.
+        for d in b'0'..=b'9' {
+            let st = sess.handle_ov_key(&mut rt, d as u32, 0, "");
+            assert!(!st.handled && !st.beep && st.composing_text.is_empty() && st.committed_text.is_empty());
+        }
+
+        // Live auto-compose: `ngor` + `1` commits `我`.
+        for b in b"ngor" {
+            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        let ngor_open = sess.snapshot(&rt, true);
+        assert!(ngor_open.candidate_visible && ngor_open.candidates.first().map(|s| s.as_str()) == Some("我"));
+        let ngor_commit = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(ngor_commit.committed_text, "我");
 
         drop(sess);
         drop(rt);

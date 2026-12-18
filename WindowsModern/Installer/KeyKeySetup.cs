@@ -981,6 +981,7 @@ namespace KeyKeyInstaller
                     "KeyKeyUninstall.exe",
                     @"Databases\KeyKeyLexicon.klm",
                     @"DataTables\Relaxhk.cin",
+                    @"DataTables\NewYale.cin",
                     "Install-KeyKeyWin.ps1",
                     "Uninstall-KeyKeyWin.ps1",
                     "TsfHotSwapInterop.cs",
@@ -1109,6 +1110,11 @@ namespace KeyKeyInstaller
                 ApplyUserPersonalization(rhkDir, "zh-HK", "Generic-Relaxhk-cin", "", "Auto", "", out unusedRhk);
                 if (PlistStore.Load(PlistStore.PathForModule(rhkDir)).GetString("PrimaryInputMethod") != "Generic-Relaxhk-cin")
                     throw new Exception("RelaxHK personalization did not set PrimaryInputMethod=Generic-Relaxhk-cin.");
+                string nyDir = Path.Combine(isolatedDir, "user_newyale");
+                string unusedNy;
+                ApplyUserPersonalization(nyDir, "zh-HK", "Generic-NewYale-cin", "", "Auto", "", out unusedNy);
+                if (PlistStore.Load(PlistStore.PathForModule(nyDir)).GetString("PrimaryInputMethod") != "Generic-NewYale-cin")
+                    throw new Exception("NewYale personalization did not set PrimaryInputMethod=Generic-NewYale-cin.");
                 string q3Dir = Path.Combine(isolatedDir, "user_quick3");
                 string unusedQ3;
                 ApplyUserPersonalization(q3Dir, "zh-HK", "Generic-simplex-cin", "", "Auto", "", out unusedQ3);
@@ -2755,11 +2761,12 @@ namespace KeyKeyInstaller
                     "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
                     "• 智慧粵語：支援耶魯拼音（預設）、香港粵拼 (Jyutping)、劉錫祥及教院拼音，可自選空白鍵送出候選字或翻頁。\r\n" +
                     "• 鬆馳粵拼 (RelaxHK)：內建 Keith Li 個人持續修訂的粵拼 .cin，具備寬鬆拼法容錯，接受多種常見廣東話懶音變體。\r\n" +
+                    "• 新耶魯 (NewYale)：內建跨習慣單字香港粵語 .cin，融合耶魯、粵拼、劉錫祥、教院、廣東拼音及傳統香港人名／地名拼法。\r\n" +
                     "• 香港速成五代、倉頡五代（香港字形）、經典 KeyKey 速成三代、倉頡三代與五筆畫。\r\n" +
                     "• 原汁原味 .cin 自訂碼表支援：於檔案總管雙擊任何有效的 .cin 檔案即可匯入。\r\n" +
                     "• 完整保留關聯詞、反查字根、符號表與好打注音。\r\n\r\n" +
                     "開源詞庫與資料來源（詳見 THIRD_PARTY_NOTICES.md）：\r\n" +
-                    "• RelaxHK 鬆馳粵拼個人碼表（Keith Li，MIT）\r\n" +
+                    "• RelaxHK 鬆馳粵拼個人碼表（Keith Li，MIT）及新耶魯 NewYale 跨習慣粵語碼表（Keith Li，MIT 編譯／CC-BY-4.0 衍生）\r\n" +
                     "• Rime Cantonese / CanCLID 粵語詞庫（CC-BY-4.0）\r\n" +
                     "• YuetYam 粵語頻率與五筆畫資料集（CC0-1.0）\r\n" +
                     "• Jackchows 香港倉頡五代碼表（MIT）及 OpenVanilla 倉頡／速成三代與注音碼表（MIT）\r\n" +
@@ -2771,11 +2778,12 @@ namespace KeyKeyInstaller
                     "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
                     "• 智慧粤语：支持耶鲁拼音（默认）、香港粤拼 (Jyutping)、刘锡祥及教院拼音，可自选空格键送出候选字或翻页。\r\n" +
                     "• 松驰粤拼 (RelaxHK)：内置 Keith Li 个人持续修订的粤拼 .cin，具备宽松拼法容错，接受多种常见广东话懒音变体。\r\n" +
+                    "• 新耶鲁 (NewYale)：内置跨习惯单字香港粤语 .cin，融合耶鲁、粤拼、刘锡祥、教院、广东拼音及传统香港人名／地名拼法。\r\n" +
                     "• 香港速成五代、仓颉五代（香港字形）、经典 KeyKey 速成三代、仓颉三代与五笔画。\r\n" +
                     "• 原汁原味 .cin 自定义码表支持：在资源管理器双击任意有效的 .cin 文件即可导入。\r\n" +
                     "• 完整保留关联词、反查字根、符号表与好打注音。\r\n\r\n" +
                     "开源词库与数据来源（详见 THIRD_PARTY_NOTICES.md）：\r\n" +
-                    "• RelaxHK 松驰粤拼个人码表（Keith Li，MIT）\r\n" +
+                    "• RelaxHK 松驰粤拼个人码表（Keith Li，MIT）及新耶鲁 NewYale 跨习惯粤语码表（Keith Li，MIT 编译／CC-BY-4.0 衍生）\r\n" +
                     "• Rime Cantonese / CanCLID 粤语词库（CC-BY-4.0）\r\n" +
                     "• YuetYam 粤语频率与五笔画数据集（CC0-1.0）\r\n" +
                     "• Jackchows 香港仓颉五代码表（MIT）及 OpenVanilla 仓颉／速成三代与注音码表（MIT）\r\n" +
@@ -2787,11 +2795,12 @@ namespace KeyKeyInstaller
                     "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
                     "• Smart Cantonese: Yale (default), LSHK Jyutping, Sidney Lau, and EduHK with configurable Space key (send candidate or next page).\r\n" +
                     "• RelaxHK Cantonese (鬆馳粵拼): Bundled Keith Li's personal Cantonese .cin with relaxed spelling tolerance accepting common lazy-sound (懶音) variants.\r\n" +
+                    "• NewYale Cantonese (新耶魯): Bundled multi-habit Hong Kong Cantonese single-character .cin uniting Yale, Jyutping, Sidney Lau, EduHK, Guangdong, and traditional HK personal/place-name spellings.\r\n" +
                     "• Hong Kong Quick 5 & Cangjie 5, classic KeyKey Quick 3 & Cangjie 3, and 5-Stroke.\r\n" +
                     "• Authentic Generic .cin table support: double-click any valid .cin file in Explorer to import.\r\n" +
                     "• Classic Associated Phrases, Reverse Lookup, Symbol Picker, and Smart Bopomofo Phonetic.\r\n\r\n" +
                     "Open-Source Lexicon & Corpus Attributions (see THIRD_PARTY_NOTICES.md):\r\n" +
-                    "• RelaxHK Cantonese .cin (Keith Li, MIT) · Rime Cantonese / CanCLID (CC-BY-4.0) · YuetYam Cantonese & 5-Stroke (CC0-1.0)\r\n" +
+                    "• RelaxHK Cantonese .cin (Keith Li, MIT) · NewYale Cantonese .cin (Keith Li, MIT / CC-BY-4.0) · Rime Cantonese / CanCLID (CC-BY-4.0) · YuetYam Cantonese & 5-Stroke (CC0-1.0)\r\n" +
                     "• Jackchows Cangjie 5 Hong Kong (MIT) · OpenVanilla Cangjie/Quick 3 & BPMF (MIT)\r\n" +
                     "• McBopomofo (MIT) · OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0) · OpenCC (Apache-2.0)");
 
@@ -2840,11 +2849,11 @@ namespace KeyKeyInstaller
                 }
                 _lblFinishGuide.Text = T(
                     "快速上手：\n" +
-                    "• 重新啟動電腦後按 Win + Space 切換至「KeyKey」，工作列會顯示輸入模式圖示（粵／鬆／速／倉／筆／注）\n" +
+                    "• 重新啟動電腦後按 Win + Space 切換至「KeyKey」，工作列會顯示輸入模式圖示（粵／鬆／耶／速／倉／筆／注）\n" +
                     "• 單擊 Shift 切換中／英文 · 按 Shift + Space 切換全／半形 · 按 Ctrl + \\ 切換輸入法模組\n" +
                     "• 任何時候在檔案總管雙擊有效的 .cin 檔案即可匯入自訂輸入法表格",
                     "快速上手：\n" +
-                    "• 重新启动电脑后按 Win + Space 切换至“KeyKey”，任务栏会显示输入模式图标（粤／松／速／仓／笔／注）\n" +
+                    "• 重新启动电脑后按 Win + Space 切换至“KeyKey”，任务栏会显示输入模式图标（粤／松／耶／速／仓／笔／注）\n" +
                     "• 单击 Shift 切换中／英文 · 按 Shift + Space 切换全／半角 · 按 Ctrl + \\ 切换输入法模块\n" +
                     "• 任何时候在资源管理器双击有效的 .cin 文件即可导入自定义输入法码表",
                     "Quick Start:\n" +

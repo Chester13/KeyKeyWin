@@ -982,6 +982,7 @@ int main(int argc, char* argv[]) {
                 << "  <key>ModulesSuppressedFromUI</key><array>\n"
                 << "    <string>SmartCantonese</string>\n"
                 << "    <string>Generic-Relaxhk-cin</string>\n"
+                << "    <string>Generic-NewYale-cin</string>\n"
                 << "    <string>SmartMandarin</string>\n"
                 << "    <string>TraditionalMandarin</string>\n"
                 << "    <string>Generic-cj5-hk-cin</string>\n"
@@ -1516,7 +1517,7 @@ int main(int argc, char* argv[]) {
                    "Section 23: PhraseBridge GetReadingsForChar(好) reads KeyKeyLexicon.klm directly -> ㄏㄠˇ");
         }
         auto ims = cRt.availableInputMethods();
-        Expect(ims.size() >= 9, "Section 23: At least 9 built-in HK/Traditional Chinese input methods registered");
+        Expect(ims.size() >= 10, "Section 23: At least 10 built-in HK/Traditional Chinese input methods registered");
 
         auto hasIm = [&](const std::string& id) {
             for (const auto& m : ims) {
@@ -1524,9 +1525,9 @@ int main(int argc, char* argv[]) {
             }
             return false;
         };
-        Expect(hasIm("SmartCantonese") && hasIm("Generic-Relaxhk-cin") && hasIm("Generic-cj5-hk-cin") &&
-               hasIm("Generic-simplex5-hk-cin") && hasIm("Generic-stroke5-cin"),
-               "Section 23: SmartCantonese, RelaxHK, Cangjie5 HK, Quick5 HK, and 5-Stroke are all present");
+        Expect(hasIm("SmartCantonese") && hasIm("Generic-Relaxhk-cin") && hasIm("Generic-NewYale-cin") &&
+               hasIm("Generic-cj5-hk-cin") && hasIm("Generic-simplex5-hk-cin") && hasIm("Generic-stroke5-cin"),
+               "Section 23: SmartCantonese, RelaxHK, NewYale, Cangjie5 HK, Quick5 HK, and 5-Stroke are all present");
 
         // 23a. SmartCantonese default Yale: continuous sentence, low-register -h, fuzzy, abbreviations, HK slang
         Expect(cRt.setPrimaryInputMethod("SmartCantonese"), "Section 23a: Switch to SmartCantonese");
@@ -2125,6 +2126,76 @@ int main(int argc, char* argv[]) {
             for (char ch : std::string("sung")) sungMru = cs->handleOVKey(static_cast<uint32_t>(ch), 0);
             Expect(sungMru.candidateVisible && !sungMru.candidates.empty() && sungMru.candidates[0] == L"\u9B06",
                    "Section 23c-relaxhk: Dynamic MRU promotes 鬆 to #1 for sung");
+            cs->clearComposition();
+            cRt.setReverseLookup("");
+        }
+
+        // 23c-newyale. Bundled multi-habit Hong Kong Cantonese table (新耶魯, Generic-NewYale-cin):
+        //              trilingual localized names, reverse lookup, live auto-compose, Page-1 colloquial/morpheme/HK-variant rankings.
+        {
+            std::wstring nyHk, nyCn, nyEn;
+            for (const auto& m : cRt.availableInputMethods()) {
+                if (m.identifier == "Generic-NewYale-cin") nyHk = m.localizedName;
+            }
+            {
+                KeyKeyEngineRuntime cnNyRt(dataDir, cantoUser.wstring(), "zh_CN", false);
+                for (const auto& m : cnNyRt.availableInputMethods()) {
+                    if (m.identifier == "Generic-NewYale-cin") nyCn = m.localizedName;
+                }
+                KeyKeyEngineRuntime enNyRt(dataDir, cantoUser.wstring(), "en", false);
+                for (const auto& m : enNyRt.availableInputMethods()) {
+                    if (m.identifier == "Generic-NewYale-cin") nyEn = m.localizedName;
+                }
+            }
+            Expect(nyHk == L"\u65B0\u8036\u9B6F" &&
+                   nyCn == L"\u65B0\u8036\u9C81" &&
+                   nyEn == L"NewYale",
+                   "Section 23c-newyale: Localized names resolve cleanly (新耶魯 / 新耶鲁 / NewYale)");
+
+            Expect(cRt.setReverseLookup("ReverseLookup-Generic-NewYale-cin"),
+                   "Section 23c-newyale: Enable ReverseLookup-Generic-NewYale-cin");
+            Expect(cRt.setPrimaryInputMethod("Generic-NewYale-cin"),
+                   "Section 23c-newyale: Switch to Generic-NewYale-cin");
+
+            auto page1Contains = [&](const std::string& keys, const std::wstring& target) -> bool {
+                cs->clearComposition();
+                KeyKeyStepResult r;
+                for (char ch : keys) r = cs->handleOVKey(static_cast<uint32_t>(ch), 0);
+                if (!r.candidateVisible) return false;
+                for (const auto& c : r.candidates) {
+                    if (c == target) return true;
+                }
+                return false;
+            };
+            auto page1First = [&](const std::string& keys) -> std::wstring {
+                cs->clearComposition();
+                KeyKeyStepResult r;
+                for (char ch : keys) r = cs->handleOVKey(static_cast<uint32_t>(ch), 0);
+                return (r.candidateVisible && !r.candidates.empty()) ? r.candidates[0] : L"";
+            };
+            Expect(page1Contains("caang", L"\u6490") && page1Contains("chaang", L"\u6490"),
+                   "Section 23c-newyale: caang and chaang surface 撐 on Page 1");
+            Expect(page1Contains("moh", L"\u9EBC"),
+                   "Section 23c-newyale: moh surfaces 麼 on Page 1");
+            Expect(page1First("cong") == L"\u5E8A",
+                   "Section 23c-newyale: cong surfaces 床 at #1");
+            Expect(page1Contains("kwan", L"\u95DC") && page1Contains("kwan", L"\u7FA4"),
+                   "Section 23c-newyale: kwan surfaces 關 and 群 on Page 1");
+            Expect(page1First("ngor") == L"\u6211",
+                   "Section 23c-newyale: ngor surfaces 我 at #1");
+            KeyKeyStepResult pickNgor = cs->handleOVKey('1', 0);
+            Expect(pickNgor.committedText == L"\u6211",
+                   "Section 23c-newyale: ngor + 1 commits 我");
+            cs->clearComposition();
+
+            // Verify cross-IM reverse lookup tooltip from SmartCantonese into NewYale (`我` -> `ngo` / `ngor`)
+            Expect(cRt.setPrimaryInputMethod("SmartCantonese"),
+                   "Section 23c-newyale: Switch to SmartCantonese for cross-IM ReverseLookup-Generic-NewYale-cin check");
+            for (char ch : std::string("ngo")) cs->handleOVKey(static_cast<uint32_t>(ch), 0);
+            KeyKeyStepResult revCommit = cs->handleOVKey(OVKeyCode::Return, 0);
+            Expect(revCommit.committedText == L"\u6211" &&
+                   revCommit.toolTipText.find(L"ngo") != std::wstring::npos,
+                   "Section 23c-newyale: Cross-IM ReverseLookup-Generic-NewYale-cin emits non-empty NewYale reading tooltip");
             cs->clearComposition();
             cRt.setReverseLookup("");
         }

@@ -4065,20 +4065,23 @@ namespace KeyKeyPreferences
             {
                 Text = T(
                     "內建智慧粵語（耶魯、粵拼、劉錫祥、教院）、鬆馳粵拼 (RelaxHK，Keith Li 個人修訂的粵拼 .cin，具備寬鬆廣東話懶音拼法容錯)、\n" +
-                    "倉頡五代（香港）、速成五代（香港）、倉頡三代、速成三代、五筆畫與注音，並支援匯入自訂 .cin 表格、常用字置頂與繁簡轉換。\n\n" +
+                    "新耶魯 (NewYale，跨習慣單字香港粵語 .cin)、倉頡五代（香港）、速成五代（香港）、倉頡三代、速成三代、五筆畫與注音，並支援匯入自訂 .cin 表格、常用字置頂與繁簡轉換。\n\n" +
                     "開放原始碼詞庫致謝（MIT License，詳見 THIRD_PARTY_NOTICES.md）：\n" +
-                    "• RelaxHK 鬆馳粵拼 (Keith Li, MIT)  • OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
-                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
+                    "• RelaxHK 鬆馳粵拼 (Keith Li, MIT)  • NewYale 新耶魯 (Keith Li, MIT / CC-BY-4.0)  • OpenVanilla (MIT)\n" +
+                    "• Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)  • Jackchows Cangjie5 HK (MIT)\n" +
+                    "• McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
                     "内置智慧粤语（耶鲁、粤拼、刘锡祥、教院）、松驰粤拼 (RelaxHK，Keith Li 个人修订的粤拼 .cin，具备宽松广东话懒音拼法容错)、\n" +
-                    "仓颉五代（香港）、速成五代（香港）、仓颉三代、速成三代、五笔画与注音，并支持导入自定义 .cin 码表、常用字置顶与繁简转换。\n\n" +
+                    "新耶鲁 (NewYale，跨习惯单字香港粤语 .cin)、仓颉五代（香港）、速成五代（香港）、仓颉三代、速成三代、五笔画与注音，并支持导入自定义 .cin 码表、常用字置顶与繁简转换。\n\n" +
                     "开源词库致谢（MIT License，详见 THIRD_PARTY_NOTICES.md）：\n" +
-                    "• RelaxHK 松驰粤拼 (Keith Li, MIT)  • OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
-                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
+                    "• RelaxHK 松驰粤拼 (Keith Li, MIT)  • NewYale 新耶鲁 (Keith Li, MIT / CC-BY-4.0)  • OpenVanilla (MIT)\n" +
+                    "• Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)  • Jackchows Cangjie5 HK (MIT)\n" +
+                    "• McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)",
                     "Includes Smart Cantonese (Yale, Jyutping, Sidney Lau, EduHK), RelaxHK Cantonese (Keith Li's personal Cantonese .cin\n" +
-                    "with relaxed Cantonese lazy-sound spelling tolerance), Cangjie 5 (HK), Quick 5 (HK), Cangjie 3, Quick 3, 5-Stroke, and Phonetic.\n\n" +
+                    "with relaxed lazy-sound tolerance), NewYale Cantonese (multi-habit HK Cantonese .cin), Cangjie 5 (HK), Quick 5 (HK), Cangjie 3, Quick 3, 5-Stroke, and Phonetic.\n\n" +
                     "Open-Source Lexicon Attributions (MIT License, see THIRD_PARTY_NOTICES.md):\n" +
-                    "• RelaxHK .cin (Keith Li, MIT)  • OpenVanilla (MIT)  • Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)\n" +
-                    "• Jackchows Cangjie5 HK (MIT)  • McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)"),
+                    "• RelaxHK .cin (Keith Li, MIT)  • NewYale .cin (Keith Li, MIT / CC-BY-4.0)  • OpenVanilla (MIT)\n" +
+                    "• Rime Cantonese / CanCLID (CC-BY-4.0)  • YuetYam (CC0-1.0)  • Jackchows Cangjie5 HK (MIT)\n" +
+                    "• McBopomofo (MIT)  • OpenFormosa / ChiaKey-Lexicon (CC0-1.0 / CC-BY-4.0)  • OpenCC (Apache-2.0)"),
                 AutoSize = true,
                 UseMnemonic = false,
                 Dock = DockStyle.Fill,
@@ -4679,6 +4682,7 @@ namespace KeyKeyPreferences
 
             add("SmartCantonese", T("智慧粵語（耶魯／粵拼）", "智慧粤语（耶鲁／粤拼）", "Smart Cantonese (Yale/Jyutping)"));
             add("Generic-Relaxhk-cin", T("鬆馳粵拼 (RelaxHK)", "松驰粤拼 (RelaxHK)", "RelaxHK Cantonese (鬆馳粵拼)"));
+            add("Generic-NewYale-cin", T("新耶魯 (NewYale)", "新耶鲁 (NewYale)", "NewYale Cantonese (新耶魯)"));
             add("Generic-simplex5-hk-cin", T("速成五代（香港）", "速成五代（香港）", "Quick 5 (HK)"));
             add("Generic-cj5-hk-cin", T("倉頡五代（香港）", "仓颉五代（香港）", "Cangjie 5 (HK)"));
             add("Generic-simplex-cin", T("速成三代", "速成三代", "Quick 3"));
@@ -4804,6 +4808,7 @@ namespace KeyKeyPreferences
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Yale", T("反查粵語耶魯拼音 (Yale)", "反查粤语耶鲁拼音 (Yale)", "Reverse Lookup: Cantonese Yale")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Cantonese-Jyutping", T("反查粵語粵拼 (Jyutping)", "反查粤语粤拼 (Jyutping)", "Reverse Lookup: Cantonese Jyutping")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-Relaxhk-cin", T("反查鬆馳粵拼 (RelaxHK)", "反查松驰粤拼 (RelaxHK)", "Reverse Lookup: RelaxHK Cantonese")));
+            _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-NewYale-cin", T("反查新耶魯 (NewYale)", "反查新耶鲁 (NewYale)", "Reverse Lookup: NewYale Cantonese")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-cj5-hk-cin", T("反查倉頡五代（香港）", "反查仓颉五代（香港）", "Reverse Lookup: Cangjie 5 (HK)")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-cj-cin", T("反查倉頡三代", "反查仓颉三代", "Reverse Lookup: Cangjie 3")));
             _cmbReverseLookup.Items.Add(new KeyValuePair<string, string>("ReverseLookup-Generic-stroke5-cin", T("反查五筆畫", "反查五笔画", "Reverse Lookup: 5-Stroke")));
@@ -4960,6 +4965,13 @@ namespace KeyKeyPreferences
                             "Keith Li 个人修订粤拼 .cin 码表，提供宽松拼法容错，接受多种常见广东话懒音变体。",
                             "Keith Li's personal Cantonese .cin table with relaxed spelling tolerance accepting common lazy-sound (懶音) variants.");
                     }
+                    else if (string.Equals(selected.Id, "Generic-NewYale-cin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _lblGenericSubtitle.Text = T(
+                            "跨習慣單字香港粵語 .cin 碼表，融合耶魯、粵拼、劉錫祥、教院、廣東拼音及傳統香港人名／地名拼法並具懶音容錯。",
+                            "跨习惯单字香港粤语 .cin 码表，融合耶鲁、粤拼、刘锡祥、教院、广东拼音及传统香港人名／地名拼法并具懒音容错。",
+                            "Multi-habit Hong Kong Cantonese single-character .cin table uniting Yale, Jyutping, Sidney Lau, EduHK, Guangdong, and traditional HK personal/place-name spellings with lazy-sound tolerance.");
+                    }
                     else
                     {
                         _lblGenericSubtitle.Text = T(
@@ -4986,6 +4998,7 @@ namespace KeyKeyPreferences
                 bool defaultAuto = (!isBuiltIn)
                     ? ((info != null && info.AutoCompose.HasValue) ? info.AutoCompose.Value : false)
                     : (string.Equals(selected.Id, "Generic-Relaxhk-cin", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(selected.Id, "Generic-NewYale-cin", StringComparison.OrdinalIgnoreCase) ||
                        string.Equals(selected.Id, "Generic-stroke5-cin", StringComparison.OrdinalIgnoreCase));
                 bool autoComp = doc.GetBool("ComposeWhileTyping", defaultAuto);
                 bool clearErr = doc.GetBool("ClearReadingBufferAtCompositionError", false);
@@ -5624,6 +5637,7 @@ namespace KeyKeyPreferences
             {
                 "SmartCantonese",
                 "Generic-Relaxhk-cin",
+                "Generic-NewYale-cin",
                 "SmartMandarin",
                 "TraditionalMandarin",
                 "Generic-cj5-hk-cin",
@@ -6688,18 +6702,19 @@ namespace KeyKeyPreferences
                 if (_toolbarIconIds[i] != expectedIconIds[i]) return false;
             }
 
-            // 2. Verify HK-first Module Management order (including RelaxHK, Quick 3 & Cangjie 3) & exact whole-row height
+            // 2. Verify HK-first Module Management order (including RelaxHK, NewYale, Quick 3 & Cangjie 3) & exact whole-row height
             int modItemH = Math.Max(1, _chkModules.ItemHeight);
             if (_chkModules.IntegralHeight ||
                 _chkModules.Height < modItemH * 5 ||
-                _moduleListIds.Count < 7 ||
+                _moduleListIds.Count < 8 ||
                 _moduleListIds[0] != "SmartCantonese" ||
                 _moduleListIds[1] != "Generic-Relaxhk-cin" ||
-                _moduleListIds[2] != "Generic-simplex5-hk-cin" ||
-                _moduleListIds[3] != "Generic-cj5-hk-cin" ||
-                _moduleListIds[4] != "Generic-simplex-cin" ||
-                _moduleListIds[5] != "Generic-cj-cin" ||
-                _moduleListIds[6] != "Generic-stroke5-cin")
+                _moduleListIds[2] != "Generic-NewYale-cin" ||
+                _moduleListIds[3] != "Generic-simplex5-hk-cin" ||
+                _moduleListIds[4] != "Generic-cj5-hk-cin" ||
+                _moduleListIds[5] != "Generic-simplex-cin" ||
+                _moduleListIds[6] != "Generic-cj-cin" ||
+                _moduleListIds[7] != "Generic-stroke5-cin")
             {
                 return false;
             }
@@ -6710,11 +6725,20 @@ namespace KeyKeyPreferences
                 _chkCantoNumericTones.Checked || !_chkShowFloatingBar.Checked ||
                 SelectedComboKey(_cmbCantoSpaceMode, "") != "SendCandidate") return false;
 
-            // 3b. Verify bundled Keith Li RelaxHK remark and live auto-compose default in Generic tab
+            // 3b. Verify bundled Keith Li RelaxHK & NewYale remarks and live auto-compose defaults in Generic tab
             SelectPage(_tabGeneric);
             if (!SelectGenericModuleForTest("Generic-Relaxhk-cin") ||
                 _lblGenericSubtitle == null ||
                 _lblGenericSubtitle.Text.IndexOf("Keith Li", StringComparison.Ordinal) < 0 ||
+                !_chkGenAutoCompose.Checked)
+            {
+                return false;
+            }
+            if (!SelectGenericModuleForTest("Generic-NewYale-cin") ||
+                _lblGenericSubtitle == null ||
+                (_lblGenericSubtitle.Text.IndexOf("Yale", StringComparison.OrdinalIgnoreCase) < 0 &&
+                 _lblGenericSubtitle.Text.IndexOf("耶魯", StringComparison.Ordinal) < 0 &&
+                 _lblGenericSubtitle.Text.IndexOf("耶鲁", StringComparison.Ordinal) < 0) ||
                 !_chkGenAutoCompose.Checked)
             {
                 return false;

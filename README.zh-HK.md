@@ -63,7 +63,7 @@
 
 如果你曾經非常喜歡經典 KeyKey 爽快直接的打字節奏、輕巧浮動語言列與零臃腫介面，又希望在現代 Windows 11 擁有一套以粵語為先、同時齊備速成、倉頡、五筆畫、注音與自訂 `.cin` 的完整繁體中文輸入法，**KeyKeyWin** 正是為你而設。
 
-- **貼近香港日常口語的智慧粵語與鬆馳粵拼：** 支援連續多字詞整句輸入，內建**耶魯粵語（Yale，預設）**、**香港粵拼（LSHK Jyutping）**、**劉錫祥（Sidney Lau）**及**教院拼音（EduHK）**，並隨附作者 Keith Li 個人持續修訂的粵拼碼表**鬆馳粵拼（RelaxHK）**（提供寬鬆拼法容錯，接受多種常見廣東話懶音變體）。智慧粵語內的香港**懶音容錯**（`n/l`、`ng/∅`、`m/ng`、`gw/g`、`-n/-ng`、`-t/-k`）與 2 至 4 字**首字母簡拼**（`mgs → 唔該晒`、`gdw → 廣東話`）預設停用，隨時可於偏好設定重新勾選啟用；另支援可自訂空白鍵送出候選字（預設）或翻頁與自動常用詞頻學習。
+- **貼近香港日常口語的智慧粵語、鬆馳粵拼與新耶魯：** 支援連續多字詞整句輸入，內建**耶魯粵語（Yale，預設）**、**香港粵拼（LSHK Jyutping）**、**劉錫祥（Sidney Lau）**及**教院拼音（EduHK）**，並隨附作者 Keith Li 個人持續修訂的粵拼碼表**鬆馳粵拼（RelaxHK）**（提供寬鬆拼法容錯，接受多種常見廣東話懶音變體）以及跨習慣單字碼表**新耶魯（NewYale）**（融合耶魯、粵拼、劉錫祥、教院、廣東拼音及傳統香港人名／地名拼法）。智慧粵語內的香港**懶音容錯**（`n/l`、`ng/∅`、`m/ng`、`gw/g`、`-n/-ng`、`-t/-k`）與 2 至 4 字**首字母簡拼**（`mgs → 唔該晒`、`gdw → 廣東話`）預設停用，隨時可於偏好設定重新勾選啟用；另支援可自訂空白鍵送出候選字（預設）或翻頁與自動常用詞頻學習。
 - **齊備所有香港與經典 KeyKey 輸入法：** 隨時一鍵切換**速成五代（香港）**、**倉頡五代（香港）**、經典 **速成三代**、**倉頡三代**、**五筆畫**、**好打注音**與**傳統注音**，完整保留香港繁體標準字形（`裏`、`着`、`羣`、`啓`、`峯`、`污`、`衞`、`綫`、`邨`、`滙`、`恒`、`麪`、`菓`、`鈎`）及香港增補字符集第二平面字元（如 `𨋢`），絕不出現私用區（PUA）亂碼豆腐方格。
 - **雙擊即匯入自訂 `.cin` 碼表：** 手上有慣用的 `.cin` 表格（例如 `HK.cin`、粵語形碼或個人速記碼表）？只需於檔案總管直接雙擊檔案（自動支援 UTF-8、UTF-16 及 Big5/CP950），即可立即啟用並自動依最近使用頻率排序候選字。
 - **全面原生支援 Windows 11，100% 離線輸入法引擎：** 支援每螢幕獨立 DPI 高清繪製，提供 *Windows 11 自動深淺色（Fluent）* 與懷舊 *經典 KeyKey 紫黑主題*，在 Chrome、Edge、新版記事本、Windows Terminal、WinUI 3、Office、開始功能表以至全螢幕遊戲同樣流暢，**打字全程零聯網、零遙測追蹤、無廣告、無需另裝任何執行階段元件**。
@@ -156,12 +156,13 @@
 
 ## 內建輸入法與常用快捷鍵
 
-### 9 種內建輸入法 + 無限擴充自訂 `.cin` 碼表
+### 10 種內建輸入法 + 無限擴充自訂 `.cin` 碼表
 
 | 輸入法 | 狀態徽章 | 特色與核心能力 |
 | :--- | :---: | :--- |
 | **智慧粵語（`SmartCantonese`）** | `粵` | 連續多音節 Viterbi 引擎，支援**耶魯粵語**（預設，原生支援低調 `-h` 如 `yaht → 日`、`mh → 唔`、`haih → 係`，以及字母標調 `v/x/q` 與可選數字聲調 `1–6`）、**香港粵拼（LSHK Jyutping）**、**劉錫祥**及**教院拼音**；可選懶音容錯與 2–4 字首字母簡拼（`mgs → 唔該晒`、`gdw → 廣東話`，預設停用，可於偏好設定啟用）、每鍵即時 `1–9, 0` 選字、由左至右漸進選詞，以及耶魯／粵拼反查。 |
 | **鬆馳粵拼（`RelaxHK`）** | `鬆` | 作者 Keith Li 個人持續修訂的粵拼 `.cin` 碼表（`DataTables/Relaxhk.cin`，共 11,671 筆字根對照），提供寬鬆拼法容錯並接受多種常見廣東話懶音變體，支援即時選字、空白鍵翻頁與常用字置頂（MRU）。 |
+| **新耶魯（`NewYale`）** | `耶` | 內建跨習慣香港粵語單字 `.cin` 碼表（`DataTables/NewYale.cin`，共 162,493 筆對照／27,050 字），融合耶魯、粵拼、劉錫祥、教院、廣東拼音及傳統香港人名／地名拼法並具單步懶音容錯，支援即時選字、空白鍵翻頁與動態常用字學習。 |
 | **速成五代（香港）** | `速` | 正宗香港五代速成，預設開啟常用字置頂動態排序，完整覆蓋香港標準字形與 HKSCS 字元。 |
 | **倉頡五代（香港）** | `倉` | 香港倉頡五代碼表，保留香港標準寫法（`裏`、`着`、`羣`、`啓`、`邨`、`滙`、`恒`、`麪`），並支援 `<首碼>*<尾碼>` 配對萬用字元優先排序。 |
 | **速成三代** | `速` | 經典 KeyKey 速成三代，經精選字表 NFC 正規化去重，徹底清除 PUA 亂碼豆腐字，並具備獨立的 `3代` 偏好設定。 |
@@ -200,9 +201,9 @@
 | **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static`，**免裝 VC++ 執行階段**） |
 | **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（約 `14 MiB` 安裝包） |
 | **個人詞庫同步** | 跨處理程序 `BaseIMEServer.exe` RPC（於 AppContainer / UIPI 失效） | 直接連結 Windows 11 內建 **`winsqlite3.dll`（WAL 模式）**，以 `data_version` 版本號實現跨程式無鎖即時同步 |
-| **粵語與香港支援** | 僅支援簡單 `.cin` 查表或偏重台灣注音 | **連續智慧粵語 Viterbi 引擎**（耶魯／粵拼／劉錫祥／教院）+ Keith Li **鬆馳粵拼（RelaxHK）** + 精修香港 **速成／倉頡 `5代` 與 `3代`** + HKSCS 第二平面 |
+| **粵語與香港支援** | 僅支援簡單 `.cin` 查表或偏重台灣注音 | **連續智慧粵語 Viterbi 引擎**（耶魯／粵拼／劉錫祥／教院）+ Keith Li **鬆馳粵拼（RelaxHK）** + 跨習慣 **新耶魯（NewYale）** + 精修香港 **速成／倉頡 `5代` 與 `3代`** + HKSCS 第二平面 |
 | **Windows 11 原生體驗** | 舊式 IMM32 `.ime` 與 `.NET 2.0` 視窗 | 原生處理程序內 `x64` + `x86` **TSF（`IMMERSIVESUPPORT`）**、每螢幕 DPI **Direct2D/DirectWrite** 與全螢幕 UILess 支援 |
-| **授權與詞庫來源** | 難以稽核的舊式二進位資料庫或混合 Copyleft／非商用語料 | **MIT 開源授權**；**19 個經 SHA-256 校驗的純文字寬鬆授權資料集** + Keith Li MIT `DataTables/Relaxhk.cin`（`MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0`；零 `BSD-3-Clause`、零 `GPL`/`LGPL`/`NC`） |
+| **授權與詞庫來源** | 難以稽核的舊式二進位資料庫或混合 Copyleft／非商用語料 | **MIT 開源授權**；**19 個經 SHA-256 校驗的純文字寬鬆授權資料集** + Keith Li `DataTables/Relaxhk.cin`（`MIT`）與 `DataTables/NewYale.cin`（`MIT`／`CC-BY-4.0`）（零 `BSD-3-Clause`、零 `GPL`/`LGPL`/`NC`） |
 | **版本更新與升級** | 2009 年起停止維護；需手動移除再重裝 | **使用者主動觸發的 SHA-256 校驗內建更新器** + 一鍵覆蓋升級，100% 保留 `%APPDATA%\KeyKey` 個人資料（安裝／升級後重新啟動 Windows） |
 
 <details>
@@ -261,6 +262,7 @@
 | `chiakich/ChiaKey-Lexicon`（OpenFormosa CV25） | 1 | `CC0-1.0` | 繁體中文雙詞（Bigram）語言模型資料 |
 | `BYVoid/OpenCC` | 3 | `Apache-2.0` | 繁體轉簡體字元與詞彙轉換表 |
 | Keith Li（`DataTables/Relaxhk.cin`） | 1 | `MIT` | 隨附個人鬆馳粵拼（RelaxHK）`.cin` 碼表，具寬鬆廣東話懶音拼法容錯 |
+| Keith Li（`DataTables/NewYale.cin`） | 1 | `MIT` / `CC-BY-4.0` | 隨附新耶魯（NewYale）跨習慣香港粵語 `.cin` 碼表（衍生自 YuetYam `CC0-1.0` 與 Rime Cantonese `CC-BY-4.0`） |
 
 ### 淨室架構保證與經實證校驗的授權防火牆
 - **100% 淨室 MIT 原始碼（非 Fork）：** `EngineRust/`、`WindowsModern/`、`Packaging/`、`Tools/` 與 `Tests/` 內全部原始碼皆由零編寫並採用 **MIT 授權條款**（[`LICENSE.txt`](LICENSE.txt)）；**零外部 Cargo 套件依賴**、**零第三方執行期 DLL**（僅連結 Windows 系統原生函式庫與靜態 MSVC CRT），且**完全不含任何舊式 `BSD-3-Clause` 原始碼或二進位資料庫（`KeyKeySource.db`）**。
@@ -306,7 +308,7 @@ powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps
 
 ```text
 KeyKeyWin/
-├── DataTables/        # 隨附 Relaxhk.cin（Keith Li 個人鬆馳粵拼，MIT）
+├── DataTables/        # 隨附 Relaxhk.cin（Keith Li 個人鬆馳粵拼，MIT）與 NewYale.cin（新耶魯，MIT / CC-BY-4.0）
 ├── EngineRust/        # 純 Rust 輸入法核心（零外部套件）與 KeyKeyDbCooker 詞庫建置器
 ├── WindowsModern/
 │   ├── Core/          # C++17 靜態封裝與 PhraseBridge 輔助 DLL

@@ -250,7 +250,10 @@ impl CinTable {
         has_len_ge_3: bool,
     ) -> bool {
         let lower = module_id.to_ascii_lowercase();
-        if lower == "generic-relaxhk-cin" || lower == "generic-stroke5-cin" {
+        if lower == "generic-relaxhk-cin"
+            || lower == "generic-newyale-cin"
+            || lower == "generic-stroke5-cin"
+        {
             return false;
         }
         let names = [module_id, ename, cname, tcname, scname];

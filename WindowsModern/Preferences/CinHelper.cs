@@ -68,7 +68,7 @@ namespace KeyKeyPreferences
         {
             string id = moduleId ?? string.Empty;
             string lower = id.ToLowerInvariant();
-            if (lower == "generic-relaxhk-cin" || lower == "generic-stroke5-cin")
+            if (lower == "generic-relaxhk-cin" || lower == "generic-newyale-cin" || lower == "generic-stroke5-cin")
             {
                 return false;
             }
@@ -616,6 +616,14 @@ namespace KeyKeyPreferences
                 },
                 new CinTableInfo
                 {
+                    ModuleId = "Generic-NewYale-cin",
+                    TCName = "新耶魯",
+                    SCName = "新耶鲁",
+                    EName = "NewYale Cantonese (新耶魯)",
+                    IsBuiltIn = true
+                },
+                new CinTableInfo
+                {
                     ModuleId = "Generic-simplex5-hk-cin",
                     TCName = "速成五代（香港）",
                     SCName = "速成五代（香港）",
@@ -703,6 +711,17 @@ namespace KeyKeyPreferences
             if (lower == "generic-relaxhk-cin")
             {
                 defMaxLen = "20";
+                defCommitAtMax = false;
+                defDynamicFreq = true;
+                defClearOnError = false;
+                defAutoCompose = true;
+                defSpaceFirst = false;
+                defMatchOne = "?";
+                defMatchMore = "*";
+            }
+            else if (lower == "generic-newyale-cin")
+            {
+                defMaxLen = "12";
                 defCommitAtMax = false;
                 defDynamicFreq = true;
                 defClearOnError = false;
@@ -1062,6 +1081,7 @@ namespace KeyKeyPreferences
             {
                 "SmartCantonese",
                 "Generic-Relaxhk-cin",
+                "Generic-NewYale-cin",
                 "Generic-simplex5-hk-cin",
                 "Generic-cj5-hk-cin",
                 "Generic-simplex-cin",

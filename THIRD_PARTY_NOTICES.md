@@ -2,7 +2,7 @@
 
 KeyKeyWin is distributed under the **MIT License** (see `LICENSE.txt`).
 
-KeyKeyWin enforces a strict permissive-only license firewall for all source code, bundled `.cin` tables, and cooked linguistic lexicons (`KeyKey.db` and `KeyKeyLexicon.klm`). Every upstream corpus artifact is a plain-text dataset pinned by exact Git commit SHA and verified by SHA-256 digest in `Tools/BuildDatabase.py` (19 pinned upstream artifacts across 7 permissive upstream sources plus Keith Li's bundled `DataTables/Relaxhk.cin` under MIT; zero `BSD-3-Clause` code or binary blobs).
+KeyKeyWin enforces a strict permissive-only license firewall for all source code, bundled `.cin` tables, and cooked linguistic lexicons (`KeyKey.db` and `KeyKeyLexicon.klm`). Every upstream corpus artifact is a plain-text dataset pinned by exact Git commit SHA and verified by SHA-256 digest in `Tools/BuildDatabase.py` (19 pinned upstream artifacts across 7 permissive upstream sources plus Keith Li's bundled `DataTables/Relaxhk.cin` under MIT and `DataTables/NewYale.cin` under MIT compilation / CC-BY-4.0 Adapted Material; zero `BSD-3-Clause` code or binary blobs).
 
 ---
 
@@ -223,12 +223,21 @@ END OF TERMS AND CONDITIONS
 
 ---
 
-## 8. Bundled RelaxHK Cantonese Table (`DataTables/Relaxhk.cin`, `MIT`)
+## 8. Bundled Cantonese `.cin` Tables (`DataTables/Relaxhk.cin`, `DataTables/NewYale.cin`)
+
+### 8a. RelaxHK Cantonese Table (`DataTables/Relaxhk.cin`, `MIT`)
 
 - **Author:** Keith Li (`https://keithli.com`, `https://www.linkedin.com/in/keithlihk/`)
 - **File Bundled:** `DataTables/Relaxhk.cin` (SHA-256: `a71a0b5b20e058a3ac337848d49c834e3e6e821e653fb6638ea7aad926c03530`, 11,671 `%chardef` definitions)
 - **Origin & Description:** Keith Li's personal Cantonese `.cin` table (`鬆馳粵拼 / RelaxHK`), modified and maintained by him with relaxed spelling tolerance accepting common Cantonese lazy-sound (`懶音`) variants.
 - **License:** MIT License (distributed under KeyKeyWin's `LICENSE.txt`).
+
+### 8b. NewYale Multi-Habit Cantonese Table (`DataTables/NewYale.cin`, `MIT` Compilation / `CC-BY-4.0` Adapted Material)
+
+- **Author:** Keith Li (`https://keithli.com`, `https://www.linkedin.com/in/keithlihk/`)
+- **File Bundled:** `DataTables/NewYale.cin` (SHA-256: `23759881b5d9ea72e172add8b34cc9a44a6b4af28c6cf0534c8d843deb753a6d`, `2,288` keys, `27,050` unique characters, `162,493` `%chardef` definitions)
+- **Origin & Description:** Clean-room, deterministic multi-habit Hong Kong Cantonese single-character `.cin` table (`新耶魯 / NewYale`) uniting Cantonese Yale (including low-register `-h`), LSHK Jyutping, Sidney Lau, EduHK/ILE, Guangdong/Pinyin-influenced spellings, and traditional Hong Kong personal/place-name habits with 1-hop spoken lazy-sound (`懶音`) expansion.
+- **License & Upstream Attribution:** Clean-room phonological rules and compilation are MIT-licensed; because `DataTables/NewYale.cin` incorporates `rime/rime-cantonese` readings (`jyut6ping3.chars.dict.yaml` @ `259f0e48bba840c3a2e0d117539e96937f3d89bc`, `CC-BY-4.0`, CanCLID & Rime Cantonese contributors, no endorsement implied — see Section 2) alongside `yuetyam/jyutping` (`jyutping.txt` @ `d9bcc17fa49ae3398b68cae81e2188d568f7c614`, `CC0-1.0` — see Section 3), downstream redistribution of `DataTables/NewYale.cin` remains subject to the `CC-BY-4.0` attribution terms (`https://creativecommons.org/licenses/by/4.0/`), which are also embedded directly inside the `#` header of `DataTables/NewYale.cin`.
 
 ---
 

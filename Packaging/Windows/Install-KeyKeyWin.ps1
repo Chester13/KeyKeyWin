@@ -326,6 +326,7 @@ $required = @(
     "KeyKeyUIHost.exe",
     "Databases\KeyKeyLexicon.klm",
     "DataTables\Relaxhk.cin",
+    "DataTables\NewYale.cin",
     "Uninstall-KeyKeyWin.ps1",
     "LICENSE.txt",
     "THIRD_PARTY_NOTICES.md"
@@ -401,6 +402,7 @@ if (Test-Path (Join-Path $sourceDir "Databases\KeyKey.db")) {
 }
 Copy-Item (Join-Path $sourceDir "Databases\KeyKeyLexicon.klm") -Destination (Join-Path $runtimeDir "Databases\KeyKeyLexicon.klm") -Force
 Copy-Item (Join-Path $sourceDir "DataTables\Relaxhk.cin") -Destination (Join-Path $runtimeDir "DataTables\Relaxhk.cin") -Force
+Copy-Item (Join-Path $sourceDir "DataTables\NewYale.cin") -Destination (Join-Path $runtimeDir "DataTables\NewYale.cin") -Force
 Copy-Item (Join-Path $sourceDir "LICENSE.txt") -Destination $runtimeDir -Force
 Copy-Item (Join-Path $sourceDir "THIRD_PARTY_NOTICES.md") -Destination $runtimeDir -Force
 # Pre-stage top-level uninstaller and legal notices before switching COM registration

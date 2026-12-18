@@ -386,6 +386,7 @@ namespace KeyKeyPreferences
                         if (!form.TestAuthorCreditLinksForTest())
                             throw new Exception("About tab Keith Li author credit LinkLabel check failed.");
                         if (!form.SelectGenericModuleForTest("Generic-Relaxhk-cin") ||
+                            !form.SelectGenericModuleForTest("Generic-NewYale-cin") ||
                             !form.SelectGenericModuleForTest("Generic-cj5-hk-cin") ||
                             !form.SelectGenericModuleForTest("Generic-simplex5-hk-cin") ||
                             !form.SelectGenericModuleForTest("Generic-cj-cin") ||
@@ -562,6 +563,7 @@ namespace KeyKeyPreferences
                 {
                     if (!customForm.SetModuleEnabledForTest("SmartCantonese", false) ||
                         !customForm.SetModuleEnabledForTest("Generic-Relaxhk-cin", false) ||
+                        !customForm.SetModuleEnabledForTest("Generic-NewYale-cin", false) ||
                         !customForm.SetModuleEnabledForTest("SmartMandarin", false) ||
                         !customForm.SetModuleEnabledForTest("TraditionalMandarin", false) ||
                         !customForm.SetModuleEnabledForTest("Generic-cj5-hk-cin", false) ||
@@ -593,6 +595,7 @@ namespace KeyKeyPreferences
                     customForm.SelectCangjieGenerationForTest("5");
                     if (customForm.IsModuleEnabledForTest("SmartCantonese") ||
                         customForm.IsModuleEnabledForTest("Generic-Relaxhk-cin") ||
+                        customForm.IsModuleEnabledForTest("Generic-NewYale-cin") ||
                         customForm.IsModuleEnabledForTest("SmartMandarin") ||
                         customForm.IsModuleEnabledForTest("TraditionalMandarin") ||
                         customForm.IsModuleEnabledForTest("Generic-cj5-hk-cin") ||
@@ -680,6 +683,7 @@ namespace KeyKeyPreferences
                     throw new Exception("UserCannedMessages.plist did not round-trip custom snippets.");
                 var supArr = afterCustomSave.GetArray("ModulesSuppressedFromUI");
                 if (!supArr.Contains("SmartCantonese") || !supArr.Contains("Generic-Relaxhk-cin") ||
+                    !supArr.Contains("Generic-NewYale-cin") ||
                     !supArr.Contains("SmartMandarin") ||
                     !supArr.Contains("TraditionalMandarin") || !supArr.Contains("Generic-cj5-hk-cin") ||
                     !supArr.Contains("Generic-simplex5-hk-cin") || !supArr.Contains("Generic-cj-cin") ||

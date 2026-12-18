@@ -559,6 +559,7 @@ impl LexiconStore {
         let mut system_cins = Vec::new();
         for tbl_name in [
             "Generic-Relaxhk-cin",
+            "Generic-NewYale-cin",
             "Generic-cj-cin",
             "Generic-simplex-cin",
             "Generic-cj5-hk-cin",
