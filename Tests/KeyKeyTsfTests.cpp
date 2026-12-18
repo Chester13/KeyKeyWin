@@ -4305,6 +4305,57 @@ int main(int argc, char* argv[]) {
         uxSvc->applyStepResultForTest(&uxCtx, hideCandStep);
         Expect(uxSvc->toolTipWindowForTest().isVisible(),
                "Section 14c: Post-commit reverse-lookup tooltip is NOT prematurely killed by idle step");
+        Expect(uxSvc->toolTipWindowForTest().lastHoldDurationMsForTest() == NotifyWindow::kToolTipHoldMs &&
+               uxSvc->toolTipWindowForTest().phaseForTest() == 0 &&
+               uxSvc->toolTipWindowForTest().alphaForTest() == 242,
+               "Section 14c: Reverse-lookup tooltip uses dedicated 10,000 ms hold at full opacity");
+        Expect(uxSvc->notifyWindowForTest().lastHoldDurationMsForTest() == NotifyWindow::kDefaultToastHoldMs,
+               "Section 14c: Mode-switch status toast retains 750 ms default hold duration");
+        {
+            BYTE tipSavedKeys[256] = {};
+            GetKeyboardState(tipSavedKeys);
+            BYTE tipCleanKeys[256] = {};
+            SetKeyboardState(tipCleanKeys);
+
+            BOOL tipEaten = FALSE;
+            uxSvc->OnTestKeyUp(&uxCtx, VK_SPACE, 0, &tipEaten);
+            uxSvc->OnKeyUp(&uxCtx, VK_SPACE, 0, &tipEaten);
+            Expect(uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip survives commit VK_SPACE key-up");
+
+            tipEaten = FALSE;
+            uxSvc->OnTestKeyDown(&uxCtx, VK_CONTROL, 0, &tipEaten);
+            Expect(uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip survives bare modifier press (VK_CONTROL)");
+
+            tipEaten = TRUE;
+            uxSvc->OnTestKeyDown(&uxCtx, VK_LEFT, 0, &tipEaten);
+            Expect(tipEaten == FALSE && !uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip dismisses immediately on uneaten pass-through VK_LEFT");
+
+            uxSvc->selectInputMethodFromLangBar("SmartCantonese");
+            uxSvc->applyStepResultForTest(&uxCtx, tipStep);
+            Expect(uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip re-shown before eaten-key dismissal check");
+            tipEaten = FALSE;
+            uxSvc->OnTestKeyDown(&uxCtx, 'N', 0, &tipEaten);
+            Expect(tipEaten == TRUE, "Section 14c: OnTestKeyDown claims 'N' in SmartCantonese");
+            tipEaten = FALSE;
+            uxSvc->OnKeyDown(&uxCtx, 'N', 0, &tipEaten);
+            Expect(tipEaten == TRUE && !uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip dismisses immediately on next eaten key");
+            tipEaten = FALSE;
+            uxSvc->OnKeyDown(&uxCtx, VK_ESCAPE, 0, &tipEaten);
+
+            uxSvc->applyStepResultForTest(&uxCtx, tipStep);
+            Expect(uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip re-shown before click-to-dismiss check");
+            SendMessageW(uxSvc->toolTipWindowForTest().hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(8, 8));
+            Expect(!uxSvc->toolTipWindowForTest().isVisible(),
+                   "Section 14c: Reverse-lookup tooltip dismisses immediately on mouse click");
+
+            SetKeyboardState(tipSavedKeys);
+        }
 
         // 14d. Persistent SymbolWindow (Ctrl+Alt+., stays open across multi-symbol Enter commits, Esc closes)
         //      and PunctuationKeyboardWindow (Ctrl+Alt+,, mapped key commits punctuation & closes)

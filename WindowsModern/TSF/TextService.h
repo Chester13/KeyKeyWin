@@ -159,6 +159,7 @@ public:
     bool hasThreadFocusLossForTest() const { return m_hasThreadFocusLoss; }
     bool hasLangBarButtonForTest() const { return m_langBarButton != nullptr; }
     bool isRemoteFloatingBarVisibleForTest() const { return m_remoteFloatingBarVisible; }
+    bool isRemoteToolTipVisibleForTest() const { return m_remoteToolTipVisible; }
     HWND uiHostCallbackHwndForTest() const { return m_uiHostClient.callbackHwnd(); }
     bool ensureFloatingBarWindowForTest() { return ensureFloatingBarWindow(); }
     bool ensureUiHostClientForTest() { return ensureUiHostClient(); }
@@ -255,6 +256,7 @@ private:
     bool shouldDelegateToUiHost(HWND probePopupHwnd = nullptr);
     void hideAllLocalPopups();
     void hideAllRemotePopups();
+    void dismissToolTipWindow();
     void handleUiHostCallback(UiHostCallbackType type, LPARAM lp);
     KeyKeyPopupMenuSnapshot buildMenuSnapshotForUiHost() const;
     bool isCandidatePopupVisibleEffective() const;
@@ -338,6 +340,7 @@ private:
     bool m_remoteInputBufferVisible = false;
     bool m_remotePunctKeyboardVisible = false;
     bool m_remoteSymbolWindowVisible = false;
+    bool m_remoteToolTipVisible = false;
     std::vector<KeyKeySymbolCategory> m_remoteSymbolCategories;
 };
 

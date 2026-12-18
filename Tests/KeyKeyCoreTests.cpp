@@ -4090,6 +4090,108 @@ int main(int argc, char* argv[]) {
         s32->deactivate();
     }
 
+    // 33. Chinese punctuation width parity: Generic full-width `~ -> ～` (keeping `-`/`/` passthrough),
+    //     half-width `UseOverrideTable` across Simplex5-HK, Gen 3 CJ (idle + buffered `a,` -> `日,`),
+    //     and SmartCantonese (bijection + inline `neihhou,` -> `你好,`).
+    {
+        std::filesystem::path ppUser = tempUser / "PunctParityV1012";
+        std::filesystem::create_directories(ppUser, ec);
+        KeyKeyEngineRuntime ppRt(dataDir, ppUser.wstring(), "zh_HK", false);
+        Expect(ppRt.isInitialized(), "Section 33: Punctuation parity runtime initialized");
+        auto s33 = ppRt.createSession();
+        s33->activate();
+
+        BYTE plain[256] = {};
+        BYTE shiftOnly[256] = {};
+        shiftOnly[VK_SHIFT] = 0x80;
+
+        // 1. Default full-width across HK CJ5, HK Simplex5, and NewYale: `~ -> ～`, `, -> ，`, `. -> 。`;
+        //    idle `-` and `/` pass through in Half-Width mode (`Section 30`).
+        for (const std::string& im : {"Generic-cj5-hk-cin", "Generic-simplex5-hk-cin", "Generic-NewYale-cin"}) {
+            Expect(ppRt.setPrimaryInputMethod(im), "Section 33: select " + im + " for default full-width check");
+            s33->clearComposition();
+            s33->setFullWidthMode(false);
+            Expect(s33->handleVirtualKey(VK_OEM_3, 0, shiftOnly, false, true).handled,
+                   "Section 33: " + im + " Shift+` (~) claims testOnly=true");
+            KeyKeyStepResult tildeRes = s33->handleVirtualKey(VK_OEM_3, 0, shiftOnly, false, false);
+            KeyKeyStepResult commaRes = s33->handleVirtualKey(VK_OEM_COMMA, 0, plain, false, false);
+            KeyKeyStepResult periodRes = s33->handleVirtualKey(VK_OEM_PERIOD, 0, plain, false, false);
+            Expect(tildeRes.handled && tildeRes.committedText == L"\uFF5E" &&
+                   commaRes.handled && commaRes.committedText == L"\uFF0C" &&
+                   periodRes.handled && periodRes.committedText == L"\u3002",
+                   "Section 33: " + im + " default Chinese mode commits ～, ，, 。");
+            Expect(!s33->handleVirtualKey(VK_OEM_MINUS, 0, plain, false, true).handled &&
+                   !s33->handleVirtualKey(VK_OEM_MINUS, 0, plain, false, false).handled &&
+                   !s33->handleVirtualKey(VK_OEM_PLUS, 0, plain, false, true).handled &&
+                   !s33->handleVirtualKey(VK_OEM_PLUS, 0, plain, false, false).handled &&
+                   !s33->handleVirtualKey(VK_OEM_2, 0, plain, false, true).handled &&
+                   !s33->handleVirtualKey(VK_OEM_2, 0, plain, false, false).handled &&
+                   !s33->handleVirtualKey('2', 0, shiftOnly, false, true).handled &&
+                   !s33->handleVirtualKey('2', 0, shiftOnly, false, false).handled,
+                   "Section 33: " + im + " idle '-', '=', '/', and '@' pass through in Half-Width mode");
+        }
+
+        // 2. Enable Punctuations-cj-halfwidth-cin on Simplex5-HK, Gen 3 CJ, and SmartCantonese.
+        for (const std::string& im : {"Generic-simplex5-hk-cin", "Generic-cj-cin", "SmartCantonese"}) {
+            std::ofstream ofs(ppUser / ("com.keykeywin.KeyKey." + im + ".plist"), std::ios::binary);
+            ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                << "<plist version=\"1.0\"><dict>\n"
+                << "  <key>UseOverrideTable</key><string>Punctuations-cj-halfwidth-cin</string>\n"
+                << "</dict></plist>\n";
+        }
+        ppRt.checkAndReloadConfigIfNeeded(true);
+
+        for (const std::string& im : {"Generic-simplex5-hk-cin", "Generic-cj-cin"}) {
+            Expect(ppRt.setPrimaryInputMethod(im), "Section 33: select " + im + " for half-width override check");
+            s33->clearComposition();
+            KeyKeyStepResult cRes = s33->handleVirtualKey(VK_OEM_COMMA, 0, plain, false, false);
+            KeyKeyStepResult pRes = s33->handleVirtualKey(VK_OEM_PERIOD, 0, plain, false, false);
+            KeyKeyStepResult tRes = s33->handleVirtualKey(VK_OEM_3, 0, shiftOnly, false, false);
+            Expect(cRes.handled && cRes.committedText == L"," &&
+                   pRes.handled && pRes.committedText == L"." &&
+                   tRes.handled && tRes.committedText == L"~",
+                   "Section 33: " + im + " half-width override commits ',', '.', '~'");
+            // Buffered radical 'a' (日) + ',' auto-commits 日, without beeping (Gen 3 & Gen 5 parity).
+            s33->handleVirtualKey('A', 0, plain, false, false);
+            KeyKeyStepResult bufComma = s33->handleVirtualKey(VK_OEM_COMMA, 0, plain, false, false);
+            Expect(bufComma.handled && !bufComma.beep && bufComma.committedText == L"\u65E5,",
+                   "Section 33: " + im + " buffered 'a' + ',' auto-commits 日, without beep");
+        }
+
+        // 3. SmartCantonese half-width override: idle bijection + inline `neihhou,` + Return -> `你好,`.
+        Expect(ppRt.setPrimaryInputMethod("SmartCantonese"), "Section 33: select SmartCantonese for half-width override");
+        s33->clearComposition();
+        {
+            KeyKeyStepResult tComma = s33->handleVirtualKey(VK_OEM_COMMA, 0, plain, false, true);
+            KeyKeyStepResult aComma = s33->handleVirtualKey(VK_OEM_COMMA, 0, plain, false, false);
+            KeyKeyStepResult tPeriod = s33->handleVirtualKey(VK_OEM_PERIOD, 0, plain, false, true);
+            KeyKeyStepResult aPeriod = s33->handleVirtualKey(VK_OEM_PERIOD, 0, plain, false, false);
+            KeyKeyStepResult tTilde = s33->handleVirtualKey(VK_OEM_3, 0, shiftOnly, false, true);
+            KeyKeyStepResult aTilde = s33->handleVirtualKey(VK_OEM_3, 0, shiftOnly, false, false);
+            KeyKeyStepResult tSlash = s33->handleVirtualKey(VK_OEM_2, 0, plain, false, true);
+            KeyKeyStepResult aSlash = s33->handleVirtualKey(VK_OEM_2, 0, plain, false, false);
+            Expect(tComma.handled == aComma.handled && aComma.handled && aComma.committedText == L"," &&
+                   tPeriod.handled == aPeriod.handled && aPeriod.handled && aPeriod.committedText == L"." &&
+                   tTilde.handled == aTilde.handled && aTilde.handled && aTilde.committedText == L"~" &&
+                   tSlash.handled == aSlash.handled,
+                   "Section 33: SmartCantonese half-width idle bijection and ',', '.', '~' commits");
+
+            const char* seq = "neihhou";
+            for (const char* p = seq; *p; ++p) {
+                s33->handleOVKey(static_cast<uint32_t>(static_cast<unsigned char>(*p)), 0);
+            }
+            KeyKeyStepResult inlineTest = s33->handleVirtualKey(VK_OEM_COMMA, 0, plain, false, true);
+            KeyKeyStepResult inlineComma = s33->handleVirtualKey(VK_OEM_COMMA, 0, plain, false, false);
+            Expect(inlineTest.handled && inlineComma.handled && inlineComma.composingText == L"\u4F60\u597D,",
+                   "Section 33: SmartCantonese inline `neihhou,` composes 你好,");
+            KeyKeyStepResult inlineRet = s33->handleVirtualKey(VK_RETURN, 0, plain, false, false);
+            Expect(inlineRet.handled && inlineRet.committedText == L"\u4F60\u597D,",
+                   "Section 33: SmartCantonese inline `neihhou,` commits 你好, on Return");
+        }
+        s33->clearComposition();
+        s33->deactivate();
+    }
+
     std::filesystem::remove_all(tempUser, ec);
 
     if (g_failures > 0) {

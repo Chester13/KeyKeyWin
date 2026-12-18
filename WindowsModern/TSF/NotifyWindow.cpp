@@ -219,7 +219,8 @@ void NotifyWindow::showToast(const std::wstring& title,
                              const std::wstring& message,
                              const RECT& anchorRect,
                              bool nearCaret,
-                             const std::string& themeMode) {
+                             const std::string& themeMode,
+                             UINT holdDurationMs) {
     if (!m_hwnd || (title.empty() && message.empty())) {
         return;
     }
@@ -228,6 +229,7 @@ void NotifyWindow::showToast(const std::wstring& title,
     m_themeMode = themeMode;
     m_alpha = 242;
     m_phase = 0;
+    m_lastHoldDurationMs = holdDurationMs;
 
     UINT dpi = GetWindowDpiSafe(m_hwnd, POINT{anchorRect.left, anchorRect.bottom}, true);
     int width = 0, height = 0;
@@ -258,7 +260,15 @@ void NotifyWindow::showToast(const std::wstring& title,
 
     KillTimer(m_hwnd, kTimerHold);
     KillTimer(m_hwnd, kTimerFade);
-    SetTimer(m_hwnd, kTimerHold, 750, nullptr);
+    if (holdDurationMs > 0) {
+        SetTimer(m_hwnd, kTimerHold, holdDurationMs, nullptr);
+    }
+}
+
+void NotifyWindow::showToolTip(const std::wstring& message,
+                               const RECT& anchorRect,
+                               const std::string& themeMode) {
+    showToast(L"", message, anchorRect, true, themeMode, kToolTipHoldMs);
 }
 
 void NotifyWindow::hide() {
@@ -296,6 +306,11 @@ LRESULT NotifyWindow::handleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return MA_NOACTIVATE;
         case WM_POINTERACTIVATE:
             return PA_NOACTIVATE;
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+            hide();
+            return 0;
         case WM_WINDOWPOSCHANGED:
             NotifyImePopupWindowPosChanged(hwnd, reinterpret_cast<const WINDOWPOS*>(lp));
             return DefWindowProcW(hwnd, msg, wp, lp);

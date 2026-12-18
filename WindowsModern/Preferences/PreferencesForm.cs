@@ -80,6 +80,7 @@ namespace KeyKeyPreferences
         private ComboBox _cmbCantoSelKeys;
         private ComboBox _cmbCantoSpaceMode;
         private NumericUpDown _numCantoBufferSize;
+        private ComboBox _cmbCantoPunctStyle;
         private CheckBox _chkCantoDynamicFreq;
         private CheckBox _chkCantoNumericTones;
         private CheckBox _chkCantoEscClears;
@@ -115,6 +116,7 @@ namespace KeyKeyPreferences
         private CheckBox _chkSimplexSpaceFirst;
         private CheckBox _chkSimplexAutoCompose;
         private CheckBox _chkSimplexClearOnError;
+        private ComboBox _cmbSimplexPunctStyle;
         private CheckBox _chkSimplexAllowNonBig5;
         private bool _loadingCjSimplex;
 
@@ -126,6 +128,7 @@ namespace KeyKeyPreferences
         private Label _lblGenericSubtitle;
         private GroupBox _grpGenBasic;
         private NumericUpDown _numGenMaxLen;
+        private ComboBox _cmbGenPunctStyle;
         private GroupBox _grpGenTyping;
         private CheckBox _chkGenCommitAtMax;
         private CheckBox _chkGenDynamicFreq;
@@ -1581,11 +1584,14 @@ namespace KeyKeyPreferences
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoScheme, _dpiScale, 260, 420, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoSelKeys, _dpiScale, 200, 340, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoSpaceMode, _dpiScale, 240, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbCantoPunctStyle, _dpiScale, 240, 440, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbBpmfLayout, _dpiScale, 220, 380, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbTradBpmfLayout, _dpiScale, 220, 380, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbSelKeys, _dpiScale, 200, 340, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbCjGeneration, _dpiScale, 260, 460, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbCjPunctStyle, _dpiScale, 260, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbSimplexPunctStyle, _dpiScale, 260, 440, Font, g);
+                WinFormsDpiHelper.FitComboBoxWidth(_cmbGenPunctStyle, _dpiScale, 240, 440, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbCandOrientation, _dpiScale, 240, 420, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbTheme, _dpiScale, 240, 420, Font, g);
                 WinFormsDpiHelper.FitComboBoxWidth(_cmbHighlightColor, _dpiScale, 130, 220, Font, g);
@@ -1981,6 +1987,9 @@ namespace KeyKeyPreferences
             _numCantoBufferSize = new NumericUpDown { Minimum = 4, Maximum = 40, Value = 15, Width = S(92) };
             AddRow(typingGrid, T("緩衝區字數：", "缓冲区字数：", "Buffer Length:"), _numCantoBufferSize);
 
+            _cmbCantoPunctStyle = CreatePunctuationStyleCombo(280);
+            AddRow(typingGrid, T("標點符號樣式：", "标点符号样式：", "Punctuation Style:"), _cmbCantoPunctStyle);
+
             _chkCantoDynamicFreq = new CheckBox
             {
                 Text = T("依常用度自動排列同音候選字詞", "按常用频率自动排列同音候选字词", "Sort homophone candidates by usage frequency."),
@@ -2236,14 +2245,7 @@ namespace KeyKeyPreferences
             };
             AddRow(cjGrid, null, _chkCjWildcard);
 
-            _cmbCjPunctStyle = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(280) };
-            _cmbCjPunctStyle.Items.AddRange(new object[]
-            {
-                new KeyValuePair<string, string>("", T("使用全形標點符號", "使用全角标点符号", "Use full-width punctuations")),
-                new KeyValuePair<string, string>("Punctuations-cj-mixedwidth-cin", T("半形標點（逗號與句號除外）", "半角标点（逗号与句号除外）", "Half-width except comma & period")),
-                new KeyValuePair<string, string>("Punctuations-cj-halfwidth-cin", T("使用半形標點符號", "使用半角标点符号", "Use half-width punctuations"))
-            });
-            _cmbCjPunctStyle.DisplayMember = "Value";
+            _cmbCjPunctStyle = CreatePunctuationStyleCombo(280);
             _cmbCjPunctStyle.SelectedIndexChanged += (s, e) =>
             {
                 if (_loadingCjSimplex) return;
@@ -2317,6 +2319,14 @@ namespace KeyKeyPreferences
                 Dock = DockStyle.Fill
             });
 
+            _cmbSimplexPunctStyle = CreatePunctuationStyleCombo(280);
+            _cmbSimplexPunctStyle.SelectedIndexChanged += (s, e) =>
+            {
+                if (_loadingCjSimplex) return;
+                MirrorSimplexStringOption("UseOverrideTable", SelectedComboKey(_cmbSimplexPunctStyle, string.Empty));
+            };
+            AddRow(simGrid, T("標點符號樣式：", "标点符号样式：", "Punctuation Style:"), _cmbSimplexPunctStyle);
+
             _chkSimplexAllowNonBig5 = new CheckBox { Text = T("允許輸出非 Big5 字集文字", "允许输出非 Big5 字符集文字", "Allows non-Big5 characters."), AutoSize = true };
             _chkSimplexAllowNonBig5.CheckedChanged += (s, e) =>
             {
@@ -2341,6 +2351,27 @@ namespace KeyKeyPreferences
 
             page.Controls.Add(stack);
             return page;
+        }
+
+        private ComboBox CreatePunctuationStyleCombo(int initialWidthBase = 280)
+        {
+            var cmb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(initialWidthBase) };
+            cmb.Items.AddRange(new object[]
+            {
+                new KeyValuePair<string, string>("", T("使用全形標點符號", "使用全角标点符号", "Use full-width punctuations")),
+                new KeyValuePair<string, string>("Punctuations-cj-mixedwidth-cin", T("半形標點（逗號與句號除外）", "半角标点（逗号与句号除外）", "Half-width except comma & period")),
+                new KeyValuePair<string, string>("Punctuations-cj-halfwidth-cin", T("使用半形標點符號", "使用半角标点符号", "Use half-width punctuations"))
+            });
+            cmb.DisplayMember = "Value";
+            cmb.SizeChanged += (s, e) =>
+            {
+                for (Control p = cmb.Parent; p != null; p = p.Parent)
+                {
+                    p.PerformLayout();
+                    if (p is ScrollableControl && ((ScrollableControl)p).AutoScroll) break;
+                }
+            };
+            return cmb;
         }
 
         private Panel BuildGenericTab()
@@ -2474,19 +2505,29 @@ namespace KeyKeyPreferences
                 Padding = SPad(10, 6, 10, 10),
                 Margin = SPad(0, 0, 0, 8)
             });
-            var basicFlow = SuspendBox(new FlowLayoutPanel
+            var basicLayout = SuspendBox(new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 3
+            });
+            basicLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            basicLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            basicLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            basicLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var maxLenRow = SuspendBox(new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 AutoSize = true,
-                WrapContents = false
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 2,
+                Margin = new Padding(0)
             });
-            basicFlow.Controls.Add(new Label
-            {
-                Text = T("字根組合最大長度：", "字根组合最大长度：", "Maximum radical length:"),
-                AutoSize = true,
-                UseMnemonic = false,
-                Padding = SPad(0, 5, 8, 0)
-            });
+            maxLenRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            maxLenRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             _numGenMaxLen = new NumericUpDown
             {
                 Minimum = 1,
@@ -2495,8 +2536,25 @@ namespace KeyKeyPreferences
                 Width = S(80)
             };
             _numGenMaxLen.ValueChanged += OnGenericOptionChanged;
-            basicFlow.Controls.Add(_numGenMaxLen);
-            _grpGenBasic.Controls.Add(basicFlow);
+            AddRow(maxLenRow, T("字根組合最大長度：", "字根组合最大长度：", "Maximum radical length:"), _numGenMaxLen);
+            basicLayout.Controls.Add(maxLenRow, 0, 0);
+
+            basicLayout.Controls.Add(new Label
+            {
+                Text = T("標點符號樣式：", "标点符号样式：", "Punctuation Style:"),
+                AutoSize = true,
+                UseMnemonic = false,
+                Anchor = AnchorStyles.Left | AnchorStyles.Top,
+                Margin = SPad(4, 6, 4, 2)
+            }, 0, 1);
+
+            _cmbGenPunctStyle = CreatePunctuationStyleCombo(260);
+            _cmbGenPunctStyle.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            _cmbGenPunctStyle.Margin = SPad(4, 2, 4, 5);
+            _cmbGenPunctStyle.SelectedIndexChanged += OnGenericOptionChanged;
+            basicLayout.Controls.Add(_cmbGenPunctStyle, 0, 2);
+
+            _grpGenBasic.Controls.Add(basicLayout);
             rightPanel.Controls.Add(_grpGenBasic, 0, 2);
 
             // Group 2: When Typing
@@ -4894,6 +4952,7 @@ namespace KeyKeyPreferences
             if (!_genericDocs.TryGetValue(_activeGenericModuleId, out doc) || doc == null) return;
 
             doc.SetString("MaximumRadicalLength", ((int)_numGenMaxLen.Value).ToString());
+            doc.SetString("UseOverrideTable", SelectedComboKey(_cmbGenPunctStyle, string.Empty));
             doc.SetBool("ShouldCommitAtMaximumRadicalLength", _chkGenCommitAtMax.Checked);
             doc.SetBool("UseDynamicFrequency", _chkGenDynamicFreq.Checked);
             doc.SetBool("ClearReadingBufferAtCompositionError", _chkGenClearOnError.Checked);
@@ -4929,6 +4988,7 @@ namespace KeyKeyPreferences
                         "点击左侧“导入 .cin...”、拖曳 .cin 文件到此窗口，或在资源管理器双击 .cin 文件即可安装。",
                         "Click \"Import .cin...\", drag & drop a .cin file here, or double-click any .cin file in Windows Explorer.");
                     _numGenMaxLen.Value = 20;
+                    SelectComboByKey(_cmbGenPunctStyle, string.Empty);
                     _chkGenCommitAtMax.Checked = false;
                     _chkGenDynamicFreq.Checked = true;
                     _chkGenClearOnError.Checked = false;
@@ -5017,6 +5077,7 @@ namespace KeyKeyPreferences
                     doc.SetBool("ClearReadingBufferAtCompositionError", false);
                 }
                 _numGenMaxLen.Value = Math.Max(_numGenMaxLen.Minimum, Math.Min(_numGenMaxLen.Maximum, maxLen));
+                SelectComboByKey(_cmbGenPunctStyle, doc.GetString("UseOverrideTable", string.Empty));
                 _chkGenCommitAtMax.Checked = doc.GetBool("ShouldCommitAtMaximumRadicalLength", false);
                 _chkGenDynamicFreq.Checked = doc.GetBool("UseDynamicFrequency", true);
                 _chkGenClearOnError.Checked = clearErr;
@@ -5153,6 +5214,7 @@ namespace KeyKeyPreferences
                     _chkSimplexSpaceFirst.Checked = _simplexDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false);
                     _chkSimplexAutoCompose.Checked = simAuto;
                     _chkSimplexClearOnError.Checked = simClear;
+                    SelectComboByKey(_cmbSimplexPunctStyle, _simplexDoc.GetString("UseOverrideTable", string.Empty));
                     string simEnc = _simplexDoc.GetString("UseCharactersSupportedByEncoding", string.Empty);
                     _chkSimplexAllowNonBig5.Checked = !string.Equals(simEnc, "BIG-5", StringComparison.OrdinalIgnoreCase);
                 }
@@ -5235,6 +5297,7 @@ namespace KeyKeyPreferences
             SelectComboByKey(_cmbCantoSpaceMode, cantoSpaceSends ? "SendCandidate" : "NextPage");
             int cantoBufSize = _cantoneseDoc.GetInt("ComposingTextBufferSize", 15);
             _numCantoBufferSize.Value = Math.Max(_numCantoBufferSize.Minimum, Math.Min(_numCantoBufferSize.Maximum, cantoBufSize));
+            SelectComboByKey(_cmbCantoPunctStyle, _cantoneseDoc.GetString("UseOverrideTable", string.Empty));
             _chkCantoDynamicFreq.Checked = _cantoneseDoc.GetBool("UseDynamicFrequency", true);
             _chkCantoNumericTones.Checked = _cantoneseDoc.GetBool("AllowNumericToneInput", false);
             _chkCantoEscClears.Checked = _cantoneseDoc.GetBool("ClearComposingTextWithEsc", true);
@@ -5403,6 +5466,7 @@ namespace KeyKeyPreferences
             _cantoneseDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey",
                 string.Equals(SelectedComboKey(_cmbCantoSpaceMode, "SendCandidate"), "SendCandidate", StringComparison.Ordinal));
             _cantoneseDoc.SetString("ComposingTextBufferSize", ((int)_numCantoBufferSize.Value).ToString());
+            _cantoneseDoc.SetString("UseOverrideTable", SelectedComboKey(_cmbCantoPunctStyle, string.Empty));
             _cantoneseDoc.SetBool("UseDynamicFrequency", _chkCantoDynamicFreq.Checked);
             _cantoneseDoc.SetBool("AllowNumericToneInput", _chkCantoNumericTones.Checked);
             _cantoneseDoc.SetBool("ClearComposingTextWithEsc", _chkCantoEscClears.Checked);
@@ -6291,22 +6355,28 @@ namespace KeyKeyPreferences
             SelectPage(_tabCangjieSimplex);
             SelectComboByKey(_cmbCjGeneration, "5");
             string origPunct5 = SelectedComboKey(_cmbCjPunctStyle, "");
+            string origSimPunct5 = SelectedComboKey(_cmbSimplexPunctStyle, "");
             bool origCjBig5 = _chkCjAllowNonBig5.Checked;
             bool origSimBig5 = _chkSimplexAllowNonBig5.Checked;
             string origPunct3 = _genericDocs["Generic-cj-cin"].GetString("UseOverrideTable", "");
+            string origSimPunct3 = _genericDocs["Generic-simplex-cin"].GetString("UseOverrideTable", "");
             string origCj3Enc = _genericDocs["Generic-cj-cin"].GetString("UseCharactersSupportedByEncoding", "");
             string origSim3Enc = _genericDocs["Generic-simplex-cin"].GetString("UseCharactersSupportedByEncoding", "");
             SelectComboByKey(_cmbCjPunctStyle, "Punctuations-cj-mixedwidth-cin");
+            SelectComboByKey(_cmbSimplexPunctStyle, "Punctuations-cj-halfwidth-cin");
             _chkCjAllowNonBig5.Checked = false;
             _chkSimplexAllowNonBig5.Checked = false;
             bool gen5Isolated =
                 _genericDocs["Generic-cj5-hk-cin"].GetString("UseOverrideTable", "") == "Punctuations-cj-mixedwidth-cin" &&
                 _genericDocs["Generic-cj-cin"].GetString("UseOverrideTable", "") == origPunct3 &&
+                _genericDocs["Generic-simplex5-hk-cin"].GetString("UseOverrideTable", "") == "Punctuations-cj-halfwidth-cin" &&
+                _genericDocs["Generic-simplex-cin"].GetString("UseOverrideTable", "") == origSimPunct3 &&
                 _genericDocs["Generic-cj5-hk-cin"].GetString("UseCharactersSupportedByEncoding", "") == "BIG-5" &&
                 _genericDocs["Generic-simplex5-hk-cin"].GetString("UseCharactersSupportedByEncoding", "") == "BIG-5" &&
                 _genericDocs["Generic-cj-cin"].GetString("UseCharactersSupportedByEncoding", "") == origCj3Enc &&
                 _genericDocs["Generic-simplex-cin"].GetString("UseCharactersSupportedByEncoding", "") == origSim3Enc;
             SelectComboByKey(_cmbCjPunctStyle, origPunct5);
+            SelectComboByKey(_cmbSimplexPunctStyle, origSimPunct5);
             _chkCjAllowNonBig5.Checked = origCjBig5;
             _chkSimplexAllowNonBig5.Checked = origSimBig5;
             if (!gen5Isolated) return false;
@@ -6314,12 +6384,53 @@ namespace KeyKeyPreferences
             SelectComboByKey(_cmbCjGeneration, "3");
             if (_chkSimplexDynamicFreq.Checked) return false; // Classic Quick 3 defaults to fixed order
             SelectComboByKey(_cmbCjPunctStyle, "Punctuations-cj-halfwidth-cin");
+            SelectComboByKey(_cmbSimplexPunctStyle, "Punctuations-cj-mixedwidth-cin");
             bool gen3UpdatedOnlyGen3 =
                 _genericDocs["Generic-cj-cin"].GetString("UseOverrideTable", "") == "Punctuations-cj-halfwidth-cin" &&
-                _genericDocs["Generic-cj5-hk-cin"].GetString("UseOverrideTable", "") == origPunct5;
+                _genericDocs["Generic-cj5-hk-cin"].GetString("UseOverrideTable", "") == origPunct5 &&
+                _genericDocs["Generic-simplex-cin"].GetString("UseOverrideTable", "") == "Punctuations-cj-mixedwidth-cin" &&
+                _genericDocs["Generic-simplex5-hk-cin"].GetString("UseOverrideTable", "") == origSimPunct5;
             SelectComboByKey(_cmbCjPunctStyle, origPunct3);
+            SelectComboByKey(_cmbSimplexPunctStyle, origSimPunct3);
             SelectComboByKey(_cmbCjGeneration, "5");
             if (!gen3UpdatedOnlyGen3) return false;
+
+            // 2b. Cantonese & Generic tab punctuation style controls
+            SelectPage(_tabCantonese);
+            string origCantoPunct = SelectedComboKey(_cmbCantoPunctStyle, "");
+            SelectComboByKey(_cmbCantoPunctStyle, "Punctuations-cj-halfwidth-cin");
+            bool cantoPunctOk = SelectedComboKey(_cmbCantoPunctStyle, "") == "Punctuations-cj-halfwidth-cin";
+            SelectComboByKey(_cmbCantoPunctStyle, origCantoPunct);
+            if (!cantoPunctOk) return false;
+
+            SelectPage(_tabGeneric);
+            if (_lstGenericModules.Items.Count > 0)
+            {
+                int origGenIdx = _lstGenericModules.SelectedIndex;
+                int targetGenIdx = 0;
+                for (int i = 0; i < _lstGenericModules.Items.Count; ++i)
+                {
+                    ModuleListItem item = _lstGenericModules.Items[i] as ModuleListItem;
+                    if (item != null && string.Equals(item.Id, "Generic-simplex5-hk-cin", StringComparison.Ordinal))
+                    {
+                        targetGenIdx = i;
+                        break;
+                    }
+                }
+                _lstGenericModules.SelectedIndex = targetGenIdx;
+                string genId = _activeGenericModuleId;
+                string origGenPunct = _genericDocs[genId].GetString("UseOverrideTable", "");
+                SelectComboByKey(_cmbGenPunctStyle, "Punctuations-cj-halfwidth-cin");
+                bool genPunctOk = _genericDocs[genId].GetString("UseOverrideTable", "") == "Punctuations-cj-halfwidth-cin" &&
+                    (!string.Equals(genId, "Generic-simplex5-hk-cin", StringComparison.Ordinal) ||
+                     SelectedComboKey(_cmbSimplexPunctStyle, "") == "Punctuations-cj-halfwidth-cin");
+                SelectComboByKey(_cmbGenPunctStyle, origGenPunct);
+                if (origGenIdx >= 0 && origGenIdx < _lstGenericModules.Items.Count)
+                {
+                    _lstGenericModules.SelectedIndex = origGenIdx;
+                }
+                if (!genPunctOk) return false;
+            }
 
             // 3. Independent TraditionalMandarin layout & BopomofoCorrection & Appearance toggles
             SelectPage(_tabPhonetic);

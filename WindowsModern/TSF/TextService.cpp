@@ -38,6 +38,13 @@ bool IsNonImmersiveGameUiLessMode(DWORD flags) {
     return ((flags & TF_TMF_UIELEMENTENABLEDONLY) != 0) && !IsImmersiveMode(flags);
 }
 
+bool IsPureModifierVirtualKey(UINT vk) {
+    return vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+           vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
+           vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU ||
+           vk == VK_LWIN || vk == VK_RWIN;
+}
+
 bool IsPasswordOrPinInputScope(InputScope scope) {
     return scope == IS_PASSWORD ||
            scope == IS_NUMERIC_PASSWORD ||
@@ -912,6 +919,7 @@ void KeyKeyTextService::ensureActiveContext(ITfContext* context) {
         (m_activeContext != nullptr && m_activeContext != context);
     if (switchingAwayFromOtherContext) {
         m_hasValidCaretRect = false;
+        dismissToolTipWindow();
     }
     if (switchingAwayFromOtherContext &&
         (m_composition != nullptr ||
@@ -960,6 +968,7 @@ void KeyKeyTextService::cleanupCompositionForContextSwitch(ITfContext* oldContex
         if (m_remoteInputBufferVisible) { m_uiHostClient.sendHideInputBuffer(); m_remoteInputBufferVisible = false; }
         if (m_remotePunctKeyboardVisible) { m_uiHostClient.sendHidePunctKeyboard(); m_remotePunctKeyboardVisible = false; }
         m_uiHostClient.sendHideNotify(true);
+        m_remoteToolTipVisible = false;
         if (m_remoteSymbolWindowVisible) { m_uiHostClient.sendHideSymbolWindow(); m_remoteSymbolWindowVisible = false; }
     }
     m_symbolKeyboardNavActive = false;
@@ -1271,7 +1280,8 @@ void KeyKeyTextService::hideAllRemotePopups() {
                            m_remoteFloatingBarVisible ||
                            m_remoteInputBufferVisible ||
                            m_remotePunctKeyboardVisible ||
-                           m_remoteSymbolWindowVisible;
+                           m_remoteSymbolWindowVisible ||
+                           m_remoteToolTipVisible;
     bool fbDeferred = false;
     bool symDeferred = false;
     if (anyRemote && m_uiHostClient.callbackHwnd() && IsWindow(m_uiHostClient.callbackHwnd())) {
@@ -1282,6 +1292,15 @@ void KeyKeyTextService::hideAllRemotePopups() {
     m_remoteInputBufferVisible = false;
     m_remotePunctKeyboardVisible = false;
     m_remoteSymbolWindowVisible = m_remoteSymbolWindowVisible && symDeferred;
+    m_remoteToolTipVisible = false;
+}
+
+void KeyKeyTextService::dismissToolTipWindow() {
+    m_toolTipWindow.hide();
+    if (m_remoteToolTipVisible) {
+        m_uiHostClient.sendHideNotify(true);
+        m_remoteToolTipVisible = false;
+    }
 }
 
 bool KeyKeyTextService::shouldDelegateToUiHost(HWND probePopupHwnd) {
@@ -1492,6 +1511,7 @@ void KeyKeyTextService::handleUiHostCallback(UiHostCallbackType type, LPARAM lp)
             m_remoteFloatingBarVisible = false;
             m_remoteSymbolWindowVisible = false;
             m_remotePunctKeyboardVisible = false;
+            m_remoteToolTipVisible = false;
             m_symbolKeyboardNavActive = false;
             break;
         default:
@@ -1599,6 +1619,7 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumen
     if (nextContext != m_activeContext ||
         (m_compositionContext != nullptr && m_compositionContext != nextContext)) {
         m_hasValidCaretRect = false;
+        dismissToolTipWindow();
         if (m_composition != nullptr ||
             (m_session && (m_session->isComposing() || m_session->isCandidateVisible()))) {
             cleanupCompositionForContextSwitch(m_compositionContext ? m_compositionContext : m_activeContext);
@@ -1652,6 +1673,7 @@ STDMETHODIMP KeyKeyTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumen
             if (m_remoteInputBufferVisible) { m_uiHostClient.sendHideInputBuffer(); m_remoteInputBufferVisible = false; }
             if (m_remotePunctKeyboardVisible) { m_uiHostClient.sendHidePunctKeyboard(); m_remotePunctKeyboardVisible = false; }
             m_uiHostClient.sendHideNotify(true);
+            m_remoteToolTipVisible = false;
             if (m_remoteSymbolWindowVisible) { m_uiHostClient.sendHideSymbolWindow(); m_remoteSymbolWindowVisible = false; }
         }
         endUIElementIfNeeded();
@@ -2095,11 +2117,13 @@ STDMETHODIMP KeyKeyTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LP
     }
     if (wParam == VK_OEM_COMMA && ctrlDown && altDown && !winDown && !isPunctuationKeyboardAvailable()) {
         m_session->cancelPendingShiftTap();
+        dismissToolTipWindow();
         *pfEaten = FALSE;
         return S_OK;
     }
     if (wParam == VK_OEM_PERIOD && ctrlDown && altDown && !winDown && !isSymbolPickerAvailable()) {
         m_session->cancelPendingShiftTap();
+        dismissToolTipWindow();
         *pfEaten = FALSE;
         return S_OK;
     }
@@ -2111,6 +2135,7 @@ STDMETHODIMP KeyKeyTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LP
         m_runtime->appearanceSettings().capsLockAlphanumeric) {
         // Returning *pfEaten = FALSE lets Windows toggle the hardware Caps Lock LED, so TSF hosts
         // skip OnKeyDown; commit/clear active composition residue AND sync compartments/tray/bar here.
+        dismissToolTipWindow();
         KeyKeyStepResult capRes = m_session->handleVirtualKey(static_cast<UINT>(wParam), scanCode, keyState, false, false);
         if (capRes.stateChanged || !capRes.committedText.empty()) {
             applyStepResult(effCtx, capRes);
@@ -2120,7 +2145,14 @@ STDMETHODIMP KeyKeyTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LP
     } else if (!res.handled && res.stateChanged) {
         // Dismiss transient AssociatedPhrase popup on pass-through keys (*pfEaten = FALSE),
         // since TSF hosts skip OnKeyDown when OnTestKeyDown returns FALSE.
+        if (!IsPureModifierVirtualKey(static_cast<UINT>(wParam))) {
+            dismissToolTipWindow();
+        }
         applyStepResult(effCtx, res);
+    } else if (!res.handled && !IsPureModifierVirtualKey(static_cast<UINT>(wParam))) {
+        // Pass-through keystroke (*pfEaten = FALSE, so TSF skips OnKeyDown): dismiss any active
+        // reverse-lookup tooltip cleanly on the next real non-modifier keystroke.
+        dismissToolTipWindow();
     }
     syncDynamicPreservedKeys();
     *pfEaten = res.handled ? TRUE : FALSE;
@@ -2179,6 +2211,7 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
     if (isPunctuationKeyboardVisibleEffective() && !ctrlDown && !altDown && !winDown) {
         if (wParam == VK_ESCAPE) {
             m_session->cancelPendingShiftTap();
+            dismissToolTipWindow();
             m_punctuationKeyboardWindow.hide();
             if (m_remotePunctKeyboardVisible) {
                 m_uiHostClient.sendHidePunctKeyboard();
@@ -2190,6 +2223,7 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
         std::wstring mapped;
         if (PunctuationKeyboardWindow::lookupSymbolForVirtualKey(static_cast<UINT>(wParam), mapped)) {
             m_session->cancelPendingShiftTap();
+            dismissToolTipWindow();
             m_punctuationKeyboardWindow.hide();
             if (m_remotePunctKeyboardVisible) {
                 m_uiHostClient.sendHidePunctKeyboard();
@@ -2207,6 +2241,7 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
         !m_session->isComposing() && !m_session->isCandidateVisible()) {
         if (SymbolWindow::isNavigationKey(static_cast<UINT>(wParam), ctrlDown, altDown, winDown)) {
             m_session->cancelPendingShiftTap();
+            dismissToolTipWindow();
             if (m_remoteSymbolWindowVisible) {
                 m_uiHostClient.sendSymbolNavKey(static_cast<UINT>(wParam), shiftDown, altDown);
                 if (wParam == VK_ESCAPE) {
@@ -2240,11 +2275,13 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
     }
     if (wParam == VK_OEM_COMMA && ctrlDown && altDown && !winDown && !isPunctuationKeyboardAvailable()) {
         m_session->cancelPendingShiftTap();
+        dismissToolTipWindow();
         *pfEaten = FALSE;
         return S_OK;
     }
     if (wParam == VK_OEM_PERIOD && ctrlDown && altDown && !winDown && !isSymbolPickerAvailable()) {
         m_session->cancelPendingShiftTap();
+        dismissToolTipWindow();
         *pfEaten = FALSE;
         return S_OK;
     }
@@ -2252,6 +2289,9 @@ STDMETHODIMP KeyKeyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM
     KeyKeyStepResult res = m_session->handleVirtualKey(static_cast<UINT>(wParam), scanCode, keyState, false, false);
     syncDynamicPreservedKeys();
     *pfEaten = res.handled ? TRUE : FALSE;
+    if (!IsPureModifierVirtualKey(static_cast<UINT>(wParam))) {
+        dismissToolTipWindow();
+    }
     if (res.handled || res.stateChanged || !res.committedText.empty() ||
         res.openSymbolWindow || res.openPunctuationKeyboard) {
         applyStepResult(effCtx, res);
@@ -2278,6 +2318,7 @@ STDMETHODIMP KeyKeyTextService::OnKeyUp(ITfContext* pic, WPARAM wParam, LPARAM l
     KeyKeyStepResult res = m_session->handleVirtualKey(static_cast<UINT>(wParam), scanCode, keyState, true, false);
     *pfEaten = res.handled ? TRUE : FALSE;
     if (res.handled || res.stateChanged || !res.committedText.empty()) {
+        dismissToolTipWindow();
         applyStepResult(effCtx, res);
     }
     return S_OK;
@@ -2310,6 +2351,7 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
             *pfEaten = TRUE;
             return S_OK;
         }
+        dismissToolTipWindow();
         KeyKeyStepResult res = m_session->toggleFullWidthModeWithToast();
         applyStepResult(effCtx, res);
         *pfEaten = TRUE;
@@ -2322,6 +2364,7 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
             *pfEaten = FALSE;
             return S_OK;
         }
+        dismissToolTipWindow();
         KeyKeyStepResult res = m_session->cycleInputMethodWithToast();
         applyStepResult(effCtx, res);
         *pfEaten = TRUE;
@@ -2330,6 +2373,7 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
             *pfEaten = FALSE;
             return S_OK;
         }
+        dismissToolTipWindow();
         if (isPunctuationKeyboardVisibleEffective()) {
             m_punctuationKeyboardWindow.hide();
             if (m_remotePunctKeyboardVisible) {
@@ -2353,6 +2397,7 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
             *pfEaten = FALSE;
             return S_OK;
         }
+        dismissToolTipWindow();
         if (isSymbolWindowVisibleEffective()) {
             m_symbolWindow.hide();
             if (m_remoteSymbolWindowVisible) {
@@ -2385,6 +2430,7 @@ STDMETHODIMP KeyKeyTextService::OnPreservedKey(ITfContext* pic, REFGUID rguid, B
             *pfEaten = FALSE;
             return S_OK;
         }
+        dismissToolTipWindow();
         KeyKeyStepResult res = m_session->toggleSimplifiedChineseWithToast();
         applyStepResult(effCtx, res);
         *pfEaten = TRUE;
@@ -2658,24 +2704,22 @@ void KeyKeyTextService::presentAuxiliaryPopups(const KeyKeyStepResult& step, con
         if (!step.toolTipText.empty() && !isCandidatePopupVisibleEffective() && !isSymbolWindowVisibleEffective()) {
             if (shouldDelegateToUiHost(m_toolTipWindow.hwnd())) {
                 m_toolTipWindow.hide();
-                m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
+                m_remoteToolTipVisible = m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
             } else if (ensureToolTipWindow()) {
                 if (shouldDelegateToUiHost(m_toolTipWindow.hwnd())) {
                     m_toolTipWindow.hide();
-                    m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
+                    m_remoteToolTipVisible = m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
                 } else {
-                    m_toolTipWindow.showToast(L"", step.toolTipText, tipAnchor, true, theme);
+                    m_remoteToolTipVisible = false;
+                    m_toolTipWindow.showToolTip(step.toolTipText, tipAnchor, theme);
                     if (shouldDelegateToUiHost(m_toolTipWindow.hwnd())) {
                         m_toolTipWindow.hide();
-                        m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
+                        m_remoteToolTipVisible = m_uiHostClient.sendShowNotify(true, L"", step.toolTipText, tipAnchor, true, theme);
                     }
                 }
             }
         } else if (isCandidatePopupVisibleEffective() || isSymbolWindowVisibleEffective() || !step.composingText.empty()) {
-            m_toolTipWindow.hide();
-            if (m_useRemoteUiHost || m_forceRemoteUiHostForTest) {
-                m_uiHostClient.sendHideNotify(true);
-            }
+            dismissToolTipWindow();
         }
     }
     syncCompartmentsFromSession();
@@ -4353,6 +4397,7 @@ UINT KeyKeyTextService::showPopupMenuFromSymbolWindow(HMENU hMenu, POINT screenA
 
 void KeyKeyTextService::toggleAlphanumericFromLangBar() {
     if (!m_session) return;
+    dismissToolTipWindow();
     ITfContext* ctx = getFocusedContext();
     KeyKeyStepResult res = m_session->toggleAlphanumericModeWithToast();
     applyStepResult(ctx, res);
@@ -4362,6 +4407,7 @@ void KeyKeyTextService::toggleAlphanumericFromLangBar() {
 
 void KeyKeyTextService::toggleFullWidthFromLangBar() {
     if (!m_session) return;
+    dismissToolTipWindow();
     ITfContext* ctx = getFocusedContext();
     KeyKeyStepResult res = m_session->toggleFullWidthModeWithToast();
     applyStepResult(ctx, res);
@@ -4371,6 +4417,7 @@ void KeyKeyTextService::toggleFullWidthFromLangBar() {
 
 void KeyKeyTextService::toggleSimplifiedFromLangBar() {
     if (!m_session) return;
+    dismissToolTipWindow();
     ITfContext* ctx = getFocusedContext();
     KeyKeyStepResult res = m_session->toggleSimplifiedChineseWithToast();
     applyStepResult(ctx, res);
@@ -4380,6 +4427,7 @@ void KeyKeyTextService::toggleSimplifiedFromLangBar() {
 
 void KeyKeyTextService::selectInputMethodFromLangBar(const std::string& identifier) {
     if (!m_runtime || !m_session) return;
+    dismissToolTipWindow();
     ITfContext* ctx = getFocusedContext();
     KeyKeyStepResult res = m_session->selectInputMethodWithToast(identifier);
     applyStepResult(ctx, res, true);
@@ -4388,10 +4436,12 @@ void KeyKeyTextService::selectInputMethodFromLangBar(const std::string& identifi
 }
 
 void KeyKeyTextService::openSymbolPopupFromLangBar() {
+    dismissToolTipWindow();
     toggleSymbolWindow(nullptr);
 }
 
 void KeyKeyTextService::openPunctuationKeyboardFromLangBar() {
+    dismissToolTipWindow();
     togglePunctuationKeyboard(m_hasValidCaretRect ? m_lastCaretRect : fallbackCaretRect());
 }
 

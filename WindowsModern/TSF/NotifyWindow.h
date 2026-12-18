@@ -19,6 +19,9 @@ public:
     NotifyWindow();
     ~NotifyWindow();
 
+    static constexpr UINT kDefaultToastHoldMs = 750;
+    static constexpr UINT kToolTipHoldMs = 10000;
+
     bool ensureCreated(HINSTANCE hInst, HWND ownerHwnd = nullptr);
     void destroy();
 
@@ -26,7 +29,11 @@ public:
                    const std::wstring& message,
                    const RECT& anchorRect,
                    bool nearCaret,
-                   const std::string& themeMode);
+                   const std::string& themeMode,
+                   UINT holdDurationMs = kDefaultToastHoldMs);
+    void showToolTip(const std::wstring& message,
+                     const RECT& anchorRect,
+                     const std::string& themeMode);
     void hide();
     bool isVisible() const;
     HWND hwnd() const { return m_hwnd; }
@@ -34,6 +41,9 @@ public:
     void forceRecreateTargetOnceForTest() { m_forceRecreateTargetOnceForTest = true; }
     bool hasRenderTargetForTest() const { return m_presenter.hasTarget(); }
     UINT layoutDpiForTest() const { return m_layoutDpi; }
+    UINT lastHoldDurationMsForTest() const { return m_lastHoldDurationMs; }
+    int phaseForTest() const { return m_phase; }
+    BYTE alphaForTest() const { return m_alpha; }
     void configureForRenderAudit(const std::wstring& title,
                                  const std::wstring& message,
                                  const std::string& themeMode,
@@ -61,6 +71,7 @@ private:
     std::string m_themeMode = "Auto";
     BYTE m_alpha = 240;
     int m_phase = 0; // 0 = hold, 1 = fade
+    UINT m_lastHoldDurationMs = kDefaultToastHoldMs;
     UINT m_layoutDpi = 96;
     bool m_hasNativeDwmBorder = false;
     bool m_deviceLostDuringRender = false;

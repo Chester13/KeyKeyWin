@@ -665,7 +665,11 @@ private:
                 RECT effAnchor = (isToolTip && nearCaret && m_inputBufferWindow.isVisible())
                     ? m_inputBufferWindow.cursorAnchorRect()
                     : anchorRect;
-                targetWin.showToast(title, message, effAnchor, nearCaret, themeMode);
+                if (isToolTip) {
+                    targetWin.showToolTip(message, effAnchor, themeMode);
+                } else {
+                    targetWin.showToast(title, message, effAnchor, nearCaret, themeMode);
+                }
                 return 1;
             }
             case UiHostCommand::HideNotify: {
