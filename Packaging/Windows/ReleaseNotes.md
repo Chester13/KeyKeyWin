@@ -1,38 +1,38 @@
-## KeyKey for Windows 11 v1.0.14
+## KeyKey for Windows 11 v1.0.15
 
 本版本以繁體中文與英文雙語發佈版本說明。
 KeyKey for Windows 11 publishes bilingual Traditional Chinese and English release notes.
 
 ### 繁體中文
 
-- **完整保留高密度 `.cin` 精確字根候選字清單（突破舊有 128／256 截斷上限）：**
-  - **修正獨立版新耶魯（`Generic-NewYale-cin`）與大型 `.cin` 表格翻頁截斷問題：** 先前在即時組字（`ComposeWhileTyping`）下會於第 `128` 字截斷、鎖定翻頁亦限於 `256` 字，導致 `NewYale v1.0.0` 中 `ji`（740 字）、`chi`／`tsi`／`tsz`／`chee`／`tze`／`tsee`（627 字）、`yun`（473 字，包含位於第 259 位的「媛」）與 `chong`／`tsong`（423 字）等高密度同音字的後半部候選字無法透過翻頁輸入。
-  - **精準隔離萬用字元與五筆畫前綴上限：** `lookup_generic_candidates` 現將精確鍵位查詢上限獨立提升至 `4096`（同時涵蓋候選面板 `Delete` 重設排序後的刷新），並完整維持 `*`/`?` 萬用字元（即時 `128`／鎖定 `256`）、香港五筆畫（`Generic-stroke5-cin`）前綴聯想上限與標點自動送出 MRU 探測，零額外效能負擔。
-- **浮動語言列 `[符]` 按鈕與標點鍵盤一致關閉反查提示視窗：**
-  - 將 `dismissToolTipWindow()` 統一下沉至 `toggleSymbolWindow` 與 `togglePunctuationKeyboard` 開啟路徑，無論透過桌面浮動語言列 `[符]`、UWP／AppContainer（`KeyKeyUIHost.exe`）浮動列 `[符]`、工作列語言選單或快速鍵開啟符號表／標點鍵盤，均可即時收起停留中的 10 秒反查（`反查`）提示框，不再同時重疊顯示。
-- **偏好設定完整保留自訂 `.plist` `UseOverrideTable` 設定值：**
-  - 當進階使用者於 `.plist` 手動指定非內建預設之 `UseOverrideTable` 標點覆寫表格名稱時，開啟「偏好設定」切換分頁或儲存其他選項不再將其覆寫還原為預設空白；下拉選單項目與多 DPI 版面維持完全不變，且手動點選任一內建樣式仍會立即切換並儲存。
-- **重要提示（必須重新啟動 Windows）：** 安裝或升級至 `v1.0.14` 後，**請務必重新啟動 Windows**（或關閉並重開已開啟之應用程式），讓所有系統宿主與應用程式載入新版 KeyKeyWin 引擎與詞庫。
-- **升級方式：** 已安裝舊版本的用戶可透過浮動語言列齒輪圖示的 **「檢查更新...」**（或 **「偏好設定 -> 關於 -> 檢查更新」**）或直接執行下方 `KeyKeyWin-Setup-1.0.14.exe` 升級（完整保留 `%APPDATA%\KeyKey` 內的個人詞庫、自訂 `.cin` 碼表與偏好設定），**完成後請重新啟動 Windows**。
+- **全新安裝採用不干擾日常工作與 IDE 的安全全域快捷鍵預設：**
+  - **預設停用「使用 Shift 鍵切換中／英文」（`IgnoreShiftAsAlphanumericModeToggleKey = true`）：** 單擊 `Shift` 與 PyCharm / IntelliJ **連按兩下 Shift（Search Everywhere）**等開發工具快捷鍵現於所有輸入法模組與模式下均直接放行（`*pfEaten = FALSE`），不再誤切換中英文模式。
+  - **預設停用全域 `Ctrl + Alt + S` 繁／簡切換（`ChineseConverterToggleKey = ""`）與 `Ctrl + Alt + G` 重複輸出（`RepeatLastCommitTextKey = ""`）：** 全新安裝不再註冊全域 `Ctrl + Alt + S` TSF Preserved Key，避免新手誤觸切換為簡體中文，並確保英文模式與所有 `.cin` 碼表（包括內建「新耶魯 `NewYale`」、倉頡、速成、鬆馳粵拼等）均不攔截 `Ctrl + Alt + S` 與 `Ctrl + Alt + G`；同時於好打注音、傳統注音與智慧粵語中文模式下完整保留原版 Yahoo KeyKey `1.1.2528` 的 `_ctrl_opt_*` 製表／括號符號快捷鍵。
+  - **完整保留既有使用者設定與一鍵重新啟用：** 已升級用戶原有的 `%APPDATA%\KeyKey\com.keykeywin.KeyKey.plist` 設定不受影響，上述三項快捷鍵亦可隨時於 **「偏好設定 -> 一般」** 一鍵啟用（繁／簡與重複輸出衝突檢查亦統一清空為停用）。
+- **彈出選單與安裝精靈同步更新：**
+  - **動態隱藏未啟用的 `(Shift)` 選單標籤：** 停用單擊 `Shift` 切換時，桌面浮動語言列、工作列語言選單及 UWP／AppContainer `KeyKeyUIHost.exe` 選單會自動省略 `(Shift)` 提示文字（沿用 `UiHostProtocol` v2 並以向後相容的尾端選用位元組傳遞，完全相容尚未重新開機的既有 UWP 宿主）。
+  - **安裝精靈「快速上手」指引同步：** 安裝完成畫面已改為指引首次使用者點按浮動列 `[中/英]` 切換中英文，不再誤導按單擊 `Shift`，並於新安裝設定檔明確寫入安全預設值。
+- **重要提示（必須重新啟動 Windows）：** 安裝或升級至 `v1.0.15` 後，**請務必重新啟動 Windows**（或關閉並重開已開啟之應用程式），讓所有系統宿主與應用程式載入新版 KeyKeyWin 引擎與詞庫。
+- **升級方式：** 已安裝舊版本的用戶可透過浮動語言列齒輪圖示的 **「檢查更新...」**（或 **「偏好設定 -> 關於 -> 檢查更新」**）或直接執行下方 `KeyKeyWin-Setup-1.0.15.exe` 升級（完整保留 `%APPDATA%\KeyKey` 內的個人詞庫、自訂 `.cin` 碼表與偏好設定），**完成後請重新啟動 Windows**。
 
 ### English
 
-- **Full Exact-Key `.cin` Candidate Reachability Past #128 / #256:**
-  - **Fixed candidate truncation in standalone `Generic-NewYale-cin` and high-density `.cin` tables:** Previously, live-composed `.cin` tables truncated candidate panels at `128` entries (and locked panels at `256`), leaving tail homophones unreachable in `NewYale v1.0.0` buckets such as `ji` (740 entries), `chi`/`tsi`/`tsz`/`chee`/`tze`/`tsee` (627), `yun` (473, including `媛` at #259), and `chong`/`tsong` (423).
-  - **Strict isolation for wildcards, 5-Stroke prefix hits, and punctuation probes:** `lookup_generic_candidates` now preserves exact-key `.cin` candidate buckets up to `4096` (including after pressing `Delete` to reset candidate order), while keeping `*`/`?` wildcards (`128` live / `256` locked), `Generic-stroke5-cin` prefix completions, and `limit = 4` punctuation auto-commit MRU probes strictly bounded.
-- **Consistent Reverse-Lookup Tooltip Dismissal on Floating Bar `[符]` & Punctuation Keyboard:**
-  - Moved `dismissToolTipWindow()` into `toggleSymbolWindow` and `togglePunctuationKeyboard` on open so clicking `[符]` on either the desktop Floating Bar or UWP/AppContainer `KeyKeyUIHost.exe` Floating Bar dismisses any active 10-second reverse-lookup tooltip cleanly, matching taskbar Language Bar and shortcut behavior.
-- **Lossless Preservation of Custom `UseOverrideTable` Entries in Preferences:**
-  - Opening Preferences, changing unrelated options, or saving no longer overwrites manually configured non-preset `UseOverrideTable` table IDs in `.plist` files, while keeping all dropdown items and multi-DPI layouts unchanged and allowing explicit selection of any built-in punctuation style preset.
-- **Important Reboot Notice:** After installing or upgrading to `v1.0.14`, **please reboot Windows** (or close and reopen already-open apps) so every desktop, browser, and system host loads the updated KeyKeyWin engine and lexicon cleanly.
-- **Upgrade Path:** Upgrade via **Floating Bar gear -> Check for Updates...** (or **Preferences -> About -> Check for Updates**) or run `KeyKeyWin-Setup-1.0.14.exe` directly while preserving `%APPDATA%\KeyKey` user data, then **reboot Windows**.
+- **Non-Intrusive First-Time-User Global Shortcut Defaults:**
+  - **Single-`Shift` Chinese/English toggle disabled by default (`IgnoreShiftAsAlphanumericModeToggleKey = true`):** Bare `Shift` taps and IDE shortcuts such as PyCharm / IntelliJ **Double Shift** (*Search Everywhere*) now pass straight through (`*pfEaten = FALSE`) across every input method and mode without stealing focus or flipping input mode.
+  - **Global `Ctrl + Alt + S` Simplified Chinese toggle (`ChineseConverterToggleKey = ""`) and `Ctrl + Alt + G` repeat-last-commit (`RepeatLastCommitTextKey = ""`) disabled by default:** Fresh installs no longer claim a global `Ctrl + Alt + S` TSF Preserved Key, preventing accidental switches into Simplified Chinese and keeping `Ctrl + Alt + S` / `Ctrl + Alt + G` free across English and all `.cin` modes (including bundled `NewYale`, Cangjie, Quick, and RelaxHK), while preserving original Yahoo KeyKey `1.1.2528` `_ctrl_opt_*` box-drawing and bracket symbols in Chinese mode of Smart Phonetic, Traditional Phonetic, and Smart Cantonese.
+  - **100% preservation for existing users & 1-click opt-in:** Existing `%APPDATA%\KeyKey\com.keykeywin.KeyKey.plist` files are preserved untouched on upgrade, and all three shortcuts remain 1-click opt-ins anytime in **Preferences -> General** (with symmetric collision clearing between the two `Ctrl + Alt + <key>` dropdowns).
+- **Popup Menu & Setup Wizard Parity:**
+  - **Dynamic `(Shift)` menu label:** Tray, Language Bar, desktop Floating Bar, and UWP/AppContainer `KeyKeyUIHost.exe` menus dynamically omit ` (Shift)` when bare-Shift toggling is disabled (carried as an optional trailing byte on `UiHostProtocol` v2 so pre-reboot UWP hosts stay wire-compatible).
+  - **Updated Setup Wizard Quick Start & fresh personalization seeding:** The Step 4 Finish screen now points first-time users to `[中/英]` instead of tapping `Shift` across `zh-HK`, `zh-CN`, and `en`, and fresh setup personalization seeds all three disabled defaults explicitly when absent.
+- **Important Reboot Notice:** After installing or upgrading to `v1.0.15`, **please reboot Windows** (or close and reopen already-open apps) so every desktop, browser, and system host loads the updated KeyKeyWin engine and lexicon cleanly.
+- **Upgrade Path:** Upgrade via **Floating Bar gear -> Check for Updates...** (or **Preferences -> About -> Check for Updates**) or run `KeyKeyWin-Setup-1.0.15.exe` directly while preserving `%APPDATA%\KeyKey` user data, then **reboot Windows**.
 
 ### 下載與校驗 / Downloads & Checksums
 
-- **安裝及一鍵升級程式 / Recommended Installer & Upgrader:** `KeyKeyWin-Setup-1.0.14.exe` (~15.4 MiB, Windows 11 x64 + WOW64)
-- **免安裝便攜版 / Portable Archive:** `KeyKeyWin-Portable-1.0.14-win11.zip` (~14.9 MiB)
+- **安裝及一鍵升級程式 / Recommended Installer & Upgrader:** `KeyKeyWin-Setup-1.0.15.exe` (~15.3 MiB, Windows 11 x64 + WOW64)
+- **免安裝便攜版 / Portable Archive:** `KeyKeyWin-Portable-1.0.15-win11.zip` (~14.9 MiB)
 - **SHA-256 校驗碼 / Checksums:** `SHA256SUMS.txt`
 
 KeyKeyWin created by Keith Li, follow me on [LinkedIn](https://www.linkedin.com/in/keithlihk/) or [keithli.com](https://keithli.com/). MIT License.
 
-**Full Changelog**: https://github.com/keithligh/KeyKeyWin/compare/v1.0.13...v1.0.14
+**Full Changelog**: https://github.com/keithligh/KeyKeyWin/compare/v1.0.14...v1.0.15
