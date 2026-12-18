@@ -474,9 +474,44 @@ namespace KeyKeyPreferences
                     !cjDoc.Strings.ContainsKey("MatchOneChar") ||
                     !cjDoc.Strings.ContainsKey("MatchZeroOrMoreChar") ||
                     cjDoc.Strings.ContainsKey("AutoCompose") ||
-                    cjDoc.Strings.ContainsKey("MatchZeroOrMoreWildcardCharacter"))
+                    cjDoc.Strings.ContainsKey("MatchZeroOrMoreWildcardCharacter") ||
+                    cjDoc.Strings.ContainsKey("UseNumpadStrokeKeys"))
                 {
                     throw new Exception("Generic-cj-cin plist did not write canonical OVIMGeneric keys.");
+                }
+
+                // 1d. Verify Generic-stroke5-cin defaults UseNumpadStrokeKeys=false and persists opt-in toggle cleanly.
+                string st5Plist = PlistStore.PathForModule(isolatedDir, "Generic-stroke5-cin");
+                var st5Doc = PlistStore.Load(st5Plist);
+                if (st5Doc.GetBool("UseNumpadStrokeKeys", true))
+                {
+                    throw new Exception("Generic-stroke5-cin UseNumpadStrokeKeys should default to false.");
+                }
+                using (var st5Form = new PreferencesForm(isolatedDir, systemDb, false, "zh-HK", false))
+                {
+                    if (!st5Form.SelectPageByIndexForTest(3) ||
+                        !st5Form.SelectGenericModuleForTest("Generic-stroke5-cin") ||
+                        !st5Form.IsStroke5NumpadGroupVisibleForTest())
+                    {
+                        throw new Exception("Stroke5 G6 Numpad settings group did not appear on Generic tab.");
+                    }
+                    st5Form.SetStroke5NumpadModeForTest(true);
+                    st5Form.SaveSettings();
+                }
+                if (!PlistStore.Load(st5Plist).GetBool("UseNumpadStrokeKeys", false))
+                {
+                    throw new Exception("Generic-stroke5-cin UseNumpadStrokeKeys=true did not persist cleanly.");
+                }
+                using (var st5ResetForm = new PreferencesForm(isolatedDir, systemDb, false, "zh-HK", false))
+                {
+                    st5ResetForm.SelectPageByIndexForTest(3);
+                    st5ResetForm.SelectGenericModuleForTest("Generic-stroke5-cin");
+                    st5ResetForm.SetStroke5NumpadModeForTest(false);
+                    st5ResetForm.SaveSettings();
+                }
+                if (PlistStore.Load(st5Plist).GetBool("UseNumpadStrokeKeys", true))
+                {
+                    throw new Exception("Generic-stroke5-cin UseNumpadStrokeKeys=false reset did not persist cleanly.");
                 }
 
                 // 2. Verify invalid .cin without %chardef is rejected cleanly.

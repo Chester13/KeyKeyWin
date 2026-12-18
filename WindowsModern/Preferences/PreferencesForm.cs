@@ -138,6 +138,10 @@ namespace KeyKeyPreferences
         private GroupBox _grpGenWildcard;
         private TextBox _txtGenMatchOne;
         private TextBox _txtGenMatchMore;
+        private GroupBox _grpGenStroke5Numpad;
+        private CheckBox _chkGenStroke5Numpad;
+        private Label _lblGenStroke5NumpadHint;
+        private bool _stroke5NumpadVisible;
         private string _activeGenericModuleId;
         private bool _loadingGenericPane;
 
@@ -2470,9 +2474,10 @@ namespace KeyKeyPreferences
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
-                RowCount = 5
+                RowCount = 6
             });
             rightPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2500,6 +2505,51 @@ namespace KeyKeyPreferences
                 Margin = SPad(2, 0, 0, 8)
             };
             rightPanel.Controls.Add(_lblGenericSubtitle, 0, 1);
+
+            // Contextual Group (visible only for Generic-stroke5-cin): G6 One-Handed Numpad Mode
+            _grpGenStroke5Numpad = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
+            {
+                Text = T("數字小鍵盤單手操作（G6 模式）", "数字小键盘单手操作（G6 模式）", "One-Handed Numpad Mode (G6 Style)"),
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = SPad(10, 6, 10, 10),
+                Margin = SPad(0, 0, 0, 8),
+                Visible = false
+            });
+            var stroke5NumpadLayout = SuspendBox(new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 2
+            });
+            stroke5NumpadLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            stroke5NumpadLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            stroke5NumpadLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _chkGenStroke5Numpad = new CheckBox
+            {
+                Text = T("啟用數字小鍵盤單手筆畫（需開啟 NumLock）", "启用数字小键盘单手笔画（需开启 NumLock）", "Enable one-handed Numpad strokes (NumLock on)"),
+                AutoSize = true,
+                Margin = SPad(2, 3, 2, 3)
+            };
+            _chkGenStroke5Numpad.CheckedChanged += OnGenericOptionChanged;
+            _lblGenStroke5NumpadHint = new Label
+            {
+                Text = T(
+                    "7 8 9 4 5 = 一 丨 丿 丶 乛 · 6 = * 萬用 · . = 刪筆／返回 · Enter 送出 · 按 0 鎖定後以 1–9 選字、+ / -（或 * /）翻頁。啟用後於五筆畫中文模式下小鍵盤不直接輸出數字。",
+                    "7 8 9 4 5 = 一 丨 丿 丶 乛 · 6 = * 万用 · . = 删笔／返回 · Enter 送出 · 按 0 锁定后以 1–9 选字、+ / -（或 * /）翻页。启用后于五笔画中文模式下小键盘不直接输出数字。",
+                    "7 8 9 4 5 = 一 丨 丿 丶 乛 · 6 = * wildcard · . = delete / unlock · Enter = commit · 0 = lock for 1–9 selection & + / - (or * /) paging. When enabled, Numpad inputs strokes instead of digits in 5-Stroke Chinese mode."),
+                ForeColor = SystemColors.GrayText,
+                AutoSize = true,
+                UseMnemonic = false,
+                Dock = DockStyle.Fill,
+                Margin = SPad(2, 2, 2, 2)
+            };
+            stroke5NumpadLayout.Controls.Add(_chkGenStroke5Numpad, 0, 0);
+            stroke5NumpadLayout.Controls.Add(_lblGenStroke5NumpadHint, 0, 1);
+            _grpGenStroke5Numpad.Controls.Add(stroke5NumpadLayout);
+            rightPanel.Controls.Add(_grpGenStroke5Numpad, 0, 2);
 
             // Group 1: Basic
             _grpGenBasic = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
@@ -2560,7 +2610,7 @@ namespace KeyKeyPreferences
             basicLayout.Controls.Add(_cmbGenPunctStyle, 0, 2);
 
             _grpGenBasic.Controls.Add(basicLayout);
-            rightPanel.Controls.Add(_grpGenBasic, 0, 2);
+            rightPanel.Controls.Add(_grpGenBasic, 0, 3);
 
             // Group 2: When Typing
             _grpGenTyping = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
@@ -2653,7 +2703,7 @@ namespace KeyKeyPreferences
                 Margin = SPad(2, 2, 2, 2)
             }, 0, 5);
             _grpGenTyping.Controls.Add(typingLayout);
-            rightPanel.Controls.Add(_grpGenTyping, 0, 3);
+            rightPanel.Controls.Add(_grpGenTyping, 0, 4);
 
             // Group 3: Wildcard
             _grpGenWildcard = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
@@ -2700,7 +2750,7 @@ namespace KeyKeyPreferences
             wcGrid.Controls.Add(_txtGenMatchMore, 1, 1);
 
             _grpGenWildcard.Controls.Add(wcGrid);
-            rightPanel.Controls.Add(_grpGenWildcard, 0, 4);
+            rightPanel.Controls.Add(_grpGenWildcard, 0, 5);
 
             rightScroll.Controls.Add(rightPanel);
             outer.Controls.Add(rightScroll, 1, 1);
@@ -5002,6 +5052,10 @@ namespace KeyKeyPreferences
             doc.SetBool("UseSpaceAsFirstCandidateSelectionKey", _chkGenSpaceFirst.Checked);
             doc.SetString("MatchOneChar", _txtGenMatchOne.Text ?? string.Empty);
             doc.SetString("MatchZeroOrMoreChar", _txtGenMatchMore.Text ?? string.Empty);
+            if (string.Equals(_activeGenericModuleId, "Generic-stroke5-cin", StringComparison.OrdinalIgnoreCase))
+            {
+                doc.SetBool("UseNumpadStrokeKeys", _chkGenStroke5Numpad != null && _chkGenStroke5Numpad.Checked);
+            }
             if (string.Equals(_activeGenericModuleId, "Generic-cj5-hk-cin", StringComparison.Ordinal) ||
                 string.Equals(_activeGenericModuleId, "Generic-simplex5-hk-cin", StringComparison.Ordinal) ||
                 string.Equals(_activeGenericModuleId, "Generic-cj-cin", StringComparison.Ordinal) ||
@@ -5021,6 +5075,13 @@ namespace KeyKeyPreferences
                 {
                     _activeGenericModuleId = null;
                     _btnGenericRemove.Enabled = false;
+                    _stroke5NumpadVisible = false;
+                    if (_grpGenStroke5Numpad != null)
+                    {
+                        _grpGenStroke5Numpad.Visible = false;
+                        _grpGenStroke5Numpad.Enabled = false;
+                    }
+                    if (_chkGenStroke5Numpad != null) _chkGenStroke5Numpad.Checked = false;
                     _grpGenBasic.Enabled = false;
                     _grpGenTyping.Enabled = false;
                     _grpGenWildcard.Enabled = false;
@@ -5042,6 +5103,13 @@ namespace KeyKeyPreferences
                 }
 
                 _activeGenericModuleId = selected.Id;
+                bool isStroke5 = string.Equals(selected.Id, "Generic-stroke5-cin", StringComparison.OrdinalIgnoreCase);
+                _stroke5NumpadVisible = isStroke5;
+                if (_grpGenStroke5Numpad != null)
+                {
+                    _grpGenStroke5Numpad.Visible = isStroke5;
+                    _grpGenStroke5Numpad.Enabled = isStroke5;
+                }
                 _grpGenBasic.Enabled = true;
                 _grpGenTyping.Enabled = true;
                 _grpGenWildcard.Enabled = true;
@@ -5082,6 +5150,13 @@ namespace KeyKeyPreferences
                             "跨習慣單字香港粵語 .cin 碼表，融合耶魯、劉錫祥、傳統香港人名／地名、教院、廣東拼音（粵拼排最後）並具懶音容錯。",
                             "跨习惯单字香港粤语 .cin 码表，融合耶鲁、刘锡祥、传统香港人名／地名、教院、广东拼音（粤拼排最后）并具懒音容错。",
                             "Multi-habit Hong Kong Cantonese single-character .cin table uniting Yale, Sidney Lau, traditional HK personal/place-name spellings, EduHK, Guangdong, and Jyutping (lowest priority) with lazy-sound tolerance.");
+                    }
+                    else if (isStroke5)
+                    {
+                        _lblGenericSubtitle.Text = T(
+                            "內建香港五筆畫表格，同時支援標準 hspnz、粵語順手 wsadz 及 macOS／六碼 jklui（o 為 * 萬用）三組字母鍵位，並可於下方啟用數字小鍵盤單手模式。",
+                            "内置香港五笔画码表，同时支持标准 hspnz、粤语顺手 wsadz 及 macOS／六码 jklui（o 为 * 万用）三组字母键位，并可于下方启用数字小键盘单手模式。",
+                            "Built-in Hong Kong 5-Stroke table supporting hspnz, Cantonese wsadz, and macOS/G6 jklui (o = * wildcard) keymaps simultaneously, plus optional G6 one-handed Numpad mode below.");
                     }
                     else
                     {
@@ -5127,6 +5202,10 @@ namespace KeyKeyPreferences
                 _chkGenSpaceFirst.Checked = doc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false);
                 _txtGenMatchOne.Text = doc.GetString("MatchOneChar", string.Empty);
                 _txtGenMatchMore.Text = doc.GetString("MatchZeroOrMoreChar", string.Empty);
+                if (_chkGenStroke5Numpad != null)
+                {
+                    _chkGenStroke5Numpad.Checked = isStroke5 && doc.GetBool("UseNumpadStrokeKeys", false);
+                }
             }
             finally
             {
@@ -6280,6 +6359,19 @@ namespace KeyKeyPreferences
             CommitActiveGenericControlsToDoc();
         }
 
+        public void SetStroke5NumpadModeForTest(bool enabled)
+        {
+            if (_chkGenStroke5Numpad == null) return;
+            _chkGenStroke5Numpad.Checked = enabled;
+            CommitActiveGenericControlsToDoc();
+        }
+
+        public bool IsStroke5NumpadGroupVisibleForTest()
+        {
+            if (_grpGenStroke5Numpad == null) return false;
+            return Visible ? _grpGenStroke5Numpad.Visible : (_stroke5NumpadVisible && _grpGenStroke5Numpad.Enabled);
+        }
+
         public void SetShiftUppercaseForTest(bool enabled)
         {
             _chkShiftUppercase.Checked = enabled;
@@ -6919,7 +7011,8 @@ namespace KeyKeyPreferences
             if (!SelectGenericModuleForTest("Generic-Relaxhk-cin") ||
                 _lblGenericSubtitle == null ||
                 _lblGenericSubtitle.Text.IndexOf("Keith Li", StringComparison.Ordinal) < 0 ||
-                !_chkGenAutoCompose.Checked)
+                !_chkGenAutoCompose.Checked ||
+                IsStroke5NumpadGroupVisibleForTest())
             {
                 return false;
             }
@@ -6928,7 +7021,18 @@ namespace KeyKeyPreferences
                 (_lblGenericSubtitle.Text.IndexOf("Yale", StringComparison.OrdinalIgnoreCase) < 0 &&
                  _lblGenericSubtitle.Text.IndexOf("耶魯", StringComparison.Ordinal) < 0 &&
                  _lblGenericSubtitle.Text.IndexOf("耶鲁", StringComparison.Ordinal) < 0) ||
-                !_chkGenAutoCompose.Checked)
+                !_chkGenAutoCompose.Checked ||
+                IsStroke5NumpadGroupVisibleForTest())
+            {
+                return false;
+            }
+            if (!SelectGenericModuleForTest("Generic-stroke5-cin") ||
+                _lblGenericSubtitle == null ||
+                _lblGenericSubtitle.Text.IndexOf("jklui", StringComparison.OrdinalIgnoreCase) < 0 ||
+                !_chkGenAutoCompose.Checked ||
+                !IsStroke5NumpadGroupVisibleForTest() ||
+                _chkGenStroke5Numpad == null ||
+                _chkGenStroke5Numpad.Checked)
             {
                 return false;
             }
@@ -7540,6 +7644,33 @@ namespace KeyKeyPreferences
                             }
                         }
                     }
+                }
+
+                // Also verify Tab 3 (Generic) with Generic-stroke5-cin selected so contextual G6 Numpad
+                // GroupBox + wrapping hint label are checked across all DPI/locale/compact1024 sweeps,
+                // and verify it hides cleanly when switching to a non-stroke5 module while Form is shown.
+                SelectPage(_tabGeneric);
+                if (SelectGenericModuleForTest("Generic-NewYale-cin"))
+                {
+                    PerformLayout();
+                    Application.DoEvents();
+                    if (IsStroke5NumpadGroupVisibleForTest())
+                    {
+                        throw new Exception("Stroke5 G6 Numpad GroupBox unexpectedly visible on NewYale at PreferencesForm[" + _lang + "," + variantTag + ",scale=" + scaleStr + "]");
+                    }
+                }
+                if (SelectGenericModuleForTest("Generic-stroke5-cin"))
+                {
+                    PerformLayout();
+                    Application.DoEvents();
+                    if (!IsStroke5NumpadGroupVisibleForTest())
+                    {
+                        throw new Exception("Stroke5 G6 Numpad GroupBox was not visible at PreferencesForm[" + _lang + "," + variantTag + ",tab=3-stroke5Numpad,scale=" + scaleStr + "]");
+                    }
+                    WinFormsDpiHelper.VerifyNoClippedControls(
+                        this,
+                        "PreferencesForm[" + _lang + "," + variantTag + ",tab=3-stroke5Numpad,scale=" + scaleStr + "]",
+                        _dpiScale);
                 }
 
                 // Also verify Tab 8 (About) zero-clip layout when Update Available buttons + longer status text are active

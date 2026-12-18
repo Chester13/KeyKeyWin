@@ -4318,6 +4318,117 @@ int main(int argc, char* argv[]) {
         s33->deactivate();
     }
 
+    // 34. Opt-in G6 one-handed Numpad mode (`UseNumpadStrokeKeys`) for 5-Stroke (`Generic-stroke5-cin`):
+    //     default OFF preserves idle Numpad passthrough; opt-in ON enables 78945=一丨丿丶乛, 6=*,
+    //     .=delete/unlock, 0=lock/confirm, + / - / * / / paging, and 1..9 locked candidate selection
+    //     end-to-end via Win32 VK_NUMPAD* -> handleVirtualKey -> Rust FFI.
+    {
+        std::filesystem::path g6User = tempUser / "Stroke5G6NumpadV1015";
+        std::filesystem::create_directories(g6User, ec);
+        KeyKeyEngineRuntime g6Rt(dataDir, g6User.wstring(), "zh_HK", false);
+        Expect(g6Rt.isInitialized(), "Section 34: Stroke5 G6 Numpad runtime initialized");
+        Expect(g6Rt.setPrimaryInputMethod("Generic-stroke5-cin"),
+               "Section 34: select Generic-stroke5-cin");
+        auto s34 = g6Rt.createSession();
+        s34->activate();
+
+        BYTE plain[256] = {};
+        plain[VK_NUMLOCK] = 0x01;
+
+        // 1. Default OFF: idle Numpad keys pass straight through (`testOnly` & real key).
+        for (UINT vk : {UINT(VK_NUMPAD7), UINT(VK_NUMPAD8), UINT(VK_NUMPAD9), UINT(VK_NUMPAD4),
+                        UINT(VK_NUMPAD5), UINT(VK_NUMPAD6), UINT(VK_NUMPAD0), UINT(VK_DECIMAL),
+                        UINT(VK_ADD), UINT(VK_SUBTRACT)}) {
+            KeyKeyStepResult t = s34->handleVirtualKey(vk, 0, plain, false, true);
+            KeyKeyStepResult a = s34->handleVirtualKey(vk, 0, plain, false, false);
+            Expect(!t.handled && !a.handled,
+                   "Section 34: default OFF idle Numpad vk=" + std::to_string(vk) + " passes through");
+        }
+
+        // 2. Enable opt-in `UseNumpadStrokeKeys=true` on `Generic-stroke5-cin`.
+        {
+            std::ofstream ofs(g6User / "com.keykeywin.KeyKey.Generic-stroke5-cin.plist", std::ios::binary);
+            ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                << "<plist version=\"1.0\"><dict>\n"
+                << "  <key>UseNumpadStrokeKeys</key><string>true</string>\n"
+                << "</dict></plist>\n";
+        }
+        g6Rt.checkAndReloadConfigIfNeeded(true);
+
+        // 2a. Idle bijection: non-stroke Numpad keys still pass through.
+        for (UINT vk : {UINT(VK_NUMPAD0), UINT(VK_NUMPAD1), UINT(VK_NUMPAD2), UINT(VK_NUMPAD3),
+                        UINT(VK_DECIMAL), UINT(VK_ADD), UINT(VK_SUBTRACT), UINT(VK_MULTIPLY), UINT(VK_DIVIDE)}) {
+            KeyKeyStepResult t = s34->handleVirtualKey(vk, 0, plain, false, true);
+            KeyKeyStepResult a = s34->handleVirtualKey(vk, 0, plain, false, false);
+            Expect(!t.handled && !a.handled,
+                   "Section 34: opt-in ON idle non-stroke Numpad vk=" + std::to_string(vk) + " passes through");
+        }
+
+        // 2b. `VK_NUMPAD9` + `VK_NUMPAD4` (`丿丶`) + `VK_RETURN` commits `人`.
+        Expect(s34->handleVirtualKey(VK_NUMPAD9, 0, plain, false, true).handled,
+               "Section 34: VK_NUMPAD9 claims testOnly=true when opt-in enabled");
+        KeyKeyStepResult np9 = s34->handleVirtualKey(VK_NUMPAD9, 0, plain, false, false);
+        KeyKeyStepResult np4 = s34->handleVirtualKey(VK_NUMPAD4, 0, plain, false, false);
+        Expect(np9.handled && np4.handled && np4.composingText == L"\u4E3F\u4E36" &&
+               np4.candidateVisible && !np4.candidateInControl,
+               "Section 34: VK_NUMPAD9+4 composes 丿丶 with live candidates");
+        KeyKeyStepResult npRet = s34->handleVirtualKey(VK_RETURN, 0, plain, false, false);
+        Expect(npRet.handled && npRet.committedText == L"\u4EBA",
+               "Section 34: VK_NUMPAD9+4 + VK_RETURN commits 人");
+
+        // 2c. Wildcard `VK_NUMPAD6`: `9 7 8 6 5 7 7` (`丿一丨＊乛一一`) surfaces `香` (`\u9999`),
+        //     and `VK_DECIMAL` pops the last stroke cleanly.
+        KeyKeyStepResult wcStep;
+        for (UINT vk : {UINT(VK_NUMPAD9), UINT(VK_NUMPAD7), UINT(VK_NUMPAD8), UINT(VK_NUMPAD6),
+                        UINT(VK_NUMPAD5), UINT(VK_NUMPAD7), UINT(VK_NUMPAD7)}) {
+            Expect(s34->handleVirtualKey(vk, 0, plain, false, true).handled,
+                   "Section 34: wildcard stroke vk=" + std::to_string(vk) + " testOnly=true");
+            wcStep = s34->handleVirtualKey(vk, 0, plain, false, false);
+        }
+        bool hasXiang = false;
+        for (const auto& c : wcStep.allCandidates) {
+            if (c == L"\u9999") {
+                hasXiang = true;
+                break;
+            }
+        }
+        Expect(wcStep.composingText == L"\u4E3F\u4E00\u4E28\uFF0A\u4E5B\u4E00\u4E00" && hasXiang,
+               "Section 34: VK_NUMPAD 9786577 composes 丿一丨＊乛一一 and surfaces 香");
+        KeyKeyStepResult decPop = s34->handleVirtualKey(VK_DECIMAL, 0, plain, false, false);
+        Expect(decPop.handled && decPop.composingText == L"\u4E3F\u4E00\u4E28\uFF0A\u4E5B\u4E00",
+               "Section 34: VK_DECIMAL deletes last stroke");
+        s34->handleVirtualKey(VK_ESCAPE, 0, plain, false, false);
+
+        // 2d. `VK_NUMPAD0` locks candidate selection (`candidateInControl == true`), `VK_ADD`/`VK_SUBTRACT`
+        //     page cleanly, `VK_DECIMAL` unlocks back to live compose, `VK_NUMPAD0` re-locks, and
+        //     `VK_NUMPAD2` selects candidate #2.
+        s34->handleVirtualKey(VK_NUMPAD9, 0, plain, false, false);
+        KeyKeyStepResult livePn = s34->handleVirtualKey(VK_NUMPAD4, 0, plain, false, false);
+        Expect(livePn.pageCount >= 2 && livePn.candidates.size() >= 2,
+               "Section 34: VK_NUMPAD9+4 yields multi-page candidates");
+        KeyKeyStepResult locked = s34->handleVirtualKey(VK_NUMPAD0, 0, plain, false, false);
+        Expect(locked.handled && locked.candidateVisible && locked.candidateInControl && locked.currentPage == 0,
+               "Section 34: VK_NUMPAD0 locks candidate selection (candidateInControl=true)");
+        KeyKeyStepResult pgDown = s34->handleVirtualKey(VK_ADD, 0, plain, false, false);
+        Expect(pgDown.handled && pgDown.currentPage == 1 && pgDown.candidateInControl,
+               "Section 34: VK_ADD advances to page 1 while locked");
+        KeyKeyStepResult pgUp = s34->handleVirtualKey(VK_SUBTRACT, 0, plain, false, false);
+        Expect(pgUp.handled && pgUp.currentPage == 0 && pgUp.candidateInControl,
+               "Section 34: VK_SUBTRACT returns to page 0 while locked");
+        KeyKeyStepResult unlocked = s34->handleVirtualKey(VK_DECIMAL, 0, plain, false, false);
+        Expect(unlocked.handled && unlocked.candidateVisible && !unlocked.candidateInControl &&
+               unlocked.composingText == L"\u4E3F\u4E36",
+               "Section 34: VK_DECIMAL unlocks locked panel back to live stroke editing");
+        KeyKeyStepResult relocked = s34->handleVirtualKey(VK_NUMPAD0, 0, plain, false, false);
+        std::wstring expectedCand2 = relocked.candidates.size() >= 2 ? relocked.candidates[1] : L"";
+        KeyKeyStepResult sel2 = s34->handleVirtualKey(VK_NUMPAD2, 0, plain, false, false);
+        Expect(sel2.handled && !expectedCand2.empty() && sel2.committedText == expectedCand2,
+               "Section 34: VK_NUMPAD2 commits candidate #2 from locked panel");
+
+        s34->clearComposition();
+        s34->deactivate();
+    }
+
     std::filesystem::remove_all(tempUser, ec);
 
     if (g_failures > 0) {

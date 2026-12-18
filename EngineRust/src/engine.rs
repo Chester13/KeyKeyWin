@@ -249,6 +249,7 @@ struct GenericImConfig {
     send_first_with_space_one_page: bool,
     use_override_table: String,
     use_encoding: String,
+    use_numpad_stroke_keys: bool,
 }
 
 impl GenericImConfig {
@@ -268,6 +269,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                use_numpad_stroke_keys: false,
             }
         } else if lower == "generic-newyale-cin" {
             // Multi-habit Hong Kong Cantonese table (新耶魯 / NewYale): live auto-compose + dynamic usage-frequency.
@@ -283,6 +285,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                use_numpad_stroke_keys: false,
             }
         } else if lower == "generic-simplex5-hk-cin" {
             // Hong Kong Quick 5 (速成五代): 2-key head+tail with default frequency learning.
@@ -298,6 +301,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                use_numpad_stroke_keys: false,
             }
         } else if lower == "generic-stroke5-cin" {
             // Hong Kong 5-Stroke (五筆畫): triple hspnz + wsadz + jkluio keymaps, live prefix compose + frequency.
@@ -313,6 +317,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                use_numpad_stroke_keys: false,
             }
         } else if lower.contains("cj") && lower.ends_with("cin") {
             Self {
@@ -327,6 +332,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: true,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                use_numpad_stroke_keys: false,
             }
         } else if lower.contains("simplex") && lower.ends_with("cin") {
             Self {
@@ -341,6 +347,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                use_numpad_stroke_keys: false,
             }
         } else {
             // Custom Generic .cin tables default to ComposeWhileTyping=false (matching OVIMGeneric.cpp:715);
@@ -357,6 +364,7 @@ impl GenericImConfig {
                 send_first_with_space_one_page: false,
                 use_override_table: String::new(),
                 use_encoding: String::new(),
+                use_numpad_stroke_keys: false,
             }
         }
     }
@@ -1042,6 +1050,10 @@ impl EngineRuntime {
             if let Some(enc) = root.get_str("UseCharactersSupportedByEncoding") {
                 cfg.use_encoding = enc.trim().to_string();
             }
+            if lower == "generic-stroke5-cin" {
+                cfg.use_numpad_stroke_keys =
+                    root.get_bool("UseNumpadStrokeKeys", cfg.use_numpad_stroke_keys);
+            }
         }
         cfg
     }
@@ -1054,6 +1066,29 @@ impl EngineRuntime {
         match_zero_or_more.is_some()
             && module_id.eq_ignore_ascii_case("Generic-stroke5-cin")
             && ch.eq_ignore_ascii_case(&'o')
+    }
+
+    /// Maps physical Numpad keys (`MOD_NUMLOCK`) to canonical 5-Stroke keys when the opt-in G6
+    /// one-handed Numpad mode (`UseNumpadStrokeKeys`) is enabled on `Generic-stroke5-cin`:
+    /// `78945` -> `hspnz` (`一丨丿丶乛`) and `6` -> `o` (`＊` wildcard when `MatchZeroOrMoreChar`
+    /// is configured). Always returns `None` when disabled or for any other input method.
+    fn map_stroke5_numpad_key(
+        module_id: &str,
+        cfg: &GenericImConfig,
+        ch: char,
+    ) -> Option<char> {
+        if !cfg.use_numpad_stroke_keys || !module_id.eq_ignore_ascii_case("Generic-stroke5-cin") {
+            return None;
+        }
+        match ch {
+            '7' => Some('h'),
+            '8' => Some('s'),
+            '9' => Some('p'),
+            '4' => Some('n'),
+            '5' => Some('z'),
+            '6' if cfg.match_zero_or_more_char.is_some() => Some('o'),
+            _ => None,
+        }
     }
 
     fn normalize_generic_query_key(
@@ -2814,7 +2849,7 @@ impl EngineSession {
         }
         let ch = key_code as u8 as char;
         if numlock && !ctrl && !alt {
-            return false;
+            return EngineRuntime::map_stroke5_numpad_key(module_id, &cfg, ch).is_some();
         }
         if shift && ch.is_ascii_alphabetic() && !cin.case_sensitive {
             return true;
@@ -3837,6 +3872,152 @@ impl EngineSession {
                 let raw_ch = c as u8 as char;
                 let ch = raw_ch.to_ascii_lowercase();
                 let numlock = (ov_modifiers & MOD_NUMLOCK) != 0;
+                // Opt-in G6 one-handed Numpad mode for `Generic-stroke5-cin`: intercept `MOD_NUMLOCK`
+                // BEFORE `cand_sel_keys` (`"123456789"`) so live stroke keys (`78945` + `6` wildcard)
+                // and `.` (delete/unlock), `0` (lock/confirm), `+`/`*`/`-`/`/` (page) work cleanly
+                // without being hijacked as candidate selection digits on the 2nd stroke.
+                // Guard `module_id == &self.active_im` so multi-entry `UseOverrideTable` punctuation
+                // popups keep normal `1..9` selection.
+                if numlock {
+                    if let CandidateState::Generic {
+                        live_compose,
+                        module_id,
+                        ..
+                    } = &self.candidates
+                    {
+                        if module_id.eq_ignore_ascii_case("Generic-stroke5-cin")
+                            && module_id == &self.active_im
+                        {
+                            let cfg = rt.generic_im_config(module_id);
+                            if cfg.use_numpad_stroke_keys {
+                                if *live_compose {
+                                    if EngineRuntime::map_stroke5_numpad_key(module_id, &cfg, raw_ch)
+                                        .is_some()
+                                    {
+                                        let has_buffered_wc = self.generic_keys.iter().any(|&k| {
+                                            Some(k) == cfg.match_one_char
+                                                || Some(k) == cfg.match_zero_or_more_char
+                                                || EngineRuntime::is_stroke5_wildcard_alias(
+                                                    module_id,
+                                                    k,
+                                                    cfg.match_zero_or_more_char,
+                                                )
+                                        });
+                                        let is_wc =
+                                            raw_ch == '6' && cfg.match_zero_or_more_char.is_some();
+                                        let max_key_cap = if is_wc || has_buffered_wc {
+                                            cfg.max_radical_length.saturating_add(2)
+                                        } else {
+                                            cfg.max_radical_length
+                                        };
+                                        if self.generic_keys.len() >= max_key_cap {
+                                            let global = self.cand_page * self.per_page()
+                                                + self.cand_highlight;
+                                            let _ = self.apply_candidate_index(rt, global);
+                                            self.close_candidates();
+                                        }
+                                        return None;
+                                    }
+                                    match raw_ch {
+                                        '.' if !self.generic_keys.is_empty() => return None,
+                                        '0' => {
+                                            self.lock_generic_live_compose_if_any();
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                        '+' | '*' => {
+                                            self.lock_generic_live_compose_if_any();
+                                            if pc > 1 {
+                                                self.cand_page = (self.cand_page + 1) % pc;
+                                                self.cand_highlight = 0;
+                                            }
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                        '-' | '/' => {
+                                            self.lock_generic_live_compose_if_any();
+                                            if pc > 1 {
+                                                self.cand_page = if self.cand_page == 0 {
+                                                    pc - 1
+                                                } else {
+                                                    self.cand_page - 1
+                                                };
+                                                self.cand_highlight = 0;
+                                            }
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                        _ => {
+                                            self.beep = true;
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                    }
+                                } else {
+                                    // Locked candidate selection phase (`live_compose == false`):
+                                    match raw_ch {
+                                        '1'..='9' => {
+                                            // Fall through to `cand_sel_keys` below to select slot 1..9
+                                            // (or beep cleanly if `pos >= current_page_len()`).
+                                        }
+                                        '0' => {
+                                            if !self.cand_sel_keys.contains(&'0') {
+                                                let global = self.cand_page * self.per_page()
+                                                    + self.cand_highlight;
+                                                return Some(
+                                                    self.apply_candidate_index(rt, global),
+                                                );
+                                            }
+                                        }
+                                        '+' | '*' => {
+                                            if pc > 1 {
+                                                self.cand_page = (self.cand_page + 1) % pc;
+                                                self.cand_highlight = 0;
+                                            }
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                        '-' | '/' => {
+                                            if pc > 1 {
+                                                self.cand_page = if self.cand_page == 0 {
+                                                    pc - 1
+                                                } else {
+                                                    self.cand_page - 1
+                                                };
+                                                self.cand_highlight = 0;
+                                            }
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                        '.' => {
+                                            if !self.generic_keys.is_empty()
+                                                && cfg.compose_while_typing
+                                            {
+                                                if let CandidateState::Generic {
+                                                    live_compose, ..
+                                                } = &mut self.candidates
+                                                {
+                                                    *live_compose = true;
+                                                }
+                                                self.cand_page = 0;
+                                                self.cand_highlight = 0;
+                                            } else {
+                                                self.close_candidates();
+                                            }
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                        _ => {
+                                            self.beep = true;
+                                            self.state_changed = true;
+                                            return Some(true);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 // Inspect Generic .cin metadata before selkey matching so:
                 // 1) Shift + Alpha commits lowercase English in case-insensitive tables even when
                 //    `%selkey` contains alphabetic keys (e.g. `%selkey asdfghjkl`), and
@@ -6104,23 +6285,63 @@ impl EngineSession {
         if ctrl || alt || !(33..=126).contains(&key_code) {
             return !self.generic_keys.is_empty();
         }
-        let ch = key_code as u8 as char;
+        let mut ch = key_code as u8 as char;
 
-        // Physical Numpad (`MOD_NUMLOCK`): pass through when idle (`OVIMGeneric.cpp:372-380`,
-        // `RPCService.cpp:537-548, 584-595`); discard buffered radicals without beeping and commit
-        // the numpad character when composing with no candidate panel open (`OVIMGeneric.cpp:424, 477-485`).
+        // Physical Numpad (`MOD_NUMLOCK`):
+        // - When opt-in G6 one-handed mode (`UseNumpadStrokeKeys`) is active on `Generic-stroke5-cin`:
+        //   map `78945` -> `hspnz` and `6` -> `o` (`＊` wildcard), `.` -> Backspace, `0/+/*/-//` ->
+        //   compose/lock (supporting `ComposeWhileTyping=false` & 0-match recovery), while idle
+        //   non-stroke Numpad keys pass through cleanly and composing non-stroke keys beep safely.
+        // - Otherwise (default OFF or any other Generic `.cin` module): pass through when idle
+        //   (`OVIMGeneric.cpp:372-380`, `RPCService.cpp:537-548, 584-595`); discard buffered radicals
+        //   without beeping and commit the numpad character when composing with no candidate panel open
+        //   (`OVIMGeneric.cpp:424, 477-485`).
         if numlock && !ctrl && !alt {
-            if self.generic_keys.is_empty() {
-                return false;
+            if cfg.use_numpad_stroke_keys && module_id.eq_ignore_ascii_case("Generic-stroke5-cin") {
+                if let Some(mapped) = EngineRuntime::map_stroke5_numpad_key(module_id, &cfg, ch) {
+                    ch = mapped;
+                } else if ch == '.' {
+                    if !self.generic_keys.is_empty() {
+                        self.generic_keys.pop();
+                        self.close_candidates();
+                        if cfg.compose_while_typing && !self.generic_keys.is_empty() {
+                            self.compose_generic(rt, module_id, &cin, &cfg, false, true);
+                        }
+                        self.state_changed = true;
+                        return true;
+                    }
+                    return false;
+                } else if matches!(ch, '0' | '+' | '*' | '-' | '/') {
+                    if self.generic_keys.is_empty() {
+                        return false;
+                    }
+                    self.compose_generic(rt, module_id, &cin, &cfg, ch == '0', false);
+                    if !self.candidates.is_visible() && self.committed.is_empty() {
+                        self.beep = true;
+                        self.state_changed = true;
+                    }
+                    return true;
+                } else {
+                    if self.generic_keys.is_empty() {
+                        return false;
+                    }
+                    self.beep = true;
+                    self.state_changed = true;
+                    return true;
+                }
+            } else {
+                if self.generic_keys.is_empty() {
+                    return false;
+                }
+                self.generic_keys.clear();
+                self.close_candidates();
+                self.finalize_commit(rt, &ch.to_string());
+                return true;
             }
-            self.generic_keys.clear();
-            self.close_candidates();
-            self.finalize_commit(rt, &ch.to_string());
-            return true;
         }
 
         // Shift + Alpha commits lowercase English directly in case-insensitive tables (`OVIMGeneric.cpp:382-415`).
-        if shift && ch.is_ascii_alphabetic() && !cin.case_sensitive {
+        if !numlock && shift && ch.is_ascii_alphabetic() && !cin.case_sensitive {
             self.generic_keys.clear();
             self.close_candidates();
             self.finalize_commit(rt, &ch.to_ascii_lowercase().to_string());
@@ -6129,7 +6350,7 @@ impl EngineSession {
 
         // Cangjie/Generic `UseOverrideTable` (e.g. `Punctuations-cj-mixedwidth-cin` / `Punctuations-cj-halfwidth-cin`)
         // runs BEFORE radical lookup when the reading buffer is empty.
-        if self.generic_keys.is_empty() && !cfg.use_override_table.is_empty() {
+        if !numlock && self.generic_keys.is_empty() && !cfg.use_override_table.is_empty() {
             if let Some(ov) = rt.lookup_cin_table(&cfg.use_override_table) {
                 let ov_items = ov.lookup_exact(&ch.to_string());
                 if ov_items.len() == 1 {
@@ -6152,7 +6373,7 @@ impl EngineSession {
             }
         }
 
-        let allow_key = !shift || !ch.is_ascii_alphabetic() || cin.case_sensitive;
+        let allow_key = numlock || !shift || !ch.is_ascii_alphabetic() || cin.case_sensitive;
         // Guard legacy `.cin` files (such as Relaxhk.cin) that list unused ASCII digits (`1..6`) in
         // `%keyname`/`%endkey` while zero `%chardef` keys actually use those digits:
         //  - When idle, let unused digits pass straight through to the host application.
@@ -11209,6 +11430,285 @@ abc 乙
         let st_live = sess.handle_ov_key(&mut rt, b'h' as u32, 0, "");
         assert!(st_live.candidate_visible);
         assert_eq!(st_live.all_candidates.len(), 128);
+
+        sess.deactivate(&mut rt);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_stroke5_opt_in_g6_numpad_one_hand_mode() {
+        let root = std::env::temp_dir().join(format!("kk_stroke5_g6_numpad_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        let stroke_cin = CinTable::parse_str(
+            "Generic-stroke5-cin",
+            "%gen_inp\n%ename Stroke5\n%tcname 五筆畫\n%selkey 123456789\n%keyname begin\nh 一\nw 一\nj 一\ns 丨\nk 丨\np 丿\na 丿\nl 丿\nn 丶\nd 丶\nu 丶\nz 乛\ni 乛\no ＊\n%keyname end\n%chardef begin\nh 一\npn 人\npn 入\npn 八\npnh 今\npns 介\npnp 從\npnn 父\npnz 分\npnhh 全\npnhs 金\npnhp 企\npnhn 令\npnhz 合\npnzz 貧\npnhsz 拿\nszhh 日\n%chardef end\n",
+        )
+        .unwrap();
+        let cj5_cin = CinTable::parse_str(
+            "Generic-cj5-hk-cin",
+            "%gen_inp\n%ename Cangjie5\n%tcname 倉頡五代（香港）\n%selkey 123456789\n%keyname begin\na 日\n%keyname end\n%chardef begin\na 日\n%chardef end\n",
+        )
+        .unwrap();
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.15-test".to_string(),
+            unigrams: BTreeMap::new(),
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![stroke_cin, cj5_cin],
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>Generic-stroke5-cin</string></dict></plist>\n",
+        )
+        .unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        let all_numpad_chars: &[char] = &[
+            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '+', '-', '*', '/',
+        ];
+
+        // 1. Default OFF: every physical Numpad key passes through cleanly when idle.
+        for &ch in all_numpad_chars {
+            assert!(
+                !sess.test_ov_key(&mut rt, ch as u32, MOD_NUMLOCK),
+                "Default OFF: idle NumPad '{}' must return test_ov_key=false",
+                ch
+            );
+            let step = sess.handle_ov_key(&mut rt, ch as u32, MOD_NUMLOCK, "");
+            assert!(
+                !step.handled,
+                "Default OFF: idle NumPad '{}' must pass through unhandled",
+                ch
+            );
+        }
+
+        // 2. Enable opt-in `UseNumpadStrokeKeys = true` in `Generic-stroke5-cin.plist`.
+        let st5_plist = user_dir.join("com.keykeywin.KeyKey.Generic-stroke5-cin.plist");
+        fs::write(
+            &st5_plist,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n  <key>UseNumpadStrokeKeys</key><string>true</string>\n</dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+
+        // 2a. Other IM (`Generic-cj5-hk-cin`) ignores Stroke5's Numpad mode completely.
+        assert!(rt.set_primary_input_method("Generic-cj5-hk-cin"));
+        sess.activate(&mut rt);
+        for &ch in all_numpad_chars {
+            assert!(!sess.test_ov_key(&mut rt, ch as u32, MOD_NUMLOCK));
+            assert!(!sess.handle_ov_key(&mut rt, ch as u32, MOD_NUMLOCK, "").handled);
+        }
+        assert!(rt.set_primary_input_method("Generic-stroke5-cin"));
+        sess.activate(&mut rt);
+
+        // 2b. Idle bijection: only `7 8 9 4 5 6` start composition; `0 1 2 3 . + - * /` pass through.
+        for &ch in all_numpad_chars {
+            let expected = matches!(ch, '7' | '8' | '9' | '4' | '5' | '6');
+            let tested = sess.test_ov_key(&mut rt, ch as u32, MOD_NUMLOCK);
+            assert_eq!(
+                tested, expected,
+                "Idle NumPad '{}' test_ov_key mismatch",
+                ch
+            );
+            let step = sess.handle_ov_key(&mut rt, ch as u32, MOD_NUMLOCK, "");
+            assert_eq!(
+                step.handled, tested,
+                "Idle NumPad '{}' test_ov_key/handle_ov_key bijection mismatch",
+                ch
+            );
+            if step.handled {
+                let _ = sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+            }
+        }
+
+        // 2c. `9 4` (丿丶) -> Return commits `人`; `8 5 7 7` (丨乛一一) -> Space commits `日`.
+        let s1 = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        assert!(s1.handled && s1.composing_text == "丿" && s1.candidate_visible && !s1.candidate_in_control);
+        let s2 = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        assert!(s2.handled && s2.composing_text == "丿丶" && s2.candidate_visible && !s2.candidate_in_control);
+        assert!(s2.page_count >= 2, "pn prefix should span at least 2 pages for paging checks");
+        let commit_ren = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_eq!(commit_ren.committed_text, "人");
+
+        let mut st_ri = StepSnapshot::default();
+        for ch in [b'8', b'5', b'7', b'7'] {
+            assert!(sess.test_ov_key(&mut rt, ch as u32, MOD_NUMLOCK));
+            st_ri = sess.handle_ov_key(&mut rt, ch as u32, MOD_NUMLOCK, "");
+        }
+        assert_eq!(st_ri.composing_text, "丨乛一一");
+        let commit_ri = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert_eq!(commit_ri.committed_text, "日");
+
+        // 2d. `6` wildcard (`9 4 6 5` -> `丿丶＊乛` surfaces both `分` and `合`).
+        let mut st_wc = StepSnapshot::default();
+        for ch in [b'9', b'4', b'6', b'5'] {
+            st_wc = sess.handle_ov_key(&mut rt, ch as u32, MOD_NUMLOCK, "");
+        }
+        assert_eq!(st_wc.composing_text, "丿丶＊乛");
+        assert!(
+            st_wc.all_candidates.iter().any(|c| c == "分")
+                && st_wc.all_candidates.iter().any(|c| c == "合"),
+            "NumPad wildcard `9465` must surface 分 and 合, got {:?}",
+            st_wc.all_candidates
+        );
+        let _ = sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 2e. Live stroke `.` deletes last stroke (`丿丶` -> `丿` -> empty) and idle `.` passes through.
+        let _ = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let _ = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        let del1 = sess.handle_ov_key(&mut rt, b'.' as u32, MOD_NUMLOCK, "");
+        assert!(del1.handled && del1.composing_text == "丿" && del1.candidate_visible);
+        let del2 = sess.handle_ov_key(&mut rt, b'.' as u32, MOD_NUMLOCK, "");
+        assert!(del2.handled && del2.composing_text.is_empty() && !del2.candidate_visible);
+        let del_idle = sess.handle_ov_key(&mut rt, b'.' as u32, MOD_NUMLOCK, "");
+        assert!(!del_idle.handled, "Idle NumPad '.' must pass through after buffer clears");
+
+        // 2f. During live compose, NumPad `1/2/3` beep without discarding strokes, while main-keyboard
+        //     top-row `2` (`!numlock`) still selects candidate #2 immediately.
+        let _ = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let _ = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        for guard_key in [b'1', b'2', b'3'] {
+            assert!(sess.test_ov_key(&mut rt, guard_key as u32, MOD_NUMLOCK));
+            let res = sess.handle_ov_key(&mut rt, guard_key as u32, MOD_NUMLOCK, "");
+            assert!(
+                res.handled && res.beep && res.committed_text.is_empty() && res.composing_text == "丿丶",
+                "Live NumPad '{}' must beep safely without discarding strokes",
+                guard_key as char
+            );
+        }
+        let main_row_sel = sess.handle_ov_key(&mut rt, b'2' as u32, 0, "");
+        assert_eq!(main_row_sel.committed_text, "入");
+
+        // 2g. `NumPad 0` locks (`candidate_in_control=true`), `+`/`*`/`-`/`/` page, `.` unlocks back
+        //     to live stroke editing, `0` re-locks -> `NumPad 2` selects `#2` (`入`), and `0` while
+        //     locked commits highlighted `#1` (`人`).
+        let _ = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let _ = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        let locked = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_NUMLOCK, "");
+        assert!(locked.handled && locked.candidate_visible && locked.candidate_in_control);
+        assert_eq!(locked.current_page, 0);
+
+        let pg_plus = sess.handle_ov_key(&mut rt, b'+' as u32, MOD_NUMLOCK, "");
+        assert!(pg_plus.handled && pg_plus.current_page == 1 && pg_plus.candidate_in_control);
+        let pg_minus = sess.handle_ov_key(&mut rt, b'-' as u32, MOD_NUMLOCK, "");
+        assert!(pg_minus.handled && pg_minus.current_page == 0 && pg_minus.candidate_in_control);
+        let pg_star = sess.handle_ov_key(&mut rt, b'*' as u32, MOD_NUMLOCK, "");
+        assert!(pg_star.handled && pg_star.current_page == 1);
+        let pg_slash = sess.handle_ov_key(&mut rt, b'/' as u32, MOD_NUMLOCK, "");
+        assert!(pg_slash.handled && pg_slash.current_page == 0);
+
+        // `.` while locked unlocks back to live stroke editing (keeping `丿丶`), then `7` extends to `丿丶一`!
+        let unlocked = sess.handle_ov_key(&mut rt, b'.' as u32, MOD_NUMLOCK, "");
+        assert!(unlocked.handled && unlocked.candidate_visible && !unlocked.candidate_in_control && unlocked.composing_text == "丿丶");
+        let extended = sess.handle_ov_key(&mut rt, b'7' as u32, MOD_NUMLOCK, "");
+        assert!(extended.handled && extended.composing_text == "丿丶一");
+        let popped = sess.handle_ov_key(&mut rt, b'.' as u32, MOD_NUMLOCK, "");
+        assert!(popped.handled && popped.composing_text == "丿丶");
+
+        // Lock with `0` -> verify MRU order (`入` promoted to #1 in step 2f, `人` at #2)
+        // and select `#2` (`人`) with `NumPad 2` (promoting `人` back to #1).
+        let locked2 = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_NUMLOCK, "");
+        assert!(locked2.handled && locked2.candidate_in_control);
+        assert_eq!(locked2.candidates[0], "入");
+        assert_eq!(locked2.candidates[1], "人");
+        // Verify `test_ov_key == true` for all Numpad keys while locked panel is open.
+        for &ch in all_numpad_chars {
+            assert!(
+                sess.test_ov_key(&mut rt, ch as u32, MOD_NUMLOCK),
+                "Locked NumPad '{}' must return test_ov_key=true",
+                ch
+            );
+        }
+        let pick2 = sess.handle_ov_key(&mut rt, b'2' as u32, MOD_NUMLOCK, "");
+        assert!(pick2.handled && pick2.committed_text == "人");
+
+        // Lock with `0` -> press `0` again to commit highlighted `#1` (`人`)
+        let _ = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let _ = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        let _ = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_NUMLOCK, "");
+        let confirm0 = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_NUMLOCK, "");
+        assert!(confirm0.handled && confirm0.committed_text == "人");
+
+        // Live `+` directly locks & advances to page 1 without needing `0` first.
+        let _ = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let _ = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        let live_pg = sess.handle_ov_key(&mut rt, b'+' as u32, MOD_NUMLOCK, "");
+        assert!(live_pg.handled && live_pg.candidate_in_control && live_pg.current_page == 1);
+        let _ = sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 2h. Clearing `MatchZeroOrMoreChar = ""` disables `NumPad 6` cleanly.
+        fs::write(
+            &st5_plist,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n  <key>UseNumpadStrokeKeys</key><string>true</string>\n  <key>MatchZeroOrMoreChar</key><string></string>\n</dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        assert!(!sess.test_ov_key(&mut rt, b'6' as u32, MOD_NUMLOCK));
+        assert!(!sess.handle_ov_key(&mut rt, b'6' as u32, MOD_NUMLOCK, "").handled);
+        let _ = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let live_no_wc6 = sess.handle_ov_key(&mut rt, b'6' as u32, MOD_NUMLOCK, "");
+        assert!(live_no_wc6.handled && live_no_wc6.beep && live_no_wc6.composing_text == "丿");
+        let _ = sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 2i. `ComposeWhileTyping = false` + `UseNumpadStrokeKeys = true`:
+        //     `9 4` -> `0` opens locked list -> `.` closes candidates without leaving stale items
+        //     (keeping `丿丶`) -> `7` extends to `丿丶一` -> `0` composes fresh `pnh` candidates (`今`),
+        //     and `9 4` -> `0` -> `1` commits `人`.
+        fs::write(
+            &st5_plist,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n  <key>UseNumpadStrokeKeys</key><string>true</string>\n  <key>ComposeWhileTyping</key><string>false</string>\n</dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        let c1 = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let c2 = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        assert!(c1.handled && c2.handled && !c2.candidate_visible && c2.composing_text == "丿丶");
+        let c0 = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_NUMLOCK, "");
+        assert!(c0.handled && c0.candidate_visible && c0.candidate_in_control);
+        let c_dot = sess.handle_ov_key(&mut rt, b'.' as u32, MOD_NUMLOCK, "");
+        assert!(
+            c_dot.handled && !c_dot.candidate_visible && c_dot.composing_text == "丿丶",
+            "With ComposeWhileTyping=false, locked NumPad '.' must close candidates while keeping strokes"
+        );
+        let c7 = sess.handle_ov_key(&mut rt, b'7' as u32, MOD_NUMLOCK, "");
+        assert!(
+            c7.handled && !c7.candidate_visible && c7.composing_text == "丿丶一",
+            "With ComposeWhileTyping=false, extending after '.' must keep candidates closed (no stale pn list)"
+        );
+        let c0_pnh = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_NUMLOCK, "");
+        assert!(
+            c0_pnh.handled
+                && c0_pnh.candidate_visible
+                && c0_pnh.candidate_in_control
+                && c0_pnh.candidates.first().map(|s| s.as_str()) == Some("今"),
+            "Fresh NumPad '0' on pnh must compose 今 (not stale pn), got {:?}",
+            c0_pnh.candidates
+        );
+        let c_pick_jin = sess.handle_ov_key(&mut rt, b'1' as u32, MOD_NUMLOCK, "");
+        assert!(c_pick_jin.handled && c_pick_jin.committed_text == "今");
+
+        let _ = sess.handle_ov_key(&mut rt, b'9' as u32, MOD_NUMLOCK, "");
+        let _ = sess.handle_ov_key(&mut rt, b'4' as u32, MOD_NUMLOCK, "");
+        let c0_ren = sess.handle_ov_key(&mut rt, b'0' as u32, MOD_NUMLOCK, "");
+        assert!(c0_ren.handled && c0_ren.candidate_visible && c0_ren.candidate_in_control);
+        let c_pick = sess.handle_ov_key(&mut rt, b'1' as u32, MOD_NUMLOCK, "");
+        assert!(c_pick.handled && c_pick.committed_text == "人");
 
         sess.deactivate(&mut rt);
         drop(rt);

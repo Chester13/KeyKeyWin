@@ -693,6 +693,7 @@ namespace KeyKeyPreferences
             string defMatchOne = "?";
             string defMatchMore = "*";
             bool seedCangjieExtras = false;
+            bool isStroke5 = (lower == "generic-stroke5-cin");
 
             CinTableInfo effectiveInfo = parsedInfo;
             if (effectiveInfo == null && !string.IsNullOrWhiteSpace(userDir) && !IsBuiltInGenericModule(moduleId))
@@ -802,6 +803,10 @@ namespace KeyKeyPreferences
             {
                 if (!doc.Strings.ContainsKey("UseOverrideTable")) doc.SetString("UseOverrideTable", string.Empty);
                 if (!doc.Strings.ContainsKey("UseCharactersSupportedByEncoding")) doc.SetString("UseCharactersSupportedByEncoding", string.Empty);
+            }
+            if (isStroke5 && !doc.Strings.ContainsKey("UseNumpadStrokeKeys"))
+            {
+                doc.SetBool("UseNumpadStrokeKeys", false);
             }
             return doc;
         }

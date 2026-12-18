@@ -167,7 +167,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 | **Cangjie 5 HK (`倉頡五代（香港）`)** | `倉` | Hong Kong Cangjie 5 table preserving HK glyph shapes (`裏`, `着`, `羣`, `啓`, `邨`, `滙`, `恒`, `麪`) and paired `<head>*<tail>` wildcard priority. |
 | **Quick 3 (`速成三代`)** | `速` | Classic KeyKey Quick 3 with curated-base NFC deduplication, zero PUA tofu glyphs, and independent `3代` preferences. |
 | **Cangjie 3 (`倉頡三代`)** | `倉` | Classic KeyKey Cangjie 3 matching traditional leading-candidate order (`hi → 么/鬼`, `oinr → 含`, `rmhqo → 跌`) with zero PUA tofu glyphs. |
-| **5-Stroke (`五筆畫`)** | `筆` | Supports standard `hspnz`, Hong Kong Cantonese `wsadz`, and macOS / G6 `jklui` (`o` = `*` wildcard) keymaps simultaneously. |
+| **5-Stroke (`五筆畫`)** | `筆` | Supports standard `hspnz`, Hong Kong Cantonese `wsadz`, and macOS / G6 `jklui` (`o` = `*` wildcard) keymaps simultaneously, plus an opt-in G6 one-handed Numpad mode (`78945 = 一丨丿丶乛`, `6 = *`, `. = delete/unlock`, `0 = lock for 1–9 selection`, `+ / - = page`, enabled in **Preferences → Generic → 5-Stroke**). |
 | **Smart Phonetic (`好打注音`)** | `注` | Continuous Traditional Chinese Bopomofo Viterbi engine backed by the 2026 McBopomofo + OpenFormosa corpus, with `BopomofoCorrection`. |
 | **Traditional Phonetic (`傳統注音`)** | `注` | Classic character-by-character Bopomofo with independent keyboard layout and optional Big5 filter. |
 | **Custom `.cin` Tables (`自訂碼表`)** | `泛` | Double-click or drag-and-drop any UTF-8, UTF-16, or Big5/CP950 `.cin` table (`HK.cin`, etc.) with live auto-compose, `1–9, 0` fallback, `%keep_key_case`, HKSCS Plane-2 (`𨋢`), and accumulated frequency ordering. |
