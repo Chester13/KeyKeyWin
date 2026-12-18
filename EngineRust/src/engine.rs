@@ -9361,7 +9361,11 @@ go 哥
         newyale.scname = "新耶鲁".to_string();
 
         let pair_count: usize = newyale.entries.values().map(|v| v.len()).sum();
-        assert_eq!(pair_count, 160_070, "Bundled NewYale.cin must preserve all 160,070 %chardef pairs");
+        assert_eq!(pair_count, 179_651, "Bundled NewYale.cin v1.0.0 must preserve all 179,651 %chardef pairs");
+        assert!(newyale.lookup_exact("ho").iter().any(|s| s == "好"), "NewYale v1.0.0 'ho' must include 好");
+        assert!(newyale.lookup_exact("shueng").iter().any(|s| s == "想"), "NewYale v1.0.0 'shueng' must include 想");
+        assert!(newyale.lookup_exact("hom").iter().any(|s| s == "磡"), "NewYale v1.0.0 'hom' must include 磡");
+        assert!(newyale.lookup_exact("dong").iter().any(|s| s == "東"), "NewYale v1.0.0 'dong' must include 東");
 
         // Ranking verification: colloquial 撐 on Page 1, bound morpheme 麼 ahead of 仫/耱,
         // HK standard 床/群 ahead of 牀/羣, unified ngo/or/ngoh/ngor/oh, and Jyutping demoted last on colliding j- keys.

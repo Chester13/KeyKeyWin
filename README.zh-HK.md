@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.12" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyWin/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.13" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyWin"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="Windows 11 x64 與 WOW64 x86" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
@@ -76,13 +76,13 @@
 
 | 安裝檔案 | 說明 | 檔案大小 |
 | :--- | :--- | ---: |
-| **[`KeyKeyWin-Setup-1.0.12.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.12/KeyKeyWin-Setup-1.0.12.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~15.3 MiB` |
-| [`KeyKeyWin-Portable-1.0.12-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.12/KeyKeyWin-Portable-1.0.12-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~14.8 MiB` |
-| [所有版本（`v1.0.12`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.12/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
+| **[`KeyKeyWin-Setup-1.0.13.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Setup-1.0.13.exe)** | **推薦：** 單檔 Windows 11 圖形介面安裝程式（`繁體中文` / `English` / `简体中文`） | `~15.3 MiB` |
+| [`KeyKeyWin-Portable-1.0.13-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Portable-1.0.13-win11.zip) | 免安裝壓縮包（內附 PowerShell 安裝／移除腳本） | `~14.8 MiB` |
+| [所有版本（`v1.0.13`）](https://github.com/keithligh/KeyKeyWin/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/SHA256SUMS.txt)（精確檔案大小與 SHA-256 校驗值） | - |
 
 ### 3 步圖形介面安裝（安裝後請重新啟動 Windows）
 
-1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.12.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.12/KeyKeyWin-Setup-1.0.12.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
+1. **下載並雙擊 [`KeyKeyWin-Setup-1.0.13.exe`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Setup-1.0.13.exe)** *（由於屬未簽署的開源執行檔，若 Windows SmartScreen 彈出提示，按「**其他資訊**」→「**仍要執行**」即可）*。
 2. **一頁完成個人化設定：** 點按「**下一步 &gt;**」，選擇介面語言（`繁體中文`、`简体中文` 或 `English`）、預設主要輸入法（*智慧粵語：新耶魯*、*新耶魯單字 `.cin`*、*智慧粵語：傳統耶魯*、*鬆馳粵拼（RelaxHK）*、*速成五代（香港）*、*倉頡五代（香港）*、*速成三代*、*倉頡三代*、*五筆畫*、*好打注音* 或 *智慧粵語：香港粵拼*）及配色風格（*Windows 11 自動深淺色* 或 *經典 KeyKey 紫黑主題*），亦可在精靈內直接預先匯入自訂 `.cin` 檔案，然後按「**立即安裝**」。
 3. **完成安裝後請重新啟動 Windows，再於任何位置按 `Win + Space`** 切換至 **KeyKey**。重新啟動可確保所有系統視窗與應用程式完整載入新版 KeyKeyWin 引擎並正常運作。
 
@@ -98,9 +98,9 @@
 
 - **靜默圖形安裝程式：**
   ```powershell
-  .\KeyKeyWin-Setup-1.0.12.exe --quiet
+  .\KeyKeyWin-Setup-1.0.13.exe --quiet
   ```
-- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.12-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.12/KeyKeyWin-Portable-1.0.12-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
+- **免安裝 ZIP 壓縮包：** 解壓 [`KeyKeyWin-Portable-1.0.13-win11.zip`](https://github.com/keithligh/KeyKeyWin/releases/download/v1.0.13/KeyKeyWin-Portable-1.0.13-win11.zip) 後雙擊 `Install-KeyKeyWin.cmd`，或於 PowerShell 執行：
   ```powershell
   powershell -ExecutionPolicy Bypass -File KeyKeyWin\Install-KeyKeyWin.ps1
   ```
@@ -162,7 +162,7 @@
 | :--- | :---: | :--- |
 | **智慧粵語（`SmartCantonese`）** | `粵` | 連續多音節 Viterbi 引擎，支援**新耶魯（NewYale，跨習慣融合預設）**、**耶魯粵語**（原生支援低調 `-h` 如 `yaht → 日`、`mh → 唔`、`haih → 係`，以及字母標調 `v/x/q` 與可選數字聲調 `1–6`）、**劉錫祥**、**教院拼音**及**香港粵拼（LSHK Jyutping，最低優先次序）**；預設**新耶魯**內建單步口語懶音容錯（偏好設定另提供嚴格方案／雙步懶音容錯開關，以及預設停用的 2–4 字首字母簡拼如 `mgs → 唔該晒`、`gdw → 廣東話`）、每鍵即時 `1–9, 0` 選字、由左至右漸進選詞，以及新耶魯／耶魯／劉錫祥／教院／粵拼反查。 |
 | **鬆馳粵拼（`RelaxHK`）** | `鬆` | 作者 Keith Li 個人持續修訂的粵拼 `.cin` 碼表（`DataTables/Relaxhk.cin`，共 11,671 筆字根對照），提供寬鬆拼法容錯並接受多種常見廣東話懶音變體，支援即時選字、空白鍵翻頁與常用字置頂（MRU）。 |
-| **新耶魯（`NewYale`）** | `耶` | 內建跨習慣香港粵語單字 `.cin` 碼表（`DataTables/NewYale.cin`，源自 [`keithligh/NewYale`](https://github.com/keithligh/NewYale)，共 160,070 筆對照／2,278 鍵／27,050 字），融合耶魯、劉錫祥、傳統香港人名／地名、教院、廣東拼音（粵拼排最後）並具單步懶音容錯，支援即時選字、空白鍵翻頁與動態常用字學習。 |
+| **新耶魯（`NewYale`）** | `耶` | 內建跨習慣香港粵語單字 `.cin` 碼表（`DataTables/NewYale.cin`，源自 [`keithligh/NewYale`](https://github.com/keithligh/NewYale)，共 179,651 筆對照／2,488 鍵／27,050 字），融合耶魯、劉錫祥、傳統香港人名／地名、教院、廣東拼音（粵拼排最後）並具單步懶音容錯，支援即時選字、空白鍵翻頁與動態常用字學習。 |
 | **速成五代（香港）** | `速` | 正宗香港五代速成，預設開啟常用字置頂動態排序，完整覆蓋香港標準字形與 HKSCS 字元。 |
 | **倉頡五代（香港）** | `倉` | 香港倉頡五代碼表，保留香港標準寫法（`裏`、`着`、`羣`、`啓`、`邨`、`滙`、`恒`、`麪`），並支援 `<首碼>*<尾碼>` 配對萬用字元優先排序。 |
 | **速成三代** | `速` | 經典 KeyKey 速成三代，經精選字表 NFC 正規化去重，徹底清除 PUA 亂碼豆腐字，並具備獨立的 `3代` 偏好設定。 |
@@ -196,7 +196,7 @@
 
 **KeyKeyWin** 是**由零編寫的淨室架構（Clean-Room Build），並非舊版分支（Fork）**，亦不因遷就跨平台抽象層而犧牲桌面體驗；每個子系統均專為 **Windows 11 與未來各代 Windows** 的長遠穩定運作而設。
 
-| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.12`，2026） |
+| 比較項目 | 2009 舊版 KeyKey／傳統封裝 | KeyKeyWin（`v1.0.13`，2026） |
 | :--- | :--- | :--- |
 | **語言核心引擎** | C++98 原始指標、2009 SQLite `3.6.11` 與 2007 Expat `2.0.1` | 純 Rust `EngineRust/`，**零外部 Cargo 套件**，靜態連結 CRT（`/MT`、`+crt-static`，**免裝 VC++ 執行階段**） |
 | **詞庫記憶體佔用** | 每鍵查詢 SQLite 或每個程式各自載入獨立複本 | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `35 MB`）** 零拷貝 `MapViewOfFile` 跨所有 `x64` 與 `WOW64` 程式共享實體記憶體（約 `15.3 MiB` 安裝包） |
@@ -299,7 +299,7 @@ ctest --test-dir build-x64 --output-on-failure
 Tools\Build-KeyKeyWin.bat x86
 ctest --test-dir build-x86 --output-on-failure
 
-# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.12.exe）、免安裝 ZIP 與 SHA256SUMS.txt
+# 6. 打包單檔圖形安裝程式（dist\KeyKeyWin-Setup-1.0.13.exe）、免安裝 ZIP 與 SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File Packaging\Windows\Stage-Distribution.ps1
 ```
 

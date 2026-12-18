@@ -865,11 +865,12 @@ fn newyale_render_layer_b_non_jyutping(base: &str) -> Vec<(String, ToneFilter, u
         let s_fins: &[(&str, bool)] = match fin {
             "aa" => &[("a", true)],
             "o" => &[("oh", true), ("o", true)],
+            "ou" => &[("o", true)],
             "u" => &[("oo", true), ("u", true)],
             "ui" => &[("ooi", true), ("ui", true)],
             "un" => &[("oon", true), ("un", true)],
             "ut" => &[("oot", true), ("ut", true)],
-            "oe" => &[("eu", true)],
+            "oe" => &[("euh", true), ("eu", true)],
             "oeng" => &[("eung", true)],
             "oek" => &[("euk", true)],
             "eoi" => &[("ui", true)],
@@ -887,9 +888,12 @@ fn newyale_render_layer_b_non_jyutping(base: &str) -> Vec<(String, ToneFilter, u
                 add(format!("{s_init}{sf}"), ToneFilter::Any, if prim { 1 } else { 3 });
             }
         }
+        if init == "w" && matches!(fin, "ui" | "un" | "ut") {
+            add(format!("oo{}", &fin[1..]), ToneFilter::Any, 3);
+        }
     }
 
-    // Layer B3: Traditional HK / HKID / English-style / Meyer-Wempe (rank 2 for primary, rank 3 for secondary)
+    // Layer B3: Two-branch historical HK (Eitel/Dyer-Ball, 1888 SR, Meyer-Wempe) & English habits
     if init == "j" && fin == "yu" {
         add("yu".to_string(), ToneFilter::Any, 2);
         add("yue".to_string(), ToneFilter::Any, 2);
@@ -897,6 +901,7 @@ fn newyale_render_layer_b_non_jyutping(base: &str) -> Vec<(String, ToneFilter, u
     } else if init == "j" && fin == "yun" {
         add("yuen".to_string(), ToneFilter::Any, 2);
         add("uen".to_string(), ToneFilter::Any, 3);
+        add("un".to_string(), ToneFilter::Any, 3);
     } else if init == "j" && fin == "yut" {
         add("yuet".to_string(), ToneFilter::Any, 2);
         add("uet".to_string(), ToneFilter::Any, 3);
@@ -904,6 +909,7 @@ fn newyale_render_layer_b_non_jyutping(base: &str) -> Vec<(String, ToneFilter, u
         add("wu".to_string(), ToneFilter::Any, 2);
         add("woo".to_string(), ToneFilter::Any, 3);
         add("u".to_string(), ToneFilter::Any, 3);
+        add("oo".to_string(), ToneFilter::Any, 3);
     } else {
         let mut hk_inits: Vec<(&str, bool)> = Vec::new();
         match init {
@@ -932,7 +938,7 @@ fn newyale_render_layer_b_non_jyutping(base: &str) -> Vec<(String, ToneFilter, u
             }
             "j" => {
                 hk_inits.push(("y", true));
-                if matches!(fin, "ip" | "ik" | "im" | "in" | "ing" | "it") {
+                if matches!(fin, "i" | "iu" | "ip" | "ik" | "im" | "in" | "ing" | "it") {
                     hk_inits.push(("", false));
                 }
             }
@@ -946,14 +952,13 @@ fn newyale_render_layer_b_non_jyutping(base: &str) -> Vec<(String, ToneFilter, u
                     hk_fins.push(("ah", false));
                 }
             }
-            "aai" | "ai" => hk_fins.push(("ai", true)),
-            "aau" | "au" => hk_fins.push(("au", true)),
-            "aam" | "am" => hk_fins.push(("am", true)),
-            "aan" | "an" => hk_fins.push(("an", true)),
-            "aang" | "ang" => hk_fins.push(("ang", true)),
-            "aap" | "ap" => hk_fins.push(("ap", true)),
-            "aat" | "at" => hk_fins.push(("at", true)),
-            "aak" | "ak" => hk_fins.push(("ak", true)),
+            "aai" | "aau" | "aam" | "aan" | "aang" | "aap" | "aat" | "aak" => {
+                hk_fins.push((&fin[1..], true));
+                hk_fins.push((fin, false));
+            }
+            "ai" | "au" | "am" | "an" | "ang" | "ap" | "at" | "ak" => {
+                hk_fins.push((fin, true));
+            }
             "ei" => {
                 hk_fins.push(("ei", true));
                 hk_fins.push(("i", true));
@@ -1011,26 +1016,57 @@ fn newyale_render_layer_b_non_jyutping(base: &str) -> Vec<(String, ToneFilter, u
                 add(format!("{hi}{hf}"), ToneFilter::Any, if ip && fp { 2 } else { 3 });
             }
         }
+        if init == "w" && matches!(fin, "ui" | "un" | "ut") {
+            add(format!("oo{}", &fin[1..]), ToneFilter::Any, 3);
+        }
     }
 
     let hab_fins: &[&str] = match fin {
         "oi" => &["oy"],
         "am" => &["um"],
         "ap" => &["up"],
+        "an" => &["un", "en"],
+        "at" => &["ut"],
+        "ang" => &["eng"],
+        "ak" => &["uck"],
         "au" => &["ow"],
+        "aai" => &["ai", "ay"],
+        "aau" => &["au"],
+        "aam" => &["am"],
+        "aan" => &["an"],
+        "aang" => &["ang"],
+        "aap" => &["ap"],
+        "aat" => &["at"],
+        "aak" => &["ak"],
         "ou" => &["oo"],
         "o" => &["or", "aw"],
-        "ei" | "ai" | "aai" => &["ay"],
+        "ok" => &["ock"],
+        "ung" => &["ong"],
+        "uk" => &["ok"],
+        "e" => &["eah", "ea"],
+        "ei" | "ai" => &["ay"],
+        "ik" => &["ick"],
         "iu" => &["ew", "iew"],
-        "oe" => &["ur"],
-        "oeng" => &["eong", "oeng"],
-        "oek" => &["oek"],
+        "oe" => &["oeh", "ur", "er"],
+        "oeng" => &["eong", "oeng", "ueng"],
+        "oek" => &["oek", "uek"],
         "i" => &["ee"],
         _ => &[],
     };
     for &hi in newyale_both_habitual_inits(init) {
         for &vf in hab_fins {
             add(format!("{hi}{vf}"), ToneFilter::Any, 3);
+        }
+    }
+    if matches!(init, "" | "g" | "k" | "h" | "ng") {
+        if fin == "am" {
+            for &hi in newyale_both_habitual_inits(init) {
+                add(format!("{hi}om"), ToneFilter::Any, 3);
+            }
+        } else if fin == "ap" {
+            for &hi in newyale_both_habitual_inits(init) {
+                add(format!("{hi}op"), ToneFilter::Any, 3);
+            }
         }
     }
     match base {
@@ -8256,6 +8292,26 @@ mod tests {
             assert!(
                 pos_non < pos_jp,
                 "NewYale `{key}` must rank non-Jyutping `{non_jp_base}` (#{pos_non}) before Jyutping `{jp_base}` (#{pos_jp})"
+            );
+        }
+
+        // NewYale v1.0.0 everyday HK & historical two-branch 1888/1947 spellings.
+        for (key, expected_base) in [
+            ("ho", "hou"),
+            ("euh", "oe"),
+            ("oon", "wun"),
+            ("hom", "ham"),
+            ("hop", "hap"),
+            ("shueng", "soeng"),
+            ("dong", "dung"),
+            ("lok", "luk"),
+            ("hock", "hok"),
+            ("yick", "jik"),
+        ] {
+            let parsed = parse_cantonese_syllable(CantoneseScheme::NewYale, key);
+            assert!(
+                parsed.iter().any(|p| p.jyutping_base == expected_base),
+                "NewYale v1.0.0 `{key}` must parse `{expected_base}`, got: {parsed:?}"
             );
         }
 

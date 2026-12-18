@@ -47,8 +47,8 @@ OPENCC_COMMIT = "4a864b33bb70ebd3254a05e332e8a8c64d3895b5"
 YUETYAM_COMMIT = "d9bcc17fa49ae3398b68cae81e2188d568f7c614"
 RIME_CANTONESE_COMMIT = "259f0e48bba840c3a2e0d117539e96937f3d89bc"
 CANGJIE5_COMMIT = "c9b64e77951cba48bdfa5de8eaedd1a908666b9b"
-# Vendored from standalone `github.com/keithligh/NewYale` (commit `6f41134`, MIT compilation / CC-BY-4.0 Adapted Material).
-EXPECTED_NEWYALE_CIN_SHA256 = "f771916ba352172d14e82f93db35c7efc5b65ec9060aecd1e649077e0eabe164"
+# Vendored from standalone `github.com/keithligh/NewYale` (release `v1.0.0` / commit `1ac9401`, MIT compilation / CC-BY-4.0 Adapted Material).
+EXPECTED_NEWYALE_CIN_SHA256 = "96490cf63fdc0b373b754fbd6c2f7742d8b5972221b3bed51484ffe2b99e2b1a"
 
 # Strictly permissive (MIT / CC0-1.0 / Apache-2.0 / CC-BY-4.0; zero BSD-3-Clause) pinned artifacts only.
 PINNED_ARTIFACTS = {
@@ -323,7 +323,7 @@ def main() -> int:
     parser.add_argument("--output", required=True, help="Output path for KeyKey.db")
     parser.add_argument("--klm-output", default=None, help="Output path for KeyKeyLexicon.klm")
     parser.add_argument("--cache-dir", default=None, help="Cache directory for pinned corpus artifacts")
-    parser.add_argument("--version", default="1.0.12-win11-2026", help="Cooked lexicon version string")
+    parser.add_argument("--version", default="1.0.13-win11-2026", help="Cooked lexicon version string")
     parser.add_argument("--from-source-only", action="store_true", help="Skip network corpus; cook strictly from built-in MIT fallback tables")
     args = parser.parse_args()
 
