@@ -1859,7 +1859,7 @@ namespace KeyKeyPreferences
                 if (!string.IsNullOrEmpty(repKey) && !string.IsNullOrEmpty(simpKey) &&
                     string.Equals(simpKey, repKey, StringComparison.OrdinalIgnoreCase))
                 {
-                    SelectComboByKey(_cmbSimpToggleKey, repKey == "s" ? "t" : "s");
+                    SelectComboByKey(_cmbSimpToggleKey, "");
                 }
             };
             AddRow(keyGrid, T("重複上一次輸入內容：", "重复上一次输入内容：", "Repeat last committed text:"), _cmbRepeatCommitKey);
@@ -5283,7 +5283,7 @@ namespace KeyKeyPreferences
             PopulateModuleManagementList();
             SelectComboByKey(_cmbPrimaryIm, _generalDoc.GetString("PrimaryInputMethod", PlistStore.DefaultPrimaryInputMethod));
             SelectComboByKey(_cmbInitialMode, _generalDoc.GetString("InitialInputMode", "Chinese"));
-            _chkShiftToggle.Checked = !_generalDoc.GetBool("IgnoreShiftAsAlphanumericModeToggleKey", false);
+            _chkShiftToggle.Checked = !_generalDoc.GetBool("IgnoreShiftAsAlphanumericModeToggleKey", true);
             _chkCapsLockAlpha.Checked = _generalDoc.GetBool("EnablesCapsLockAsAlphanumericModeToggle", false);
             if (_chkCapsLockAlpha.Checked && _chkShiftToggle.Checked)
             {
@@ -5294,12 +5294,12 @@ namespace KeyKeyPreferences
             var outFilters = _generalDoc.GetArray("ActivatedOutputFilters");
             _chkSimplified.Checked = outFilters.Contains("ChineseCharacterConvertor-TC2SC");
             SelectComboByKey(_cmbOneKeyTrigger, _generalDoc.GetString("OneKeyTriggerKey", ""));
-            string simpKeyRaw = _generalDoc.Strings.ContainsKey("ChineseConverterToggleKey")
-                ? _generalDoc.GetString("ChineseConverterToggleKey", "").Trim().ToLowerInvariant()
-                : "s";
+            string simpKeyRaw = _generalDoc.GetString("ChineseConverterToggleKey", "").Trim().ToLowerInvariant();
             if (string.Equals(simpKeyRaw, "none", StringComparison.OrdinalIgnoreCase)) simpKeyRaw = string.Empty;
             SelectComboByKey(_cmbSimpToggleKey, simpKeyRaw);
-            SelectComboByKey(_cmbRepeatCommitKey, _generalDoc.GetString("RepeatLastCommitTextKey", "g").ToLowerInvariant());
+            string repKeyRaw = _generalDoc.GetString("RepeatLastCommitTextKey", "").Trim().ToLowerInvariant();
+            if (string.Equals(repKeyRaw, "none", StringComparison.OrdinalIgnoreCase)) repKeyRaw = string.Empty;
+            SelectComboByKey(_cmbRepeatCommitKey, repKeyRaw);
 
             var aroundFilters = _generalDoc.GetArray("ActivatedAroundFilters");
             string activeRev = "";
@@ -5472,7 +5472,7 @@ namespace KeyKeyPreferences
             _generalDoc.SetBool("ToggleInputMethodWithControlBackslash", _chkCtrlBackslash.Checked);
             _generalDoc.SetString("OneKeyTriggerKey", SelectedComboKey(_cmbOneKeyTrigger, ""));
             _generalDoc.SetString("ChineseConverterToggleKey", SelectedComboKey(_cmbSimpToggleKey, ""));
-            _generalDoc.SetString("RepeatLastCommitTextKey", SelectedComboKey(_cmbRepeatCommitKey, "g"));
+            _generalDoc.SetString("RepeatLastCommitTextKey", SelectedComboKey(_cmbRepeatCommitKey, ""));
             _generalDoc.SetString("UiLanguage", newLang);
             _generalDoc.SetString("OneDimensionalCandidatePanelStyle", SelectedComboKey(_cmbCandOrientation, "vertical"));
             _generalDoc.SetString("Win11ThemeMode", SelectedComboKey(_cmbTheme, "Auto"));
@@ -6881,9 +6881,14 @@ namespace KeyKeyPreferences
                 return false;
             }
 
-            // 3. Verify Cantonese defaults (NewYale #1 default, Jyutping last #5, ReverseLookup Jyutping last built-in,
+            // 3. Verify 1st-time safe global shortcut defaults (Shift toggle, Ctrl+Alt+S, Ctrl+Alt+G, OneKey all OFF)
+            //    and Cantonese defaults (NewYale #1 default, Jyutping last #5, ReverseLookup Jyutping last built-in,
             //    Fuzzy & Initial Abbreviations default OFF, Shift+Letter uppercase, dynamic frequency, Space=SendCandidate, floating bar)
-            if (_cmbCantoScheme.Items.Count != 5 ||
+            if (_chkShiftToggle.Checked || _chkCapsLockAlpha.Checked ||
+                SelectedComboKey(_cmbSimpToggleKey, "BAD") != "" ||
+                SelectedComboKey(_cmbRepeatCommitKey, "BAD") != "" ||
+                SelectedComboKey(_cmbOneKeyTrigger, "BAD") != "" ||
+                _cmbCantoScheme.Items.Count != 5 ||
                 !string.Equals(((KeyValuePair<string, string>)_cmbCantoScheme.Items[0]).Key, "NewYale", StringComparison.Ordinal) ||
                 !string.Equals(((KeyValuePair<string, string>)_cmbCantoScheme.Items[4]).Key, "Jyutping", StringComparison.Ordinal) ||
                 SelectedComboKey(_cmbCantoScheme, "") != "NewYale" ||

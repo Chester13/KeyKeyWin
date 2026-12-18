@@ -2389,16 +2389,39 @@ int main(int argc, char* argv[]) {
         s1->handleVirtualKey(VK_SPACE, 0, shiftState, false, false);
         Expect(!s1->isFullWidthMode(), "Second Shift+Space restores Half-Width mode");
 
-        // Single Shift tap under REAL TSF OnTestKeyDown -> OnTestKeyUp -> OnKeyUp gating:
+        // Fresh 1st-time user defaults: Shift toggle, Ctrl+Alt+S, and Ctrl+Alt+G are disabled so
+        // bare Shift / PyCharm Double-Shift pass straight through (*pfEaten = FALSE) and stay Chinese.
+        Expect(rt.appearanceSettings().ignoreShiftToggle &&
+               rt.appearanceSettings().chineseConverterToggleKey.empty() &&
+               rt.appearanceSettings().repeatLastCommitTextKey.empty(),
+               "Fresh 1st-time defaults disable Shift toggle, Ctrl+Alt+S, and Ctrl+Alt+G");
+        Expect(!s1->isAlphanumericMode(), "Initial mode is Chinese");
+        for (int tap = 0; tap < 2; ++tap) {
+            KeyKeyStepResult dDown = s1->handleVirtualKey(VK_SHIFT, 0, shiftState, false, true);
+            KeyKeyStepResult dUpTest = s1->handleVirtualKey(VK_SHIFT, 0, idleState, true, true);
+            KeyKeyStepResult dUp = s1->handleVirtualKey(VK_SHIFT, 0, idleState, true, false);
+            Expect(!dDown.handled && !dUpTest.handled && !dUp.handled && !s1->isAlphanumericMode(),
+                   "Default Shift tap passes through for PyCharm Double-Shift without toggling English mode");
+        }
+
+        // Opt into Shift toggle (`IgnoreShiftAsAlphanumericModeToggleKey = false`) and verify
+        // REAL TSF OnTestKeyDown -> OnTestKeyUp -> OnKeyUp gating:
         // OnTestKeyDown(VK_SHIFT) returns handled=false (so OnKeyDown is NOT called), then
         // OnTestKeyUp(VK_SHIFT) returns handled=true and OnKeyUp toggles Chinese -> English!
-        Expect(!s1->isAlphanumericMode(), "Initial mode is Chinese");
+        {
+            std::ofstream optShiftPlist(tempUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+            optShiftPlist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                          << "<plist version=\"1.0\"><dict>\n"
+                          << "  <key>IgnoreShiftAsAlphanumericModeToggleKey</key><string>false</string>\n"
+                          << "</dict></plist>\n";
+        }
+        rt.checkAndReloadConfigIfNeeded(true);
         KeyKeyStepResult tDown = s1->handleVirtualKey(VK_SHIFT, 0, shiftState, false, true);
         Expect(!tDown.handled, "TSF OnTestKeyDown(VK_SHIFT) does not eat Shift keydown");
         KeyKeyStepResult tUp = s1->handleVirtualKey(VK_SHIFT, 0, idleState, true, true);
-        Expect(tUp.handled, "TSF OnTestKeyUp(VK_SHIFT) eats quick Shift tap release");
+        Expect(tUp.handled, "TSF OnTestKeyUp(VK_SHIFT) eats quick Shift tap release when opted in");
         r = s1->handleVirtualKey(VK_SHIFT, 0, idleState, true, false);
-        Expect(r.handled && s1->isAlphanumericMode(), "Quick Shift tap under real TSF testOnly gating toggles to English mode");
+        Expect(r.handled && s1->isAlphanumericMode(), "Opt-in quick Shift tap under real TSF testOnly gating toggles to English mode");
 
         // Shift + Right Arrow under TSF OnTestKeyDown must cancel pending Shift tap (no spurious toggle back to Chinese)
         s1->handleVirtualKey(VK_SHIFT, 0, shiftState, false, true);
@@ -2427,6 +2450,7 @@ int main(int argc, char* argv[]) {
 
         s1->deactivate();
         s2->deactivate();
+        std::filesystem::remove(tempUser / "com.keykeywin.KeyKey.plist", ec);
     }
 
     // 3. Verify Win32/D2D popup windows create with WS_EX_NOACTIVATE, clamp coordinates, and render cleanly
@@ -4651,12 +4675,61 @@ int main(int argc, char* argv[]) {
             volatile LONG m_ref = 1;
         };
 
-        // Reset plist to default Shift-toggle mode before ActivateEx for Shift-tap / InWriteSession checks
+        // Opt into Shift-toggle mode before ActivateEx for Shift-tap / InWriteSession checks,
+        // and verify PopupMenuBuilder + UiHostProtocol omit "(Shift)" when ignoreShiftToggle=true.
         {
+            KeyKeyPopupMenuSnapshot defSnap;
+            defSnap.uiLanguage = "en";
+            defSnap.ignoreShiftToggle = true;
+            auto defSpecs = BuildKeyKeyMenuSpecs(defSnap, false, false);
+            bool foundNoShiftLabel = false;
+            for (const auto& sp : defSpecs) {
+                if (sp.id == kKeyKeyMenuIdToggleAlpha &&
+                    sp.text == L"Switch to English Mode" &&
+                    sp.text.find(L"(Shift)") == std::wstring::npos) {
+                    foundNoShiftLabel = true;
+                }
+            }
+            Expect(foundNoShiftLabel,
+                   "Section 15d: PopupMenuBuilder omits (Shift) suffix when Shift toggle is disabled");
+
+            KeyKeyPopupMenuSnapshot optSnap = defSnap;
+            optSnap.ignoreShiftToggle = false;
+            auto optSpecs = BuildKeyKeyMenuSpecs(optSnap, false, false);
+            bool foundWithShiftLabel = false;
+            for (const auto& sp : optSpecs) {
+                if (sp.id == kKeyKeyMenuIdToggleAlpha &&
+                    sp.text == L"Switch to English Mode (Shift)") {
+                    foundWithShiftLabel = true;
+                }
+            }
+            Expect(foundWithShiftLabel,
+                   "Section 15d: PopupMenuBuilder includes (Shift) suffix when Shift toggle is opted in");
+
+            UiHostWireWriter menuWriter(UiHostCommand::ShowFloatingBar);
+            menuWriter.writeMenuSnapshot(defSnap);
+            UiHostWireReader menuReader(menuWriter.bytes().data(), menuWriter.bytes().size());
+            UiHostCommand menuCmd = UiHostCommand::HideAll;
+            KeyKeyPopupMenuSnapshot decodedSnap;
+            decodedSnap.ignoreShiftToggle = false;
+            Expect(menuReader.readHeader(menuCmd) && menuReader.readMenuSnapshot(decodedSnap) &&
+                   decodedSnap.ignoreShiftToggle,
+                   "Section 15d: UiHostProtocol round-trips ignoreShiftToggle=true on protocol v2");
+            // Pre-reboot v2 packet without trailing ignoreShiftToggle byte stays backward-compatible.
+            std::vector<uint8_t> legacyV2Bytes = menuWriter.bytes();
+            legacyV2Bytes.pop_back();
+            UiHostWireReader legacyReader(legacyV2Bytes.data(), legacyV2Bytes.size());
+            KeyKeyPopupMenuSnapshot legacyDecoded;
+            legacyDecoded.ignoreShiftToggle = true;
+            Expect(legacyReader.readHeader(menuCmd) && legacyReader.readMenuSnapshot(legacyDecoded) &&
+                   !legacyDecoded.ignoreShiftToggle,
+                   "Section 15d: UiHostProtocol remains backward-compatible with pre-reboot v2 menu snapshots");
+
             std::ofstream shiftPlist(tempUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
             shiftPlist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                        << "<plist version=\"1.0\"><dict>\n"
                        << "  <key>PrimaryInputMethod</key><string>SmartCantonese</string>\n"
+                       << "  <key>IgnoreShiftAsAlphanumericModeToggleKey</key><string>false</string>\n"
                        << "  <key>EnablesCapsLockAsAlphanumericModeToggle</key><string>false</string>\n"
                        << "</dict></plist>\n";
         }
@@ -5569,6 +5642,7 @@ int main(int argc, char* argv[]) {
                                 << "  <key>PrimaryInputMethod</key><string>SmartCantonese</string>\n"
                                 << "  <key>ShouldShowFloatingBar</key><string>true</string>\n"
                                 << "  <key>ShouldUseTransparentStatusBar</key><string>true</string>\n"
+                                << "  <key>IgnoreShiftAsAlphanumericModeToggleKey</key><string>false</string>\n"
                                 << "</dict></plist>\n";
                 }
                 SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", w1User.wstring().c_str());
@@ -5640,14 +5714,20 @@ int main(int argc, char* argv[]) {
                     Expect(eaten == TRUE && !w1Svc->hasActiveCompositionForTest(),
                            "Section 17b: OnPreservedKey(nullptr, CycleIM) resolves m_activeContext and ends inline composition cleanly");
 
-                    // Switch back to SmartCantonese and ensure Chinese mode after VK_SHIFT tap
+                    // Switch back to SmartCantonese, compose inline, and verify null-context OnKeyUp(nullptr, VK_SHIFT)
+                    // resolves m_activeContext to flush composition, eat VK_SHIFT, and toggle English mode (opt-in Shift)
                     w1Svc->selectInputMethodFromLangBar("SmartCantonese");
+                    eaten = FALSE;
+                    w1Svc->OnTestKeyDown(&inlineCtx, 'G', 0, &eaten);
+                    w1Svc->OnKeyDown(&inlineCtx, 'G', 0, &eaten);
+                    Expect(w1Svc->hasActiveCompositionForTest(),
+                           "Section 17b: Inline composition established before null-context VK_SHIFT");
                     eaten = FALSE;
                     w1Svc->OnKeyDown(&inlineCtx, VK_SHIFT, 0, &eaten);
                     eaten = FALSE;
                     w1Svc->OnKeyUp(nullptr, VK_SHIFT, 0, &eaten);
-                    Expect(!w1Svc->hasActiveCompositionForTest(),
-                           "Section 17b: OnKeyUp(nullptr, VK_SHIFT) completes cleanly via m_activeContext");
+                    Expect(eaten == TRUE && !w1Svc->hasActiveCompositionForTest() && w1Svc->isAlphanumericMode(),
+                           "Section 17b: OnKeyUp(nullptr, VK_SHIFT) eats key, flushes inline composition via m_activeContext, and toggles English mode");
                     if (w1Svc->engineSessionForTest()) {
                         w1Svc->engineSessionForTest()->setAlphanumericMode(false);
                     }

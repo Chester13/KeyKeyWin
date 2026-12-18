@@ -1166,14 +1166,55 @@ int main(int argc, char* argv[]) {
                    "Section 21c: Mid-sentence bilingual + Numpad passthrough commits 我用mac2026寫程式");
         }
 
-        // 21d. RepeatLastCommitTextKey (`Ctrl+Alt+G` via handleVirtualKey)
+        // 21d. RepeatLastCommitTextKey & ChineseConverterToggleKey default disabled on fresh install:
+        //      Ctrl+Alt+S/G pass through in Generic-NewYale-cin and English mode; SmartMandarin falls through to
+        //      Yahoo KeyKey _ctrl_opt_g (】) instead of repeating, then repeats on opt-in `Ctrl+Alt+G`.
         {
             BYTE caKeys[256] = {};
             caKeys[VK_CONTROL] = 0x80;
             caKeys[VK_MENU] = 0x80;
+
+            Expect(modRt.setPrimaryInputMethod("Generic-NewYale-cin"),
+                   "Section 21d: Switch to Generic-NewYale-cin");
+            KeyKeyStepResult nySimpTest = s->handleVirtualKey('S', 0, caKeys, false, true);
+            KeyKeyStepResult nySimp = s->handleVirtualKey('S', 0, caKeys, false, false);
+            KeyKeyStepResult nyRepTest = s->handleVirtualKey('G', 0, caKeys, false, true);
+            KeyKeyStepResult nyRep = s->handleVirtualKey('G', 0, caKeys, false, false);
+            Expect(!nySimpTest.handled && !nySimp.handled && nySimp.committedText.empty() &&
+                   !nyRepTest.handled && !nyRep.handled && nyRep.committedText.empty(),
+                   "Section 21d: Fresh default Ctrl+Alt+S/G pass through in Generic-NewYale-cin");
+
+            Expect(modRt.setPrimaryInputMethod("SmartMandarin"),
+                   "Section 21d: Restore SmartMandarin");
+            s->setAlphanumericMode(true);
+            KeyKeyStepResult enSimpTest = s->handleVirtualKey('S', 0, caKeys, false, true);
+            KeyKeyStepResult enSimp = s->handleVirtualKey('S', 0, caKeys, false, false);
+            KeyKeyStepResult enRepTest = s->handleVirtualKey('G', 0, caKeys, false, true);
+            KeyKeyStepResult enRep = s->handleVirtualKey('G', 0, caKeys, false, false);
+            Expect(!enSimpTest.handled && !enSimp.handled && enSimp.committedText.empty() &&
+                   !enRepTest.handled && !enRep.handled && enRep.committedText.empty(),
+                   "Section 21d: Fresh default Ctrl+Alt+S/G pass through in English mode");
+            s->setAlphanumericMode(false);
+
+            KeyKeyStepResult repDefTest = s->handleVirtualKey('G', 0, caKeys, false, true);
+            KeyKeyStepResult repDef = s->handleVirtualKey('G', 0, caKeys, false, false);
+            Expect(repDefTest.handled && repDef.handled && repDef.committedText.empty() &&
+                   repDef.composingText == L"\u3011",
+                   "Section 21d: Fresh default Ctrl+Alt+G in SmartMandarin does not repeat (falls through to _ctrl_opt_g 】)");
+            s->clearComposition();
+
+            {
+                std::ofstream repPlist(modUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+                repPlist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                         << "<plist version=\"1.0\"><dict>\n"
+                         << "  <key>PrimaryInputMethod</key><string>SmartMandarin</string>\n"
+                         << "  <key>RepeatLastCommitTextKey</key><string>g</string>\n"
+                         << "</dict></plist>\n";
+            }
+            modRt.checkAndReloadConfigIfNeeded(true);
             KeyKeyStepResult rep = s->handleVirtualKey('G', 0, caKeys, false, false);
             Expect(rep.handled && rep.committedText == L"\u6211\u7528mac2026\u5BEB\u7A0B\u5F0F",
-                   "Section 21d: Ctrl+Alt+G repeats last committed text 我用mac2026寫程式");
+                   "Section 21d: Opt-in Ctrl+Alt+G repeats last committed text 我用mac2026寫程式");
         }
 
         // 21e. Tab 斷詞, Ctrl+2 quick save, inline Delete exclusion + PhraseBridge restoration
@@ -2540,7 +2581,30 @@ int main(int argc, char* argv[]) {
         Expect(ctrlComma.handled && ctrlComma.committedText == L"\uFF0C",
                "Section 24g: Idle Ctrl+, commits full-width ， (CB-7)");
 
-        // CB-8: Shift + MouseDown must NOT toggle Chinese/English mode
+        // CB-8: With opt-in Shift toggle enabled, bare Shift toggles English mode, while Shift + MouseDown must NOT toggle
+        {
+            std::ofstream plist(soulUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+            plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                  << "<plist version=\"1.0\"><dict>\n"
+                  << "  <key>PrimaryInputMethod</key><string>SmartCantonese</string>\n"
+                  << "  <key>UiLanguage</key><string>zh-HK</string>\n"
+                  << "  <key>OneKeyTriggerKey</key><string>&#96;</string>\n"
+                  << "  <key>IgnoreShiftAsAlphanumericModeToggleKey</key><string>false</string>\n"
+                  << "  <key>ActivatedAroundFilters</key><array>\n"
+                  << "    <string>AssociatedPhrase</string>\n"
+                  << "    <string>ReverseLookup-Cantonese-Yale</string>\n"
+                  << "  </array>\n"
+                  << "</dict></plist>\n";
+        }
+        sRt.checkAndReloadConfigIfNeeded(true);
+        std::memset(ks, 0, sizeof(ks));
+        ks[VK_SHIFT] = 0x80;
+        ss->handleVirtualKey(VK_SHIFT, 0, ks, false, false);
+        ks[VK_SHIFT] = 0;
+        ss->handleVirtualKey(VK_SHIFT, 0, ks, true, false);
+        Expect(ss->isAlphanumericMode(),
+               "Section 24g: Opt-in bare Shift tap toggles into English mode before CB-8 check");
+        ss->setAlphanumericMode(false);
         std::memset(ks, 0, sizeof(ks));
         ks[VK_SHIFT] = 0x80;
         ss->handleVirtualKey(VK_SHIFT, 0, ks, false, false);

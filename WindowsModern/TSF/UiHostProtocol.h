@@ -198,6 +198,7 @@ public:
         writeBool(snap.punctuationKeyboardAvailable);
         writeBool(snap.floatingBarEnabled);
         writeBool(snap.floatingBarMiniMode);
+        writeBool(snap.ignoreShiftToggle);
     }
 
     void writeInputBufferData(const InputBufferWindowData& data) {
@@ -395,17 +396,26 @@ public:
                 return false;
             }
         }
-        return readString(out.primaryInputMethod) &&
-               readString(out.uiLanguage) &&
-               readString(out.chineseConverterToggleKey) &&
-               readBool(out.capsLockAlphanumericMode) &&
-               readBool(out.alphanumericMode) &&
-               readBool(out.simplifiedChineseEnabled) &&
-               readBool(out.fullWidthMode) &&
-               readBool(out.symbolPickerAvailable) &&
-               readBool(out.punctuationKeyboardAvailable) &&
-               readBool(out.floatingBarEnabled) &&
-               readBool(out.floatingBarMiniMode);
+        if (!readString(out.primaryInputMethod) ||
+            !readString(out.uiLanguage) ||
+            !readString(out.chineseConverterToggleKey) ||
+            !readBool(out.capsLockAlphanumericMode) ||
+            !readBool(out.alphanumericMode) ||
+            !readBool(out.simplifiedChineseEnabled) ||
+            !readBool(out.fullWidthMode) ||
+            !readBool(out.symbolPickerAvailable) ||
+            !readBool(out.punctuationKeyboardAvailable) ||
+            !readBool(out.floatingBarEnabled) ||
+            !readBool(out.floatingBarMiniMode)) {
+            return false;
+        }
+        // Optional trailing byte on protocol v2: preserves wire compatibility with pre-reboot v2 TSF hosts.
+        if (remaining() >= 1) {
+            if (!readBool(out.ignoreShiftToggle)) return false;
+        } else {
+            out.ignoreShiftToggle = false;
+        }
+        return true;
     }
 
     bool readInputBufferData(InputBufferWindowData& out) {

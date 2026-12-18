@@ -2269,7 +2269,7 @@ KeyKeyStepResult KeyKeyEngineSession::handleVirtualKey(UINT vk,
         return res;
     }
 
-    // Ctrl+Alt+<toggleKey> (default 'S'): toggle Simplified Chinese output.
+    // Ctrl+Alt+<toggleKey> (disabled by default): toggle Simplified Chinese output.
     if (ctrlDown && altDown && !winDown && !m_runtime->m_appearance.chineseConverterToggleKey.empty()) {
         char target = static_cast<char>(std::toupper(static_cast<unsigned char>(m_runtime->m_appearance.chineseConverterToggleKey[0])));
         if (vk == static_cast<UINT>(target)) {
@@ -2281,7 +2281,7 @@ KeyKeyStepResult KeyKeyEngineSession::handleVirtualKey(UINT vk,
         }
     }
 
-    // Ctrl+Alt+<repeatKey> (default 'G'): repeat last committed text when idle.
+    // Ctrl+Alt+<repeatKey> (disabled by default): repeat last committed text when idle.
     if (ctrlDown && altDown && !winDown && !m_runtime->m_appearance.repeatLastCommitTextKey.empty()) {
         char target = static_cast<char>(std::toupper(static_cast<unsigned char>(m_runtime->m_appearance.repeatLastCommitTextKey[0])));
         if (vk == static_cast<UINT>(target)) {

@@ -88,13 +88,13 @@ impl Default for AppearanceSettings {
             theme_mode: "Auto".to_string(),
             candidate_font_size: 14,
             show_notify_window: false,
-            ignore_shift_toggle: false,
+            ignore_shift_toggle: true,
             caps_lock_alphanumeric: false,
             initial_input_mode: "Chinese".to_string(),
-            chinese_converter_toggle_key: "s".to_string(),
+            chinese_converter_toggle_key: String::new(),
             ui_language: "zh_HK".to_string(),
             toggle_im_with_ctrl_backslash: true,
-            repeat_last_commit_text_key: "g".to_string(),
+            repeat_last_commit_text_key: String::new(),
             one_key_trigger: String::new(),
             play_sound_on_typing_error: true,
             show_floating_bar: true,
@@ -1360,7 +1360,7 @@ impl EngineRuntime {
         }
         app.show_notify_window = root.get_bool("ShouldUseNotifyWindow", false);
         app.play_sound_on_typing_error = root.get_bool("ShouldPlaySoundOnTypingError", true);
-        app.ignore_shift_toggle = root.get_bool("IgnoreShiftAsAlphanumericModeToggleKey", false);
+        app.ignore_shift_toggle = root.get_bool("IgnoreShiftAsAlphanumericModeToggleKey", true);
         app.caps_lock_alphanumeric =
             root.get_bool("EnablesCapsLockAsAlphanumericModeToggle", false);
         if let Some(mode) = root.get_str("InitialInputMode") {
@@ -1380,7 +1380,7 @@ impl EngineRuntime {
                         .unwrap_or_default()
                 }
             }
-            None => "s".to_string(),
+            None => String::new(),
         };
         let eff_locale = root
             .get_str("UiLanguage")
@@ -1403,7 +1403,7 @@ impl EngineRuntime {
                         .unwrap_or_default()
                 }
             }
-            None => "g".to_string(),
+            None => String::new(),
         };
         app.one_key_trigger = match root.get_str("OneKeyTriggerKey") {
             Some(s) => {
@@ -2869,7 +2869,7 @@ impl EngineSession {
             return self.snapshot(rt, true);
         }
 
-        // RepeatLastCommitTextKey (`Ctrl+Alt+<key>`, default `g`) when idle
+        // RepeatLastCommitTextKey (`Ctrl+Alt+<key>`, opt-in, default disabled) when idle
         if ctrl
             && alt
             && !self.is_composing()
@@ -6983,7 +6983,16 @@ mod tests {
         let snap = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(snap.committed_text, "你好m2");
 
-        // 2. RepeatLastCommitTextKey (`Ctrl+Alt+G`) repeats "你好m2"
+        // 2. RepeatLastCommitTextKey defaults disabled on fresh install, then repeats "你好m2" when opted in (`Ctrl+Alt+G`).
+        assert!(!sess.test_ov_key(&mut rt, b'g' as u32, MOD_CTRL | MOD_ALT));
+        let rep_default = sess.handle_ov_key(&mut rt, b'g' as u32, MOD_CTRL | MOD_ALT, "");
+        assert!(!rep_default.handled && rep_default.committed_text.is_empty());
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>SmartMandarin</string><key>RepeatLastCommitTextKey</key><string>g</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
         let rep = sess.handle_ov_key(&mut rt, b'g' as u32, MOD_CTRL | MOD_ALT, "");
         assert_eq!(rep.committed_text, "你好m2");
 
@@ -7670,7 +7679,20 @@ aA 大小混合
         let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string())
             .expect("init rt");
         assert!(!rt.appearance_settings().show_notify_window);
-        assert_eq!(rt.appearance_settings().chinese_converter_toggle_key, "s");
+        assert!(
+            rt.appearance_settings().ignore_shift_toggle,
+            "Shift Chinese/English toggle must default disabled for 1st-time users"
+        );
+        assert_eq!(
+            rt.appearance_settings().chinese_converter_toggle_key,
+            "",
+            "Ctrl+Alt+S Simplified toggle must default disabled for 1st-time users"
+        );
+        assert_eq!(
+            rt.appearance_settings().repeat_last_commit_text_key,
+            "",
+            "Ctrl+Alt+G repeat-last-commit must default disabled for 1st-time users"
+        );
         assert_eq!(rt.appearance_settings().one_key_trigger, "", "OneKey must be disabled by default");
 
         // Verify One-Key Space lock (when explicitly opted in) and Ctrl+9 entry stay quiet (zero unsolicited tutorial tooltips).
@@ -7691,6 +7713,14 @@ aA 大小混合
         let one_key_lock = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
         assert!(one_key_lock.handled && one_key_lock.tool_tip_text.is_empty());
         sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        fs::write(
+            &plist_path,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>ChineseConverterToggleKey</key><string>s</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        assert_eq!(rt.appearance_settings().chinese_converter_toggle_key, "s");
 
         fs::write(
             &plist_path,

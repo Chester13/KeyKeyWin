@@ -177,7 +177,7 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 | Shortcut | Action |
 | :--- | :--- |
 | `Win + Space` | Switch Windows input language to **KeyKey** |
-| `Shift` *(tap)* or `Caps Lock` | Toggle Chinese / English mode *(mutually exclusive in Preferences → General)* |
+| `Shift` *(tap, opt-in)* or `Caps Lock` *(opt-in)* | Toggle Chinese / English mode *(disabled by default so `Shift` never interferes with IDEs such as PyCharm Double-Shift; enable either in Preferences → General)* |
 | `Ctrl + \` | Cycle enabled KeyKey input methods |
 | `1–9, 0` | Select candidate directly on every keystroke |
 | `Space` | Send first / highlighted candidate *(default)* or page to next candidates *(configurable in Preferences → 粵語)* |
@@ -185,8 +185,8 @@ Every screenshot below is captured directly from KeyKeyWin's production **Direct
 | `Tab` | Split syllables manually (`斷詞`) during Cantonese composition |
 | `Ctrl + Alt + .` | Open the 18-category **Symbol & Snippet Picker** |
 | `Ctrl + Alt + ,` | Open the 46-key **Screen Punctuation Keypad** |
-| `Ctrl + Alt + S` | Toggle Traditional / Simplified Chinese output (`OpenCC` TC→SC) |
-| `Ctrl + Alt + G` | Repeat last committed text |
+| `Ctrl + Alt + S` *(opt-in)* | Optional global shortcut to toggle Traditional / Simplified Chinese output (`OpenCC` TC→SC; disabled by default so `Ctrl + Alt + S` is not claimed globally across English and `.cin` modes; Floating Bar `[繁]`/`[簡]` always available) |
+| `Ctrl + Alt + G` *(opt-in)* | Optional shortcut to repeat last committed text *(disabled by default)* |
 | `Ctrl + 9` | Open inline **Evaluator** calculator |
 | `` ` `` *(opt-in)* | Optional **One-Key** menu *(disabled by default so backtick never interferes with coding or Markdown)* |
 

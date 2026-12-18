@@ -63,13 +63,13 @@ struct KeyKeyAppearanceSettings {
     std::string themeMode = "Auto"; // "Auto", "Dark", "Light", "Classic"
     int candidateFontSize = 14;
     bool showNotifyWindow = false;
-    bool ignoreShiftToggle = false;
+    bool ignoreShiftToggle = true;
     bool capsLockAlphanumeric = false;
     std::string initialInputMode = "Chinese"; // "Chinese" or "English"
-    std::string chineseConverterToggleKey = "s";
+    std::string chineseConverterToggleKey;
     std::string uiLanguage; // "zh_HK", "zh_CN", "en"
     bool toggleInputMethodWithCtrlBackslash = true;
-    std::string repeatLastCommitTextKey = "g";
+    std::string repeatLastCommitTextKey;
     std::string oneKeyTrigger;
     bool playSoundOnTypingError = true;
     bool showFloatingBar = true;
@@ -276,7 +276,7 @@ public:
     // Commit symbol / canned phrase through active output filters (e.g. TC2SC).
     KeyKeyStepResult commitDirectText(const std::wstring& text);
 
-    // Repeat the most recently committed phrase/text (`Ctrl+Alt+G`).
+    // Repeat the most recently committed phrase/text (opt-in `Ctrl+Alt+<key>`).
     KeyKeyStepResult repeatLastCommittedText();
 
     // Refresh snapshot of current composition and candidate state.

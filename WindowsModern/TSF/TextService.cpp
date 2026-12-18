@@ -544,7 +544,7 @@ void KeyKeyTextService::registerPreservedKeys() {
 
 UINT KeyKeyTextService::resolveDesiredSimpToggleVk() const {
     if (!m_runtime) {
-        return 'S';
+        return 0;
     }
     std::string toggleKey = m_runtime->appearanceSettings().chineseConverterToggleKey;
     if (toggleKey.empty()) {
@@ -1329,6 +1329,7 @@ KeyKeyPopupMenuSnapshot KeyKeyTextService::capturePopupMenuSnapshot() const {
     snap.primaryInputMethod = primaryInputMethod();
     snap.uiLanguage = uiLanguage();
     snap.chineseConverterToggleKey = chineseConverterToggleKey();
+    snap.ignoreShiftToggle = m_runtime ? m_runtime->appearanceSettings().ignoreShiftToggle : true;
     snap.capsLockAlphanumericMode = isCapsLockAlphanumericMode();
     snap.alphanumericMode = isAlphanumericMode();
     snap.simplifiedChineseEnabled = isSimplifiedChineseEnabled();
@@ -4114,7 +4115,7 @@ std::string KeyKeyTextService::uiLanguage() const {
 
 std::string KeyKeyTextService::chineseConverterToggleKey() const {
     if (!m_runtime) {
-        return "s";
+        return "";
     }
     return m_runtime->appearanceSettings().chineseConverterToggleKey;
 }

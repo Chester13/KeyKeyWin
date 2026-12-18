@@ -41,7 +41,8 @@ struct KeyKeyPopupMenuSnapshot {
     std::vector<KeyKeyInputMethodInfo> inputMethods;
     std::string primaryInputMethod;
     std::string uiLanguage = "zh_HK";
-    std::string chineseConverterToggleKey = "s";
+    std::string chineseConverterToggleKey;
+    bool ignoreShiftToggle = true;
     bool capsLockAlphanumericMode = false;
     bool alphanumericMode = false;
     bool simplifiedChineseEnabled = false;
@@ -111,15 +112,27 @@ inline std::vector<KeyKeyPopupMenuEntrySpec> BuildKeyKeyMenuSpecs(const KeyKeyPo
     if (!snap.capsLockAlphanumericMode) {
         KeyKeyPopupMenuEntrySpec alpha;
         alpha.id = kKeyKeyMenuIdToggleAlpha;
-        alpha.text = snap.alphanumericMode
-            ? KeyKeyMenuTextTr(snap.uiLanguage,
-                               L"\u5207\u63DB\u81F3\u4E2D\u6587\u6A21\u5F0F (Shift)",
-                               L"\u5207\u6362\u5230\u4E2D\u6587\u6A21\u5F0F (Shift)",
-                               L"Switch to Chinese Mode (Shift)")
-            : KeyKeyMenuTextTr(snap.uiLanguage,
-                               L"\u5207\u63DB\u81F3\u82F1\u6587\u6A21\u5F0F (Shift)",
-                               L"\u5207\u6362\u5230\u82F1\u6587\u6A21\u5F0F (Shift)",
-                               L"Switch to English Mode (Shift)");
+        if (snap.ignoreShiftToggle) {
+            alpha.text = snap.alphanumericMode
+                ? KeyKeyMenuTextTr(snap.uiLanguage,
+                                   L"\u5207\u63DB\u81F3\u4E2D\u6587\u6A21\u5F0F",
+                                   L"\u5207\u6362\u5230\u4E2D\u6587\u6A21\u5F0F",
+                                   L"Switch to Chinese Mode")
+                : KeyKeyMenuTextTr(snap.uiLanguage,
+                                   L"\u5207\u63DB\u81F3\u82F1\u6587\u6A21\u5F0F",
+                                   L"\u5207\u6362\u5230\u82F1\u6587\u6A21\u5F0F",
+                                   L"Switch to English Mode");
+        } else {
+            alpha.text = snap.alphanumericMode
+                ? KeyKeyMenuTextTr(snap.uiLanguage,
+                                   L"\u5207\u63DB\u81F3\u4E2D\u6587\u6A21\u5F0F (Shift)",
+                                   L"\u5207\u6362\u5230\u4E2D\u6587\u6A21\u5F0F (Shift)",
+                                   L"Switch to Chinese Mode (Shift)")
+                : KeyKeyMenuTextTr(snap.uiLanguage,
+                                   L"\u5207\u63DB\u81F3\u82F1\u6587\u6A21\u5F0F (Shift)",
+                                   L"\u5207\u6362\u5230\u82F1\u6587\u6A21\u5F0F (Shift)",
+                                   L"Switch to English Mode (Shift)");
+        }
         specs.push_back(std::move(alpha));
     }
 

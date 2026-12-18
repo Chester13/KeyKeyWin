@@ -410,6 +410,12 @@ namespace KeyKeyPreferences
                     throw new Exception("Unexpected PrimaryInputMethod after round-trip: " + reloaded.GetString("PrimaryInputMethod"));
                 if (reloaded.GetString("OneKeyTriggerKey", "BAD") != "")
                     throw new Exception("OneKeyTriggerKey should default to empty string (disabled), got: " + reloaded.GetString("OneKeyTriggerKey", "BAD"));
+                if (!reloaded.GetBool("IgnoreShiftAsAlphanumericModeToggleKey", false))
+                    throw new Exception("IgnoreShiftAsAlphanumericModeToggleKey should default to true (disabled for 1st-time users).");
+                if (reloaded.GetString("ChineseConverterToggleKey", "BAD") != "")
+                    throw new Exception("ChineseConverterToggleKey should default to empty string (disabled), got: " + reloaded.GetString("ChineseConverterToggleKey", "BAD"));
+                if (reloaded.GetString("RepeatLastCommitTextKey", "BAD") != "")
+                    throw new Exception("RepeatLastCommitTextKey should default to empty string (disabled), got: " + reloaded.GetString("RepeatLastCommitTextKey", "BAD"));
                 if (reloaded.GetBool("ShouldUseNotifyWindow", true))
                     throw new Exception("ShouldUseNotifyWindow should default to false (quiet mode switches).");
                 if (!reloaded.GetBool("ShouldShowFloatingBar", false))
