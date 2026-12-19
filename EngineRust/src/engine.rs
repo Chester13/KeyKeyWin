@@ -155,7 +155,6 @@ pub struct StepSnapshot {
 struct SmartCantoneseConfig {
     scheme: CantoneseScheme,
     fuzzy_lazy_sounds: bool,
-    enable_initial_abbreviations: bool,
     selection_keys: Vec<char>,
     buffer_size: usize,
     show_candidate_list_with_space: bool,
@@ -174,7 +173,6 @@ impl Default for SmartCantoneseConfig {
         Self {
             scheme: CantoneseScheme::NewYale,
             fuzzy_lazy_sounds: false,
-            enable_initial_abbreviations: false,
             selection_keys: "1234567890".chars().collect(),
             buffer_size: 15,
             show_candidate_list_with_space: false,
@@ -899,8 +897,6 @@ impl EngineRuntime {
                 cfg.scheme = CantoneseScheme::from_name(sc);
             }
             cfg.fuzzy_lazy_sounds = root.get_bool("FuzzyLazySounds", false);
-            cfg.enable_initial_abbreviations =
-                root.get_bool("EnableInitialAbbreviations", false);
             if let Some(sk) = root.get_str("CandidateSelectionKeys") {
                 let chars: Vec<char> = sk.chars().collect();
                 if chars.len() >= 4 {
@@ -1613,6 +1609,9 @@ impl EngineRuntime {
         let target = rev_id.strip_prefix("ReverseLookup-").unwrap_or("");
         if target == active_im
             || (active_im.contains("Mandarin") && target == "Mandarin-bpmf-cin")
+            || (active_im == "SmartCantonese"
+                && self.smart_cantonese_config().scheme == CantoneseScheme::NewYale
+                && target == "Generic-NewYale-cin")
         {
             return String::new();
         }
@@ -2099,7 +2098,6 @@ impl EngineSession {
                 self.cantonese.set_config(
                     cfg.scheme,
                     cfg.fuzzy_lazy_sounds,
-                    cfg.enable_initial_abbreviations,
                     cfg.buffer_size,
                     cfg.cursor_at_end_of_target_block,
                 );
@@ -3300,7 +3298,6 @@ impl EngineSession {
                 let mut probe = SmartCantoneseComposer::new(
                     sc,
                     cfg.fuzzy_lazy_sounds,
-                    cfg.enable_initial_abbreviations,
                     24,
                     true,
                 );
@@ -3466,8 +3463,13 @@ impl EngineSession {
                     found_chars = lookup_cin(&cj, raw_rad_keys);
                 }
             }
-            let cj = rt.lookup_cin_table("Generic-cj-cin");
-            let simp = rt.lookup_cin_table("Generic-simplex-cin");
+            let cj = rt
+                .lookup_cin_table("Generic-cj5-hk-cin")
+                .or_else(|| rt.lookup_cin_table("Generic-cj-cin"));
+            let simp = rt
+                .lookup_cin_table("Generic-simplex5-hk-cin")
+                .or_else(|| rt.lookup_cin_table("Generic-simplex-cin"));
+            let lbl_yale = ui_loc.pick("耶魯", "耶鲁", "Yale");
             let lbl_cj = ui_loc.pick("倉頡", "仓颉", "Cangjie");
             let lbl_simp = ui_loc.pick("速成", "速成", "Quick");
             let lbl_bpmf = ui_loc.pick("注音", "注音", "Bopomofo");
@@ -3492,15 +3494,28 @@ impl EngineSession {
                         meta.push(format!("{lbl_simp}:{}", rads[0]));
                     }
                 }
-                let mut readings = Vec::new();
-                for k in rt.lexicon.find_bpmf_keys_for_char(&ch) {
-                    let comp = BopomofoSyllable::from_absolute_order_string(&k).composed_string();
-                    if !comp.is_empty() && !readings.contains(&comp) {
-                        readings.push(comp);
+                let mut has_canto_reading = false;
+                if ch.chars().count() == 1 {
+                    let rds = cantonese::lookup_cantonese_readings(&rt.lexicon, &ch);
+                    if !rds.is_empty() {
+                        meta.push(format!(
+                            "{lbl_yale}:{}",
+                            cantonese::format_reverse_lookup_yale(&rds[..rds.len().min(2)])
+                        ));
+                        has_canto_reading = true;
                     }
                 }
-                if !readings.is_empty() && meta.is_empty() {
-                    meta.push(format!("{lbl_bpmf}:{}", readings.join("/")));
+                if !has_canto_reading {
+                    let mut readings = Vec::new();
+                    for k in rt.lexicon.find_bpmf_keys_for_char(&ch) {
+                        let comp = BopomofoSyllable::from_absolute_order_string(&k).composed_string();
+                        if !comp.is_empty() && !readings.contains(&comp) {
+                            readings.push(comp);
+                        }
+                    }
+                    if !readings.is_empty() {
+                        meta.push(format!("{lbl_bpmf}:{}", readings.join("/")));
+                    }
                 }
                 let label = if meta.is_empty() {
                     format!("{ch}  [{lbl_rads}:{raw_rad_keys}]")
@@ -7725,8 +7740,6 @@ aA 大小混合
             "@C:m-goi-saai".to_string(),
             vec![("唔該晒".to_string(), -1.7, -0.25)],
         );
-        unigrams.insert("@CA:mgs".to_string(), vec![("唔該晒".to_string(), -1.8, -0.25)]);
-        unigrams.insert("@CA:zhj".to_string(), vec![("張學友".to_string(), -1.9, -0.25)]);
         unigrams.insert("@CR:日".to_string(), vec![("jat6".to_string(), 0.0, 0.0)]);
         unigrams.insert("@CR:一".to_string(), vec![("jat1".to_string(), 0.0, 0.0)]);
         unigrams.insert("@CR:香".to_string(), vec![("hoeng1".to_string(), 0.0, 0.0)]);
@@ -7807,17 +7820,14 @@ aA 大小混合
         let yaht = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(yaht.committed_text, "日");
 
-        // By default (v1.0.6), EnableInitialAbbreviations & FuzzyLazySounds are OFF, so `jhy` must NOT match `張學友`.
+        // Retired initial abbreviations: even if a legacy SmartCantonese plist contains
+        // `<key>EnableInitialAbbreviations</key><string>true</string>`, `jhy` / `mgs` never match `@CA:`.
         for b in b"jhy" {
             sess.handle_ov_key(&mut rt, *b as u32, 0, "");
         }
         let ab_default = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
-        assert_ne!(
-            ab_default.committed_text, "張學友",
-            "EnableInitialAbbreviations must default to false"
-        );
+        assert_ne!(ab_default.committed_text, "張學友");
 
-        // Opting in via SmartCantonese plist re-enables Yale initial abbreviation `jhy` -> `張學友`.
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
@@ -7828,9 +7838,9 @@ aA 大小混合
             sess.handle_ov_key(&mut rt, *b as u32, 0, "");
         }
         let ab = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
-        assert_eq!(ab.committed_text, "張學友");
+        assert_ne!(ab.committed_text, "張學友");
 
-        // Opt-in OneKey `yheunggong` offline Cantonese lookup
+        // Opt-in OneKey `yheunggong` offline Cantonese lookup + `chda` HK Cangjie 5 + Cantonese Yale metadata
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.plist"),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>SmartCantonese</string><key>OneKeyTriggerKey</key><string>`</string></dict></plist>\n",
@@ -7845,6 +7855,22 @@ aA 大小混合
         assert!(ok_y.candidate_visible && ok_y.candidates[0].starts_with("香港"));
         let ok_commit = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(ok_commit.committed_text, "香港");
+
+        sess.handle_ov_key(&mut rt, b'`' as u32, 0, "");
+        let mut ok_c = StepSnapshot::default();
+        for b in b"chda" {
+            ok_c = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(
+            ok_c.candidate_visible
+                && ok_c.candidates[0].starts_with("香")
+                && ok_c.candidates[0].contains("倉頡:竹木日")
+                && ok_c.candidates[0].contains("速成:竹日")
+                && ok_c.candidates[0].contains("耶魯:"),
+            "OneKey `chda` must surface HK CJ5 + Quick5 + Cantonese Yale metadata, got {:?}",
+            ok_c.candidates
+        );
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
 
         // 2. Quick 5 HK (`Generic-simplex5-hk-cin`) default MRU + ReverseLookup-Cantonese-Yale
         assert!(rt.set_reverse_lookup("ReverseLookup-Cantonese-Yale"));
@@ -10790,8 +10816,6 @@ abc 乙
         unigrams.insert("@C:jau-hou".to_string(), vec![("有好".to_string(), -2.0, -0.25)]);
         unigrams.insert("@C:zoeng-hok".to_string(), vec![("張學".to_string(), -2.5, -0.25)]);
         unigrams.insert("@C:zoeng-hok-jau".to_string(), vec![("張學友".to_string(), -1.8, -0.25)]);
-        unigrams.insert("@CA:zm".to_string(), vec![("怎麼".to_string(), -4.2, -0.25)]);
-        unigrams.insert("@CA:jm".to_string(), vec![("有冇".to_string(), -2.0, -0.25)]);
         unigrams.insert("@C:aa".to_string(), vec![("阿".to_string(), -2.0, -0.3)]);
         unigrams.insert("@C:baa".to_string(), vec![("爸".to_string(), -2.1, -0.3)]);
         unigrams.insert("@C:aa-baa".to_string(), vec![("阿爸".to_string(), -1.7, -0.25)]);
@@ -10946,7 +10970,7 @@ abc 乙
         // Non-vacuous cross-key dynamic-frequency, override & bigram isolation:
         // commit via `'1'` (invoking `apply_candidate_index` -> `record_cantonese_candidate_choice` +
         // `apply_candidate_choice`), assert `rt.user_cache` is genuinely populated, and verify
-        // colliding `jan`, `jau`, `janhai`, `ngojau`, and `@CA:` `jm` stay strictly non-Jyutping first!
+        // colliding `jan`, `jau`, `janhai`, and `ngojau` stay strictly non-Jyutping first!
         let _ = type_keys(&mut sess, &mut rt, "yan");
         let c_yan = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
         assert_eq!(c_yan.committed_text, "人");
@@ -11031,33 +11055,38 @@ abc 乙
             assert!(p_nz < p_ny, "ngojau must rank 我就 (#{}) ahead of 我有 (#{})", p_nz + 1, p_ny + 1);
         }
 
-        // Colliding `@CA:` abbreviation isolation: enabling abbreviations and committing `ym -> 有冇`
-        // must populate `@CA:jm` without hijacking colliding `jm` away from non-Jyutping `@CA:zm` (`怎麼`).
+        // SmartCantonese (NewYale) suppresses redundant ReverseLookup-Generic-NewYale-cin self-tooltips,
+        // while switching scheme to Yale or using another IM still displays `新耶魯反查`.
+        assert!(rt.set_reverse_lookup("ReverseLookup-Generic-NewYale-cin"));
+        assert_eq!(
+            rt.compute_reverse_lookup_tooltip("撐", "SmartCantonese"),
+            "",
+            "SmartCantonese (NewYale) must suppress redundant ReverseLookup-Generic-NewYale-cin tooltip"
+        );
+        assert!(
+            rt.compute_reverse_lookup_tooltip("撐", "Generic-cj5-hk-cin").contains("新耶魯反查"),
+            "Non-NewYale IM must still display 新耶魯反查 tooltip"
+        );
         fs::write(
             rt.user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
         )
         .unwrap();
         rt.check_and_reload_config_if_needed(true, false);
-        let _ = type_keys(&mut sess, &mut rt, "ym");
-        let c_ym = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
-        assert_eq!(c_ym.committed_text, "有冇");
-        rt.user_cache.overrides.insert("@CA:jm".to_string(), "有冇".to_string());
         assert!(
-            rt.user_cache
-                .candidate_freqs
-                .get("@CA:jm")
-                .and_then(|m| m.get("有冇"))
-                .map(|&(c, _)| c >= 1)
-                .unwrap_or(false),
-            "ym + '1' must genuinely populate user_cache.candidate_freqs[@CA:jm][有冇]"
+            rt.compute_reverse_lookup_tooltip("撐", "SmartCantonese").contains("新耶魯反查"),
+            "SmartCantonese (Yale) must still display 新耶魯反查 when explicitly selected"
         );
         let jm_after = type_keys(&mut sess, &mut rt, "jm");
-        assert_eq!(jm_after.composing_text, "怎麼", "ym -> 有冇 must not hijack colliding @CA: jm");
-        let p_zm = jm_after.all_candidates.iter().position(|c| c == "怎麼").expect("怎麼 in jm");
-        if let Some(p_jm) = jm_after.all_candidates.iter().position(|c| c == "有冇") {
-            assert!(p_zm < p_jm, "jm must rank 怎麼 (#{}) ahead of 有冇 (#{})", p_zm + 1, p_jm + 1);
-        }
+        assert_ne!(jm_after.composing_text, "怎麼");
+        assert_ne!(jm_after.composing_text, "有冇");
+        // Restore default NewYale plist and verify multi-habit phrases remain intact.
+        fs::write(
+            rt.user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>NewYale</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
         // Unique-Jyutping-start phrase `zoenghokjau` and multi-habit `cheonghokyow` remain intact.
         assert_eq!(type_keys(&mut sess, &mut rt, "zoenghokjau").composing_text, "張學友");
         assert_eq!(type_keys(&mut sess, &mut rt, "cheonghokyow").composing_text, "張學友");
@@ -11709,6 +11738,104 @@ abc 乙
         assert!(c0_ren.handled && c0_ren.candidate_visible && c0_ren.candidate_in_control);
         let c_pick = sess.handle_ov_key(&mut rt, b'1' as u32, MOD_NUMLOCK, "");
         assert!(c_pick.handled && c_pick.committed_text == "人");
+
+        sess.deactivate(&mut rt);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_onekey_radical_lookup_cantonese_and_bopomofo_fallback() {
+        let root = std::env::temp_dir().join(format!(
+            "kk_onekey_c_canto_bpmf_fallback_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(&user_dir).unwrap();
+
+        let cj5_cin = CinTable::parse_str(
+            "Generic-cj5-hk-cin",
+            "%gen_inp\n%ename Cangjie5\n%tcname 倉頡五代（香港）\n%selkey 123456789\n%keyname begin\na 日\nb 月\n%keyname end\n%chardef begin\na 日\nb 月\n%chardef end\n",
+        )
+        .unwrap();
+        let simp5_cin = CinTable::parse_str(
+            "Generic-simplex5-hk-cin",
+            "%gen_inp\n%ename Quick5\n%tcname 速成五代（香港）\n%selkey 123456789\n%keyname begin\na 日\nb 月\n%keyname end\n%chardef begin\na 日\nb 月\n%chardef end\n",
+        )
+        .unwrap();
+
+        let mut unigrams = BTreeMap::new();
+        // `日` has Cantonese `@CR:` reading; `月` intentionally has NO `@CR:` reading so Bopomofo fallback must trigger.
+        unigrams.insert(
+            "@CR:日".to_string(),
+            vec![("jat6".to_string(), -1.0f32, 0.0f32)],
+        );
+        let mut bpmf_rev = BTreeMap::new();
+        bpmf_rev.insert(
+            "日".to_string(),
+            vec![BopomofoSyllable::from_composed_string("ㄖˋ").absolute_order_string()],
+        );
+        bpmf_rev.insert(
+            "月".to_string(),
+            vec![BopomofoSyllable::from_composed_string("ㄩㄝˋ").absolute_order_string()],
+        );
+
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "1.0.16-test".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev,
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![cj5_cin, simp5_cin],
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>SmartCantonese</string><key>OneKeyTriggerKey</key><string>`</string></dict></plist>\n",
+        )
+        .unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. Character with `@CR:` (`日`): emits HK Cangjie/Quick radicals + Cantonese `耶魯:` without `注音:`.
+        sess.handle_ov_key(&mut rt, b'`' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'c' as u32, 0, "");
+        let snap_ri = sess.handle_ov_key(&mut rt, b'a' as u32, 0, "");
+        assert!(snap_ri.candidate_visible && !snap_ri.all_candidates.is_empty());
+        let ri_label = &snap_ri.all_candidates[0];
+        assert!(
+            ri_label.contains("倉頡:日")
+                && ri_label.contains("速成:日")
+                && ri_label.contains("耶魯:")
+                && !ri_label.contains("注音:"),
+            "OneKey `ca with @CR: must show HK radicals + Cantonese 耶魯 without 注音, got: {ri_label}"
+        );
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // 2. Character without `@CR:` (`月`): emits HK Cangjie/Quick radicals AND falls back to `注音:ㄩㄝˋ`.
+        sess.handle_ov_key(&mut rt, b'`' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'c' as u32, 0, "");
+        let snap_yue = sess.handle_ov_key(&mut rt, b'b' as u32, 0, "");
+        assert!(snap_yue.candidate_visible && !snap_yue.all_candidates.is_empty());
+        let yue_label = &snap_yue.all_candidates[0];
+        assert!(
+            yue_label.contains("倉頡:月")
+                && yue_label.contains("速成:月")
+                && yue_label.contains("注音:ㄩㄝˋ")
+                && !yue_label.contains("耶魯:"),
+            "OneKey `cb without @CR: must show HK radicals AND Bopomofo fallback 注音:ㄩㄝˋ, got: {yue_label}"
+        );
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
 
         sess.deactivate(&mut rt);
         drop(rt);

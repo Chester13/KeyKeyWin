@@ -19,7 +19,7 @@ use crate::mandarin::{
 use crate::win_ffi::{SqliteDb, StepResult};
 
 /// Formats an internal user-phrase / exclusion `qstring` for PhraseBridge UI and `MJSR` export:
-/// Cantonese `"@C:m-goi-saai"` -> `"粵:m,goi,saai"`, `"@CA:mgs"` -> `"粵簡:mgs"`;
+/// Cantonese `"@C:m-goi-saai"` -> `"粵:m,goi,saai"`, `"@CT:jat6"` -> `"粵調:jat6"`;
 /// Mandarin 2N-byte Bopomofo -> `"ㄋㄧˇ,ㄏㄠˇ"`. Never falls through to Mandarin on `@C*:` keys.
 pub fn qstring_to_user_reading(qstring: &str) -> String {
     if let Some(canto) = cantonese_qstring_to_user_reading(qstring) {
@@ -72,7 +72,7 @@ pub struct UserLearningCache {
     pub dirty_candidate_freqs: Vec<(String, String, i64, i64)>,
 }
 
-const USER_DB_SCHEMA_VERSION: i64 = 2;
+const USER_DB_SCHEMA_VERSION: i64 = 3;
 
 fn sort_generic_order_bucket(list: &mut Vec<GenericOrderEntry>) {
     list.sort_by(|a, b| {
@@ -205,7 +205,21 @@ pub fn open_or_init_user_phrase_db(path: &Path, busy_timeout_ms: i32) -> Result<
     db.execute(
         "CREATE INDEX IF NOT EXISTS user_candidate_freq_lookup ON user_candidate_freq (qstring, use_count DESC, last_seq DESC);",
     )?;
-    db.execute(&format!("PRAGMA user_version = {USER_DB_SCHEMA_VERSION};"))?;
+    // One-time migration (schema v2 -> v3): atomically prune retired `@CA:` initial-abbreviation
+    // rows from upgrading user databases and stamp `user_version = 3` only when every DELETE succeeds.
+    db.execute("BEGIN IMMEDIATE;")?;
+    let migrate_res = (|| -> Result<(), String> {
+        db.execute("DELETE FROM user_unigrams WHERE qstring LIKE '@CA:%';")?;
+        db.execute("DELETE FROM user_candidate_override_cache WHERE qstring LIKE '@CA:%';")?;
+        db.execute("DELETE FROM user_candidate_freq WHERE qstring LIKE '@CA:%';")?;
+        db.execute("DELETE FROM user_phrase_exclusions WHERE qstring LIKE '@CA:%';")?;
+        db.execute(&format!("PRAGMA user_version = {USER_DB_SCHEMA_VERSION};"))?;
+        Ok(())
+    })();
+    if let Err(err) = migrate_res.and_then(|()| db.execute("COMMIT;")) {
+        let _ = db.execute("ROLLBACK;");
+        return Err(err);
+    }
     Ok(db)
 }
 
@@ -275,7 +289,9 @@ pub fn load_user_cache(path: &Path, busy_timeout_ms: i32) -> Result<UserLearning
     };
 
     if db.has_table("user_unigrams")? {
-        let mut st = db.prepare("SELECT qstring, current, probability, backoff FROM user_unigrams")?;
+        let mut st = db.prepare(
+            "SELECT qstring, current, probability, backoff FROM user_unigrams WHERE qstring NOT LIKE '@CA:%'",
+        )?;
         while st.step()? == StepResult::Row {
             let q = st.col_text(0);
             let c = st.col_text(1);
@@ -301,7 +317,9 @@ pub fn load_user_cache(path: &Path, busy_timeout_ms: i32) -> Result<UserLearning
         }
     }
     if db.has_table("user_candidate_override_cache")? {
-        let mut st = db.prepare("SELECT qstring, current FROM user_candidate_override_cache")?;
+        let mut st = db.prepare(
+            "SELECT qstring, current FROM user_candidate_override_cache WHERE qstring NOT LIKE '@CA:%'",
+        )?;
         while st.step()? == StepResult::Row {
             let q = st.col_text(0);
             let curr = st.col_text(1);
@@ -348,7 +366,9 @@ pub fn load_user_cache(path: &Path, busy_timeout_ms: i32) -> Result<UserLearning
         cache.generic_next_seq = max_seq.saturating_add(1);
     }
     if db.has_table("user_phrase_exclusions")? {
-        let mut st = db.prepare("SELECT qstring, current FROM user_phrase_exclusions")?;
+        let mut st = db.prepare(
+            "SELECT qstring, current FROM user_phrase_exclusions WHERE qstring NOT LIKE '@CA:%'",
+        )?;
         while st.step()? == StepResult::Row {
             let q = st.col_text(0);
             let cur = st.col_text(1);
@@ -358,8 +378,9 @@ pub fn load_user_cache(path: &Path, busy_timeout_ms: i32) -> Result<UserLearning
         }
     }
     if db.has_table("user_candidate_freq")? {
-        let mut st =
-            db.prepare("SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq")?;
+        let mut st = db.prepare(
+            "SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq WHERE qstring NOT LIKE '@CA:%'",
+        )?;
         let mut max_seq: i64 = 0;
         while st.step()? == StepResult::Row {
             let q = st.col_text(0);
@@ -1307,7 +1328,9 @@ pub fn phrase_get_count(user_db_path: &Path) -> i32 {
         Ok(false) => return 0,
         Err(_) => return -1,
     }
-    let Ok(mut st) = db.prepare("SELECT COUNT(*) FROM user_unigrams") else {
+    let Ok(mut st) =
+        db.prepare("SELECT COUNT(*) FROM user_unigrams WHERE qstring NOT LIKE '@CA:%'")
+    else {
         return -1;
     };
     match st.step() {
@@ -1325,7 +1348,9 @@ pub fn phrase_get_row(user_db_path: &Path, row_index: i32) -> Option<(String, St
         return None;
     }
     let mut st = db
-        .prepare("SELECT qstring, current FROM user_unigrams ORDER BY rowid ASC LIMIT 1 OFFSET ?")
+        .prepare(
+            "SELECT qstring, current FROM user_unigrams WHERE qstring NOT LIKE '@CA:%' ORDER BY rowid ASC LIMIT 1 OFFSET ?",
+        )
         .ok()?;
     st.bind_i64(1, row_index as i64).ok()?;
     if st.step().ok()? == StepResult::Row {
@@ -1349,7 +1374,9 @@ pub fn phrase_get_all(user_db_path: &Path) -> Option<Vec<(String, String)>> {
         Err(_) => return None,
     }
     let mut st = db
-        .prepare("SELECT qstring, current FROM user_unigrams ORDER BY rowid ASC")
+        .prepare(
+            "SELECT qstring, current FROM user_unigrams WHERE qstring NOT LIKE '@CA:%' ORDER BY rowid ASC",
+        )
         .ok()?;
     let mut rows = Vec::new();
     loop {
@@ -1602,8 +1629,9 @@ pub fn phrase_delete_row(user_db_path: &Path, row_index: i32) -> bool {
     }
     let deleted = (|| -> Result<bool, String> {
         let rowid = {
-            let mut sel =
-                db.prepare("SELECT rowid FROM user_unigrams ORDER BY rowid ASC LIMIT 1 OFFSET ?")?;
+            let mut sel = db.prepare(
+                "SELECT rowid FROM user_unigrams WHERE qstring NOT LIKE '@CA:%' ORDER BY rowid ASC LIMIT 1 OFFSET ?",
+            )?;
             sel.bind_i64(1, row_index as i64)?;
             if sel.step()? != StepResult::Row {
                 return Ok(false);
@@ -1674,7 +1702,9 @@ pub fn phrase_get_exclusion_count(user_db_path: &Path) -> i32 {
         Ok(false) => return 0,
         Err(_) => return -1,
     }
-    let Ok(mut st) = db.prepare("SELECT COUNT(*) FROM user_phrase_exclusions") else {
+    let Ok(mut st) = db.prepare(
+        "SELECT COUNT(*) FROM user_phrase_exclusions WHERE qstring NOT LIKE '@CA:%'",
+    ) else {
         return -1;
     };
     match st.step() {
@@ -1693,7 +1723,7 @@ pub fn phrase_get_exclusion_row(user_db_path: &Path, row_index: i32) -> Option<(
     }
     let mut st = db
         .prepare(
-            "SELECT qstring, current FROM user_phrase_exclusions ORDER BY current ASC, qstring ASC LIMIT 1 OFFSET ?",
+            "SELECT qstring, current FROM user_phrase_exclusions WHERE qstring NOT LIKE '@CA:%' ORDER BY current ASC, qstring ASC LIMIT 1 OFFSET ?",
         )
         .ok()?;
     st.bind_i64(1, row_index as i64).ok()?;
@@ -1801,7 +1831,7 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
         if let Some(ref db) = opt_db {
             if db.has_table("user_unigrams")? {
                 let mut st = db.prepare(
-                    "SELECT qstring, current, probability, backoff FROM user_unigrams ORDER BY rowid ASC",
+                    "SELECT qstring, current, probability, backoff FROM user_unigrams WHERE qstring NOT LIKE '@CA:%' ORDER BY rowid ASC",
                 )?;
                 while st.step()? == StepResult::Row {
                     let qs = st.col_text(0);
@@ -1864,8 +1894,9 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
                     }
                 }
                 if db.has_table("user_candidate_override_cache")? {
-                    let mut src =
-                        db.prepare("SELECT qstring, current FROM user_candidate_override_cache")?;
+                    let mut src = db.prepare(
+                        "SELECT qstring, current FROM user_candidate_override_cache WHERE qstring NOT LIKE '@CA:%'",
+                    )?;
                     let mut dst =
                         exp_db.prepare("INSERT INTO user_candidate_override_cache VALUES (?, ?)")?;
                     while src.step()? == StepResult::Row {
@@ -1876,8 +1907,9 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
                     }
                 }
                 if db.has_table("user_phrase_exclusions")? {
-                    let mut src =
-                        db.prepare("SELECT qstring, current FROM user_phrase_exclusions")?;
+                    let mut src = db.prepare(
+                        "SELECT qstring, current FROM user_phrase_exclusions WHERE qstring NOT LIKE '@CA:%'",
+                    )?;
                     let mut dst = exp_db.prepare(
                         "INSERT OR REPLACE INTO user_phrase_exclusions VALUES (?, ?)",
                     )?;
@@ -1890,7 +1922,7 @@ pub fn phrase_export_file(user_db_path: &Path, file_path: &Path) -> bool {
                 }
                 if db.has_table("user_candidate_freq")? {
                     let mut src = db.prepare(
-                        "SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq",
+                        "SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq WHERE qstring NOT LIKE '@CA:%'",
                     )?;
                     let mut dst = exp_db.prepare(
                         "INSERT OR REPLACE INTO user_candidate_freq VALUES (?, ?, ?, ?)",
@@ -2211,16 +2243,18 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
                 }
                 let mut ovs = Vec::new();
                 {
-                    let mut st =
-                        imp.prepare("SELECT qstring, current FROM user_candidate_override_cache")?;
+                    let mut st = imp.prepare(
+                        "SELECT qstring, current FROM user_candidate_override_cache WHERE qstring NOT LIKE '@CA:%'",
+                    )?;
                     while st.step()? == StepResult::Row {
                         ovs.push((st.col_text(0), st.col_text(1)));
                     }
                 }
                 let exclusions = if imp.has_table("user_phrase_exclusions")? {
                     let mut exs = Vec::new();
-                    let mut st =
-                        imp.prepare("SELECT qstring, current FROM user_phrase_exclusions")?;
+                    let mut st = imp.prepare(
+                        "SELECT qstring, current FROM user_phrase_exclusions WHERE qstring NOT LIKE '@CA:%'",
+                    )?;
                     while st.step()? == StepResult::Row {
                         let q = st.col_text(0);
                         let c = st.col_text(1);
@@ -2235,7 +2269,7 @@ pub fn phrase_import_file(user_db_path: &Path, file_path: &Path) -> bool {
                 let candidate_freqs = if imp.has_table("user_candidate_freq")? {
                     let mut freqs = Vec::new();
                     let mut st = imp.prepare(
-                        "SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq",
+                        "SELECT qstring, candidate, use_count, last_seq FROM user_candidate_freq WHERE qstring NOT LIKE '@CA:%'",
                     )?;
                     while st.step()? == StepResult::Row {
                         let q = st.col_text(0);
@@ -2591,33 +2625,89 @@ mod tests {
         assert!(phrase_delete_exact(&db2_path, "唔該晒", "粵:m,goi,saai"));
         assert_eq!(phrase_get_count(&db2_path), 5);
 
-        // Cantonese `@CA:` initial-abbreviation inline exclusions (2-letter & 3-letter) must
-        // round-trip cleanly through PhraseBridge UI without Bopomofo corruption and restore cleanly.
-        let mut canto_cache = load_user_cache(&db2_path, 200).unwrap();
-        assert!(forget_or_exclude_smart_candidate(
-            &db2_path,
-            "@CA:hk",
-            "香港",
-            true,
-            &mut canto_cache
-        ));
-        assert!(forget_or_exclude_smart_candidate(
-            &db2_path,
-            "@CA:mgs",
-            "唔該晒",
-            true,
-            &mut canto_cache
-        ));
-        assert_eq!(phrase_get_exclusion_count(&db2_path), 2);
-        let mut ex_rows = Vec::new();
-        for idx in 0..phrase_get_exclusion_count(&db2_path) {
-            ex_rows.push(phrase_get_exclusion_row(&db2_path, idx).unwrap());
+        // Legacy `@CA:` rows in upgrading schema v2 DBs are hidden from RO queries (never misparsed
+        // as Bopomofo) and automatically pruned on RW schema v3 open, while new `粵簡:` writes are rejected.
+        assert!(!phrase_add_or_update(&db2_path, "唔該晒", "粵簡:mgs"));
+        assert!(!phrase_add_exclusion(&db2_path, "香港", "粵簡:hk"));
+        {
+            let raw = SqliteDb::open_readwrite_create(db2_path.to_str().unwrap()).unwrap();
+            raw.execute("INSERT INTO user_unigrams VALUES ('@CA:mgs', '唔該晒', -0.001, 0.0);")
+                .unwrap();
+            raw.execute("INSERT OR REPLACE INTO user_phrase_exclusions VALUES ('@CA:hk', '香港');")
+                .unwrap();
+            raw.execute("INSERT INTO user_candidate_override_cache VALUES ('@CA:mgs', '唔該晒');")
+                .unwrap();
+            raw.execute("INSERT OR REPLACE INTO user_candidate_freq VALUES ('@CA:mgs', '唔該晒', 5, 1);")
+                .unwrap();
+            raw.execute("PRAGMA user_version = 2;").unwrap();
         }
-        assert!(ex_rows.contains(&("香港".to_string(), "粵簡:hk".to_string())));
-        assert!(ex_rows.contains(&("唔該晒".to_string(), "粵簡:mgs".to_string())));
-        assert!(phrase_remove_exclusion(&db2_path, "香港", "粵簡:hk"));
-        assert!(phrase_remove_exclusion(&db2_path, "唔該晒", "粵簡:mgs"));
+        assert_eq!(qstring_to_user_reading("@CA:mgs"), "");
+        assert_eq!(phrase_get_count(&db2_path), 5);
         assert_eq!(phrase_get_exclusion_count(&db2_path), 0);
+        let ro_filtered = load_user_cache(&db2_path, 200).unwrap();
+        assert!(!ro_filtered.unigrams.contains_key("@CA:mgs"));
+        assert!(!ro_filtered.overrides.contains_key("@CA:mgs"));
+        assert!(!ro_filtered.candidate_freqs.contains_key("@CA:mgs"));
+        assert!(!ro_filtered
+            .exclusions
+            .contains(&("@CA:hk".to_string(), "香港".to_string())));
+        // RW open runs schema v2 -> v3 migration atomically: while another connection holds an
+        // exclusive lock, migration fails loudly WITHOUT bumping `user_version` to 3; once unlocked,
+        // retry prunes legacy `@CA:%` rows permanently and stamps `user_version = 3`.
+        {
+            let locker = SqliteDb::open_readwrite_create(db2_path.to_str().unwrap()).unwrap();
+            locker.execute("BEGIN EXCLUSIVE;").unwrap();
+            assert!(
+                open_or_init_user_phrase_db(&db2_path, 0).is_err(),
+                "Blocked v2->v3 migration must propagate SQLite error rather than silently advancing user_version"
+            );
+            assert_eq!(
+                read_pragma_user_version(&locker).unwrap(),
+                2,
+                "Failed migration must leave user_version at 2 so pruning retries cleanly"
+            );
+            locker.execute("ROLLBACK;").unwrap();
+        }
+        {
+            let migrated = open_or_init_user_phrase_db(&db2_path, 200).unwrap();
+            assert_eq!(read_pragma_user_version(&migrated).unwrap(), USER_DB_SCHEMA_VERSION);
+            for tbl in [
+                "user_unigrams",
+                "user_phrase_exclusions",
+                "user_candidate_override_cache",
+                "user_candidate_freq",
+            ] {
+                let mut st = migrated
+                    .prepare(&format!("SELECT COUNT(*) FROM {tbl} WHERE qstring LIKE '@CA:%'"))
+                    .unwrap();
+                assert_eq!(st.step().unwrap(), StepResult::Row);
+                assert_eq!(st.col_i64(0), 0, "legacy @CA: rows must be pruned from {tbl}");
+            }
+        }
+        // `phrase_delete_row` must match `phrase_get_row` row-offset filtering (`WHERE qstring NOT LIKE '@CA:%'`).
+        {
+            let parity_db = dir.join("delete_row_parity.db");
+            let _ = open_or_init_user_phrase_db(&parity_db, 200).unwrap();
+            {
+                let raw = SqliteDb::open_readwrite_create(parity_db.to_str().unwrap()).unwrap();
+                raw.execute("INSERT INTO user_unigrams VALUES ('@CA:mgs', '唔該晒', -0.001, 0.0);")
+                    .unwrap();
+            }
+            assert!(phrase_add_or_update(&parity_db, "香港", "粵:hoeng,gong"));
+            assert!(phrase_add_or_update(&parity_db, "你好", "ㄋㄧˇ,ㄏㄠˇ"));
+            assert_eq!(phrase_get_count(&parity_db), 2);
+            assert_eq!(
+                phrase_get_row(&parity_db, 0),
+                Some(("香港".to_string(), "粵:hoeng,gong".to_string()))
+            );
+            assert!(phrase_delete_row(&parity_db, 0));
+            assert_eq!(phrase_get_count(&parity_db), 1);
+            assert_eq!(
+                phrase_get_row(&parity_db, 0),
+                Some(("你好".to_string(), "ㄋㄧˇ,ㄏㄠˇ".to_string())),
+                "phrase_delete_row(0) must delete visible row 0 ('香港'), not hidden @CA: row"
+            );
+        }
 
         // NewYale `@C:@ny:<key>` multi-syllable ligature exclusion (`瓩`) displays as `粵耶:<key>`
         // and round-trips cleanly through `phrase_remove_exclusion` (and legacy `粵:@ny:<key>`).

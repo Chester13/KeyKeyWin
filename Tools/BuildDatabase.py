@@ -273,6 +273,27 @@ def verify_cooked_artifacts(db_path: str, klm_path: str, from_source_only: bool 
                 raise RuntimeError(
                     f"Required table '{tbl}' has {count} rows (minimum required: {min_rows})"
                 )
+        retired_abbrev_count = cur.execute(
+            "SELECT COUNT(*) FROM unigrams WHERE qstring LIKE '@CA:%'"
+        ).fetchone()[0]
+        if retired_abbrev_count != 0:
+            raise RuntimeError(
+                f"Cooked lexicon must contain 0 retired '@CA:%' rows, found {retired_abbrev_count}"
+            )
+        assoc_m = cur.execute(
+            "SELECT data FROM associated_phrases WHERE headchar = '唔'"
+        ).fetchone()
+        if not assoc_m or not assoc_m[0].startswith("該,"):
+            raise RuntimeError(
+                f"associated_phrases['唔'] must start with Cantonese '該,', got {assoc_m}"
+            )
+        assoc_king = cur.execute(
+            "SELECT data FROM associated_phrases WHERE headchar = '傾'"
+        ).fetchone()
+        if not assoc_king or not assoc_king[0].startswith("偈,"):
+            raise RuntimeError(
+                f"associated_phrases['傾'] must start with Cantonese '偈,', got {assoc_king}"
+            )
         if not from_source_only:
             canto_count = cur.execute(
                 "SELECT COUNT(*) FROM unigrams WHERE qstring LIKE '@C:%'"

@@ -563,10 +563,11 @@ namespace KeyKeyInstaller
             {
                 cantoDoc.SetString("RomanizationScheme", "NewYale");
             }
-            // Strip legacy ShowCandidateListWithSpace residue and explicitly seed Space=SendCandidate
-            // (matching Google Cantonese Input & Rime), FuzzyLazySounds=false, and
-            // EnableInitialAbbreviations=false when unset (preserving any explicit user-saved choice).
+            // Strip legacy ShowCandidateListWithSpace and retired EnableInitialAbbreviations residue
+            // and explicitly seed Space=SendCandidate (matching Google Cantonese Input & Rime) and
+            // FuzzyLazySounds=false when unset (preserving any explicit user-saved choice).
             cantoDoc.Strings.Remove("ShowCandidateListWithSpace");
+            cantoDoc.Strings.Remove("EnableInitialAbbreviations");
             if (!cantoDoc.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey"))
             {
                 cantoDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey", true);
@@ -574,10 +575,6 @@ namespace KeyKeyInstaller
             if (!cantoDoc.Strings.ContainsKey("FuzzyLazySounds"))
             {
                 cantoDoc.SetBool("FuzzyLazySounds", false);
-            }
-            if (!cantoDoc.Strings.ContainsKey("EnableInitialAbbreviations"))
-            {
-                cantoDoc.SetBool("EnableInitialAbbreviations", false);
             }
             PlistStore.SaveAtomic(cantoPath, cantoDoc);
         }
@@ -1032,8 +1029,8 @@ namespace KeyKeyInstaller
                 if (cantoDoc.GetString("RomanizationScheme") != "Yale" ||
                     cantoDoc.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) != true ||
                     cantoDoc.GetBool("FuzzyLazySounds", true) != false ||
-                    cantoDoc.GetBool("EnableInitialAbbreviations", true) != false)
-                    throw new Exception("SmartCantonese personalization did not persist Yale with Space=SendCandidate, FuzzyLazySounds=false, and EnableInitialAbbreviations=false.");
+                    cantoDoc.Strings.ContainsKey("EnableInitialAbbreviations"))
+                    throw new Exception("SmartCantonese personalization did not persist Yale with Space=SendCandidate, FuzzyLazySounds=false, and stripped retired abbrev key.");
 
                 // 3b. Verify TF_INPUTPROCESSORPROFILE struct marshaling size matches Windows SDK msctf.h
                 int expectedProfileSize = (IntPtr.Size == 8) ? 88 : 68;
@@ -1041,38 +1038,38 @@ namespace KeyKeyInstaller
                 if (actualProfileSize != expectedProfileSize)
                     throw new Exception("TF_INPUTPROCESSORPROFILE size mismatch: expected " + expectedProfileSize + ", got " + actualProfileSize);
 
-                // 3c. Verify EnsureSmartCantoneseDefaults strips legacy ShowCandidateListWithSpace, seeds Space=true /
-                //     Fuzzy=false / Abbrev=false when absent even for non-Cantonese primary IMs, and preserves explicit user-saved values.
+                // 3c. Verify EnsureSmartCantoneseDefaults strips legacy ShowCandidateListWithSpace & retired
+                //     EnableInitialAbbreviations, seeds Space=true / Fuzzy=false when absent even for
+                //     non-Cantonese primary IMs, and preserves explicit user-saved values.
                 string legacyDir = Path.Combine(isolatedDir, "user_legacy_canto");
                 Directory.CreateDirectory(legacyDir);
                 string legacyCantoPath = PlistStore.PathForModule(legacyDir, "SmartCantonese");
                 PlistDocument legacySeed = new PlistDocument();
                 legacySeed.SetBool("ShowCandidateListWithSpace", true);
+                legacySeed.SetBool("EnableInitialAbbreviations", true);
                 PlistStore.SaveAtomic(legacyCantoPath, legacySeed);
                 string unusedLegacy;
                 ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
                 PlistDocument legacyAfter = PlistStore.Load(legacyCantoPath);
                 if (legacyAfter.Strings.ContainsKey("ShowCandidateListWithSpace") ||
+                    legacyAfter.Strings.ContainsKey("EnableInitialAbbreviations") ||
                     legacyAfter.GetString("RomanizationScheme", "") != "NewYale" ||
                     !legacyAfter.Strings.ContainsKey("UseSpaceAsFirstCandidateSelectionKey") ||
                     legacyAfter.GetBool("UseSpaceAsFirstCandidateSelectionKey", false) != true ||
                     !legacyAfter.Strings.ContainsKey("FuzzyLazySounds") ||
-                    legacyAfter.GetBool("FuzzyLazySounds", true) != false ||
-                    !legacyAfter.Strings.ContainsKey("EnableInitialAbbreviations") ||
-                    legacyAfter.GetBool("EnableInitialAbbreviations", true) != false)
-                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip ShowCandidateListWithSpace or seed RomanizationScheme=NewYale / Space=true / FuzzyLazySounds=false / EnableInitialAbbreviations=false.");
+                    legacyAfter.GetBool("FuzzyLazySounds", true) != false)
+                    throw new Exception("EnsureSmartCantoneseDefaults failed to strip legacy keys or seed RomanizationScheme=NewYale / Space=true / FuzzyLazySounds=false.");
 
                 legacyAfter.SetString("RomanizationScheme", "Yale");
                 legacyAfter.SetBool("UseSpaceAsFirstCandidateSelectionKey", false);
                 legacyAfter.SetBool("FuzzyLazySounds", true);
-                legacyAfter.SetBool("EnableInitialAbbreviations", true);
                 PlistStore.SaveAtomic(legacyCantoPath, legacyAfter);
                 ApplyUserPersonalization(legacyDir, "zh-HK", "Generic-simplex5-hk-cin", "", "Auto", "", out unusedLegacy);
                 PlistDocument legacyPreserved = PlistStore.Load(legacyCantoPath);
                 if (legacyPreserved.GetString("RomanizationScheme", "") != "Yale" ||
                     legacyPreserved.GetBool("UseSpaceAsFirstCandidateSelectionKey", true) != false ||
                     !legacyPreserved.GetBool("FuzzyLazySounds", false) ||
-                    !legacyPreserved.GetBool("EnableInitialAbbreviations", false))
+                    legacyPreserved.Strings.ContainsKey("EnableInitialAbbreviations"))
                     throw new Exception("EnsureSmartCantoneseDefaults overwrote explicit user-saved SmartCantonese preferences.");
 
                 // 4. Verify RelaxHK, Quick 3 & Cangjie 3 primary-IM personalization

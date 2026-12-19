@@ -76,7 +76,6 @@ namespace KeyKeyPreferences
         // Cantonese controls
         private ComboBox _cmbCantoScheme;
         private CheckBox _chkCantoFuzzy;
-        private CheckBox _chkCantoAbbrev;
         private ComboBox _cmbCantoSelKeys;
         private ComboBox _cmbCantoSpaceMode;
         private NumericUpDown _numCantoBufferSize;
@@ -163,6 +162,7 @@ namespace KeyKeyPreferences
 
         // Phrase editor controls
         private DataGridView _phraseGrid;
+        private Label _lblPhraseScopeNote;
         private Label _lblPhraseStatus;
         private Label _lblPhraseCount;
         private TextBox _txtPhraseFilter;
@@ -1953,13 +1953,6 @@ namespace KeyKeyPreferences
             };
             AddRow(schemeGrid, null, _chkCantoFuzzy);
 
-            _chkCantoAbbrev = new CheckBox
-            {
-                Text = T("首字母簡拼（如 mgs → 唔該晒）", "首字母简拼（如 mgs → 唔该晒）", "Initial abbreviations (e.g. mgs → 唔該晒)"),
-                AutoSize = true
-            };
-            AddRow(schemeGrid, null, _chkCantoAbbrev);
-
             grpScheme.Controls.Add(schemeGrid);
             stack.Controls.Add(grpScheme, 0, 1);
 
@@ -2925,10 +2918,11 @@ namespace KeyKeyPreferences
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 5,
+                RowCount = 6,
                 Padding = SPad(4)
             });
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -2942,8 +2936,22 @@ namespace KeyKeyPreferences
                 ForeColor = Color.FromArgb(30, 41, 59),
                 AutoSize = true,
                 UseMnemonic = false,
-                Margin = SPad(2, 2, 2, 8)
+                Margin = SPad(2, 2, 2, 2)
             }, 0, 0);
+
+            _lblPhraseScopeNote = new Label
+            {
+                Text = T(
+                    "適用於「智慧粵語」及「好打注音」整句詞庫（單字碼表如新耶魯、鬆馳粵拼、倉頡、速成及五筆畫會自動記憶常用字序）。",
+                    "适用于“智慧粤语”及“好打注音”整句词库（单字码表如新耶鲁、松驰粤拼、仓颉、速成及五笔画会自动记忆常用字序）。",
+                    "Applies to Smart Cantonese & Smart Phonetic phrase decoding (.cin tables such as NewYale, RelaxHK, Cangjie, Quick & 5-Stroke learn character frequency automatically)."),
+                ForeColor = SystemColors.GrayText,
+                AutoSize = true,
+                UseMnemonic = false,
+                Dock = DockStyle.Fill,
+                Margin = SPad(2, 0, 2, 6)
+            };
+            layout.Controls.Add(_lblPhraseScopeNote, 0, 1);
 
             var topBar = SuspendBox(new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = SPad(0, 0, 0, 6) });
             topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
@@ -2980,7 +2988,7 @@ namespace KeyKeyPreferences
             toolsFlow.Controls.Add(btnExclusions);
             toolsFlow.Controls.Add(btnCanned);
             topBar.Controls.Add(toolsFlow, 0, 1);
-            layout.Controls.Add(topBar, 0, 1);
+            layout.Controls.Add(topBar, 0, 2);
 
             _lblPhraseStatus = new Label
             {
@@ -2991,7 +2999,7 @@ namespace KeyKeyPreferences
                 Visible = false,
                 Padding = SPad(2, 2, 2, 4)
             };
-            layout.Controls.Add(_lblPhraseStatus, 0, 2);
+            layout.Controls.Add(_lblPhraseStatus, 0, 3);
 
             _phraseGrid = new DataGridView
             {
@@ -3058,7 +3066,7 @@ namespace KeyKeyPreferences
                 }
             };
             EnableDoubleBuffering(_phraseGrid);
-            layout.Controls.Add(_phraseGrid, 0, 3);
+            layout.Controls.Add(_phraseGrid, 0, 4);
 
             var grpAdd = SuspendBox(new WinFormsDpiHelper.WidthAwareGroupBox
             {
@@ -3147,7 +3155,7 @@ namespace KeyKeyPreferences
             addBar.Controls.Add(btnAdd, 5, 0);
             addBar.Controls.Add(btnDelete, 6, 0);
             grpAdd.Controls.Add(addBar);
-            layout.Controls.Add(grpAdd, 0, 4);
+            layout.Controls.Add(grpAdd, 0, 5);
 
             page.Controls.Add(layout);
             return page;
@@ -3574,12 +3582,11 @@ namespace KeyKeyPreferences
         {
             string phrase = existing != null ? (existing.Phrase ?? string.Empty) : string.Empty;
             string rawReading = existing != null ? (existing.Reading ?? string.Empty) : string.Empty;
-            bool isCantoAbbrev = rawReading.StartsWith("\u7CB5\u7C21:", StringComparison.Ordinal);
             bool isCantoToned = rawReading.StartsWith("\u7CB5\u8ABF:", StringComparison.Ordinal);
             bool isCantoNewYale = rawReading.StartsWith("\u7CB5\u8036:", StringComparison.Ordinal);
-            bool isCanto = !isCantoAbbrev && !isCantoToned && !isCantoNewYale && rawReading.StartsWith("\u7CB5:", StringComparison.Ordinal);
+            bool isCanto = !isCantoToned && !isCantoNewYale && rawReading.StartsWith("\u7CB5:", StringComparison.Ordinal);
             string activeScheme = GetActiveCantoneseScheme();
-            string body = isCantoAbbrev || isCantoToned || isCantoNewYale
+            string body = isCantoToned || isCantoNewYale
                 ? rawReading.Substring(3).Trim()
                 : (isCanto ? rawReading.Substring(2) : rawReading);
             string[] existingParts = body.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -3650,7 +3657,7 @@ namespace KeyKeyPreferences
             charGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
             var combos = new List<ComboBox>();
-            if (isCantoAbbrev || isCantoToned || isCantoNewYale)
+            if (isCantoToned || isCantoNewYale)
             {
                 int row = charGrid.RowCount++;
                 charGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -3763,12 +3770,7 @@ namespace KeyKeyPreferences
                 }
                 string acceptedReading;
                 int ok;
-                if (isCantoAbbrev)
-                {
-                    acceptedReading = "\u7CB5\u7C21:" + updatedParts[0];
-                    ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
-                }
-                else if (isCantoToned)
+                if (isCantoToned)
                 {
                     acceptedReading = "\u7CB5\u8ABF:" + updatedParts[0];
                     ok = PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, phrase, acceptedReading);
@@ -5406,7 +5408,6 @@ namespace KeyKeyPreferences
             // Cantonese
             SelectComboByKey(_cmbCantoScheme, _cantoneseDoc.GetString("RomanizationScheme", "NewYale"));
             _chkCantoFuzzy.Checked = _cantoneseDoc.GetBool("FuzzyLazySounds", false);
-            _chkCantoAbbrev.Checked = _cantoneseDoc.GetBool("EnableInitialAbbreviations", false);
             string cantoSelKeys = _cantoneseDoc.GetString("CandidateSelectionKeys", "1234567890");
             if (!string.IsNullOrEmpty(cantoSelKeys) && _cmbCantoSelKeys.Items.IndexOf(cantoSelKeys) < 0)
             {
@@ -5582,7 +5583,7 @@ namespace KeyKeyPreferences
             string cantoSel = _cmbCantoSelKeys.SelectedItem != null ? _cmbCantoSelKeys.SelectedItem.ToString() : "1234567890";
             _cantoneseDoc.SetString("RomanizationScheme", SelectedComboKey(_cmbCantoScheme, "NewYale"));
             _cantoneseDoc.SetBool("FuzzyLazySounds", _chkCantoFuzzy.Checked);
-            _cantoneseDoc.SetBool("EnableInitialAbbreviations", _chkCantoAbbrev.Checked);
+            _cantoneseDoc.Strings.Remove("EnableInitialAbbreviations");
             _cantoneseDoc.SetString("CandidateSelectionKeys", cantoSel);
             _cantoneseDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey",
                 string.Equals(SelectedComboKey(_cmbCantoSpaceMode, "SendCandidate"), "SendCandidate", StringComparison.Ordinal));
@@ -6768,11 +6769,10 @@ namespace KeyKeyPreferences
             return _isDirty && _btnApply != null && _btnApply.Enabled;
         }
 
-        public void SetCantoneseOptionsForTest(string scheme, bool fuzzy, bool abbrev)
+        public void SetCantoneseOptionsForTest(string scheme, bool fuzzy)
         {
             SelectComboByKey(_cmbCantoScheme, string.IsNullOrEmpty(scheme) ? "NewYale" : scheme);
             _chkCantoFuzzy.Checked = fuzzy;
-            _chkCantoAbbrev.Checked = abbrev;
         }
 
         public void SetReverseLookupForTest(string reverseLookupId)
@@ -6975,7 +6975,7 @@ namespace KeyKeyPreferences
 
             // 3. Verify 1st-time safe global shortcut defaults (Shift toggle, Ctrl+Alt+S, Ctrl+Alt+G, OneKey all OFF)
             //    and Cantonese defaults (NewYale #1 default, Jyutping last #5, ReverseLookup Jyutping last built-in,
-            //    Fuzzy & Initial Abbreviations default OFF, Shift+Letter uppercase, dynamic frequency, Space=SendCandidate, floating bar)
+            //    Fuzzy default OFF, Shift+Letter uppercase, dynamic frequency, Space=SendCandidate, floating bar, Phrases scope note)
             if (_chkShiftToggle.Checked || _chkCapsLockAlpha.Checked ||
                 SelectedComboKey(_cmbSimpToggleKey, "BAD") != "" ||
                 SelectedComboKey(_cmbRepeatCommitKey, "BAD") != "" ||
@@ -6984,10 +6984,11 @@ namespace KeyKeyPreferences
                 !string.Equals(((KeyValuePair<string, string>)_cmbCantoScheme.Items[0]).Key, "NewYale", StringComparison.Ordinal) ||
                 !string.Equals(((KeyValuePair<string, string>)_cmbCantoScheme.Items[4]).Key, "Jyutping", StringComparison.Ordinal) ||
                 SelectedComboKey(_cmbCantoScheme, "") != "NewYale" ||
-                _chkCantoFuzzy.Checked || _chkCantoAbbrev.Checked ||
+                _chkCantoFuzzy.Checked ||
                 !_chkCantoShiftUppercase.Checked || !_chkCantoDynamicFreq.Checked ||
                 _chkCantoNumericTones.Checked || !_chkShowFloatingBar.Checked ||
-                SelectedComboKey(_cmbCantoSpaceMode, "") != "SendCandidate") return false;
+                SelectedComboKey(_cmbCantoSpaceMode, "") != "SendCandidate" ||
+                _lblPhraseScopeNote == null || string.IsNullOrWhiteSpace(_lblPhraseScopeNote.Text)) return false;
             int revJpIdx = -1;
             int revBuiltInCount = 0;
             for (int ri = 0; ri < _cmbReverseLookup.Items.Count; ++ri)
@@ -7140,7 +7141,8 @@ namespace KeyKeyPreferences
                 if (!storedCanonicalZanHai) return false;
 
                 // 6b. Wave 2B C-M10: Verify CreateEditPhraseDialog displays Yale ("jan", "hai") for "真係" ("粵:zan,hai"),
-                //     saves without corrupting Yale `jan` into Jyutping `jan`, and handles "粵簡:" / "粵調:" cleanly.
+                //     saves without corrupting Yale `jan` into Jyutping `jan`, rejects retired abbreviation prefix,
+                //     and handles "粵調:" cleanly.
                 if (PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, "\u771F\u4FC2", "yale:jan,hai") == 0)
                     return false;
                 Func<Control, List<ComboBox>> collectCombos = null;
@@ -7192,38 +7194,9 @@ namespace KeyKeyPreferences
                 PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, "\u771F\u4FC2", "\u7CB5:zan,hai");
                 if (!editPreservedZanHai) return false;
 
-                // Verify "粵簡:" (abbreviation) and "粵調:" (toned) edit round-trip without misclassifying as Bopomofo
-                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, "\u5514\u8A72\u6652", "\u7CB5\u7C21:mgs") == 0)
+                // Verify retired abbreviation prefix is rejected while "粵調:" (toned) edit round-trips cleanly
+                if (PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, "\u5514\u8A72\u6652", "ca:mgs") != 0)
                     return false;
-                using (Form editAbbrevDlg = CreateEditPhraseDialog(new PhraseRowKey("\u5514\u8A72\u6652", "\u7CB5\u7C21:mgs")))
-                {
-                    try
-                    {
-                        WinFormsDpiHelper.PrepareOffScreenForLayoutTest(editAbbrevDlg);
-                        List<ComboBox> cbs = collectCombos(editAbbrevDlg);
-                        var saveBtn = editAbbrevDlg.AcceptButton as Button;
-                        if (cbs.Count != 1 || cbs[0].Text != "mgs" || saveBtn == null) return false;
-                        saveBtn.PerformClick();
-                        if (editAbbrevDlg.DialogResult != DialogResult.OK) return false;
-                    }
-                    finally
-                    {
-                        editAbbrevDlg.Hide();
-                    }
-                }
-                RefreshPhraseGrid();
-                bool editPreservedAbbrev = false;
-                for (int r = 0; r < _phraseGrid.Rows.Count; ++r)
-                {
-                    if (string.Equals(Convert.ToString(_phraseGrid.Rows[r].Cells[0].Value), "\u5514\u8A72\u6652", StringComparison.Ordinal))
-                    {
-                        var key = _phraseGrid.Rows[r].Tag as PhraseRowKey;
-                        editPreservedAbbrev = (key != null && string.Equals(key.Reading, "\u7CB5\u7C21:mgs", StringComparison.Ordinal));
-                        break;
-                    }
-                }
-                PhraseNative.KeyKeyPhrase_DeletePhrase(_userPhraseDbPath, "\u5514\u8A72\u6652", "\u7CB5\u7C21:mgs");
-                if (!editPreservedAbbrev) return false;
 
                 if (PhraseNative.KeyKeyPhrase_AddOrUpdate(_userPhraseDbPath, "\u65E5", "\u7CB5\u8ABF:jat6") == 0)
                     return false;

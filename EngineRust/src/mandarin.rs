@@ -952,7 +952,7 @@ pub fn is_special_lexicon_key(k: &str) -> bool {
         || k.starts_with("__property_")
         || k.starts_with(crate::cantonese::CANTONESE_KEY_PREFIX)
         || k.starts_with(crate::cantonese::CANTONESE_TONED_PREFIX)
-        || k.starts_with(crate::cantonese::CANTONESE_ABBREV_PREFIX)
+        || k.starts_with("@CA:") // Defensive guard for retired legacy @CA: strings
         || k.starts_with(crate::cantonese::CANTONESE_REV_PREFIX)
         || k.starts_with(crate::cantonese::CANTONESE_PHRASE_TONES_PREFIX)
 }
