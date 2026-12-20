@@ -10,7 +10,11 @@ param(
     [string]$BuildX86 = "",
     [string]$DataDir = "",
     [string]$OutDir = "",
-    [string]$ReleaseVersion = "1.0.17"
+    [string]$ReleaseVersion = "1.0.17",
+    # Which release artifacts to produce from the staged dist\KeyKeyWin layout:
+    # All (default, CI), Setup (single-file GUI installer only), or Portable (zip only).
+    [ValidateSet("All", "Setup", "Portable")]
+    [string]$Artifacts = "All"
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,6 +32,8 @@ if (-not [System.IO.Path]::IsPathRooted($OutDir)) {
 $OutDir = [System.IO.Path]::GetFullPath($OutDir).TrimEnd('\', '/')
 
 $distRoot = Split-Path -Parent $OutDir
+$buildSetup = ($Artifacts -ne "Portable")
+$buildPortable = ($Artifacts -ne "Setup")
 
 $requiredFiles = @(
     (Join-Path $BuildX64 "KeyKeyTSF64.dll"),
@@ -169,7 +175,9 @@ try {
 }
 $payloadZip = Join-Path $BuildX64 "KeyKeyPayload.zip"
 if (Test-Path $payloadZip) { Remove-Item -Path $payloadZip -Force }
-[System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+if ($buildSetup) {
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+}
 
 # Locate C# compiler (.NET Framework 4.8 Roslyn / inbox csc.exe)
 $cscCandidates = @(
@@ -184,7 +192,7 @@ $cscCandidates = @(
     "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 )
 $cscExe = $cscCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $cscExe) {
+if ($buildSetup -and -not $cscExe) {
     throw "csc.exe not found; cannot build single-file KeyKeyWin-Setup-$ReleaseVersion.exe"
 }
 
@@ -199,56 +207,58 @@ $instSrc = Join-Path $RepoRoot "WindowsModern\Installer"
 $prefSrc = Join-Path $RepoRoot "WindowsModern\Preferences"
 $iconPath = Join-Path $RepoRoot "WindowsModern\Resources\KeyKey.ico"
 
-$hadCscLib = Test-Path Env:\LIB
-$savedCscLib = $env:LIB
-try {
-    if ($hadCscLib) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
-    & $cscExe `
-        /nologo `
-        /target:winexe `
-        /platform:x64 `
-        /optimize+ `
-        /utf8output `
-        "/win32manifest:$instSrc\app.manifest" `
-        "/win32icon:$iconPath" `
-        "/resource:$iconPath,KeyKey.ico" `
-        "/resource:$payloadZip,KeyKeyPayload.zip" `
-        "/out:$setupOut" `
-        /r:System.dll `
-        /r:System.Drawing.dll `
-        /r:System.Windows.Forms.dll `
-        /r:System.Xml.dll `
-        /r:System.IO.Compression.dll `
-        /r:System.IO.Compression.FileSystem.dll `
-        "$instSrc\KeyKeySetup.cs" `
-        "$instSrc\TsfHotSwapInterop.cs" `
-        "$prefSrc\PlistStore.cs" `
-        "$prefSrc\CinHelper.cs" `
-        "$prefSrc\WinFormsDpiHelper.cs"
-    $cscExitCode = $LASTEXITCODE
-} finally {
-    if ($hadCscLib) { $env:LIB = $savedCscLib }
-    elseif (Test-Path Env:\LIB) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
-}
-if ($cscExitCode -ne 0) {
-    throw "Failed to compile single-file setup executable: $setupOut (exit code $cscExitCode)"
-}
-
-# Build-time self-test gate: verify embedded payload, localization, .cin validation, and multi-DPI zero-clip layout.
-$setupSelfTestDir = Join-Path $env:TEMP ("KeyKeySetupStageTest_" + [Guid]::NewGuid().ToString("N"))
-$setupStdOut = Join-Path $env:TEMP ("KeyKeySetupStageOut_" + [Guid]::NewGuid().ToString("N") + ".txt")
-$setupStdErr = Join-Path $env:TEMP ("KeyKeySetupStageErr_" + [Guid]::NewGuid().ToString("N") + ".txt")
-try {
-    $stProc = Start-Process -FilePath $setupOut -ArgumentList "--self-test `"$setupSelfTestDir`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $setupStdOut -RedirectStandardError $setupStdErr
-    if ($stProc.ExitCode -ne 0) {
-        $errMsg = "$(Get-Content -LiteralPath $setupStdErr -Raw -ErrorAction SilentlyContinue)".Trim()
-        if (-not $errMsg) {
-            $errMsg = "$(Get-Content -LiteralPath $setupStdOut -Raw -ErrorAction SilentlyContinue)".Trim()
-        }
-        throw "Setup self-test gate FAILED (exit $($stProc.ExitCode)): $errMsg"
+if ($buildSetup) {
+    $hadCscLib = Test-Path Env:\LIB
+    $savedCscLib = $env:LIB
+    try {
+        if ($hadCscLib) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
+        & $cscExe `
+            /nologo `
+            /target:winexe `
+            /platform:x64 `
+            /optimize+ `
+            /utf8output `
+            "/win32manifest:$instSrc\app.manifest" `
+            "/win32icon:$iconPath" `
+            "/resource:$iconPath,KeyKey.ico" `
+            "/resource:$payloadZip,KeyKeyPayload.zip" `
+            "/out:$setupOut" `
+            /r:System.dll `
+            /r:System.Drawing.dll `
+            /r:System.Windows.Forms.dll `
+            /r:System.Xml.dll `
+            /r:System.IO.Compression.dll `
+            /r:System.IO.Compression.FileSystem.dll `
+            "$instSrc\KeyKeySetup.cs" `
+            "$instSrc\TsfHotSwapInterop.cs" `
+            "$prefSrc\PlistStore.cs" `
+            "$prefSrc\CinHelper.cs" `
+            "$prefSrc\WinFormsDpiHelper.cs"
+        $cscExitCode = $LASTEXITCODE
+    } finally {
+        if ($hadCscLib) { $env:LIB = $savedCscLib }
+        elseif (Test-Path Env:\LIB) { Remove-Item Env:\LIB -ErrorAction SilentlyContinue }
     }
-} finally {
-    Remove-Item -LiteralPath $setupSelfTestDir, $setupStdOut, $setupStdErr -Recurse -Force -ErrorAction SilentlyContinue
+    if ($cscExitCode -ne 0) {
+        throw "Failed to compile single-file setup executable: $setupOut (exit code $cscExitCode)"
+    }
+
+    # Build-time self-test gate: verify embedded payload, localization, .cin validation, and multi-DPI zero-clip layout.
+    $setupSelfTestDir = Join-Path $env:TEMP ("KeyKeySetupStageTest_" + [Guid]::NewGuid().ToString("N"))
+    $setupStdOut = Join-Path $env:TEMP ("KeyKeySetupStageOut_" + [Guid]::NewGuid().ToString("N") + ".txt")
+    $setupStdErr = Join-Path $env:TEMP ("KeyKeySetupStageErr_" + [Guid]::NewGuid().ToString("N") + ".txt")
+    try {
+        $stProc = Start-Process -FilePath $setupOut -ArgumentList "--self-test `"$setupSelfTestDir`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $setupStdOut -RedirectStandardError $setupStdErr
+        if ($stProc.ExitCode -ne 0) {
+            $errMsg = "$(Get-Content -LiteralPath $setupStdErr -Raw -ErrorAction SilentlyContinue)".Trim()
+            if (-not $errMsg) {
+                $errMsg = "$(Get-Content -LiteralPath $setupStdOut -Raw -ErrorAction SilentlyContinue)".Trim()
+            }
+            throw "Setup self-test gate FAILED (exit $($stProc.ExitCode)): $errMsg"
+        }
+    } finally {
+        Remove-Item -LiteralPath $setupSelfTestDir, $setupStdOut, $setupStdErr -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Build-time AST regression gate: keep Install-KeyKeyWin.ps1 Ensure-SmartCantonesePlistDefaults in lockstep with KeyKeySetup.cs.
@@ -363,16 +373,23 @@ if ($env:LIB -ne '%LIB%') { throw "Invoke-KeyKeyAddType failed to restore LIB='%
     Remove-Item -LiteralPath $libSmokeScript -Force -ErrorAction SilentlyContinue
 }
 
-Invoke-OptionalCodeSign -TargetPath $setupOut
+if ($buildSetup) {
+    Invoke-OptionalCodeSign -TargetPath $setupOut
+}
 
 # Package portable zip archive & SHA256SUMS.txt for GitHub Releases
 $portableZip = Join-Path $distRoot "KeyKeyWin-Portable-$ReleaseVersion-win11.zip"
 if (Test-Path $portableZip) { Remove-Item -Path $portableZip -Force }
-[System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $portableZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+if ($buildPortable) {
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($OutDir, $portableZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+}
 
+$producedArtifacts = @()
+if ($buildSetup) { $producedArtifacts += $setupOut }
+if ($buildPortable) { $producedArtifacts += $portableZip }
 $shaPath = Join-Path $distRoot "SHA256SUMS.txt"
 $shaLines = @()
-foreach ($artifact in @($setupOut, $portableZip)) {
+foreach ($artifact in $producedArtifacts) {
     $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
     $shaLines += "$hash  $(Split-Path -Leaf $artifact)"
 }
@@ -380,6 +397,10 @@ foreach ($artifact in @($setupOut, $portableZip)) {
 Copy-Item -LiteralPath (Join-Path $scriptDir "ReleaseNotes.md") -Destination (Join-Path $distRoot "ReleaseNotes.md") -Force
 
 Write-Host "[Stage-Distribution] Staged Windows 11 bundle at: $OutDir"
-Write-Host "[Stage-Distribution] Built single-file GUI installer: $setupOut ($([math]::Round((Get-Item $setupOut).Length / 1MB, 2)) MiB)"
-Write-Host "[Stage-Distribution] Built portable release archive:  $portableZip ($([math]::Round((Get-Item $portableZip).Length / 1MB, 2)) MiB)"
+if ($buildSetup) {
+    Write-Host "[Stage-Distribution] Built single-file GUI installer: $setupOut ($([math]::Round((Get-Item $setupOut).Length / 1MB, 2)) MiB)"
+}
+if ($buildPortable) {
+    Write-Host "[Stage-Distribution] Built portable release archive:  $portableZip ($([math]::Round((Get-Item $portableZip).Length / 1MB, 2)) MiB)"
+}
 Get-ChildItem $OutDir -Recurse | Where-Object { -not $_.PSIsContainer } | Select-Object FullName, Length | Format-Table -AutoSize
