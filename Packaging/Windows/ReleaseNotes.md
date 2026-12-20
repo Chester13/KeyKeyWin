@@ -1,46 +1,40 @@
-## KeyKey for Windows 11 v1.0.16
+## KeyKey for Windows 11 v1.0.17
 
 本版本以繁體中文與英文雙語發佈版本說明。
 KeyKey for Windows 11 publishes bilingual Traditional Chinese and English release notes.
 
 ### 繁體中文
 
-- **五筆畫（`Generic-stroke5-cin`）新增 macOS／香港六碼 `jkluio` 右手鍵位（同時支援三組字母鍵位）：**
-  - 現可於五筆畫內同時使用標準 `hspnz`、香港粵語順手鍵位 `wsadz`，以及 Apple macOS／香港六碼右手 `jklui`（`j = 一`、`k = 丨`、`l = 丿`、`u = 丶`、`i = 乛`），零設定切換即打即用。
-  - `o` 鍵同時作為 `＊`（`*` 不限長度萬用字元，例如 `luoi` -> `分／合`、`ljkoijj` -> `香`），並跟隨「偏好設定 -> 通用 -> 五筆畫」內的「不限長度萬用字元」設定自動啟用或停用。
-  - 內建詞庫（`KeyKeyLexicon.klm`）、偏好設定說明文字與安裝精靈輸入法選項已同步更新。
-- **五筆畫新增可選 G6 數字小鍵盤單手操作模式（`UseNumpadStrokeKeys`，預設停用）：**
-  - 可於 **「偏好設定 -> 通用 -> 五筆畫 -> 數字小鍵盤單手操作（G6 模式）」** 一鍵啟用（此設定區塊僅顯示於五筆畫分頁，預設停用，完全不影響其他輸入法或現有小鍵盤輸出數字行為）。
-  - 啟用並開啟 `NumLock` 後即可於數字小鍵盤單手打字與選字：
-    - `7 8 9 4 5` 對應五筆畫 `一 丨 丿 丶 乛`（`h s p n z`），`6` 為 `＊`（`*` 萬用字元）。
-    - 小數點 `.` 於組字中刪除上一筆畫；鎖定選字時返回組字（若已關閉「打字時同時組字」則收起候選窗並保留字根）；空白狀態直接放行輸出 `.`。
-    - `Enter`／空白鍵立即送出首選字；按 `0` 鎖定候選字窗後即可用小鍵盤 `1–9` 選字（已鎖定時再按 `0` 送出目前高亮度候選字）；`+`／`*` 與 `-`／`/` 鎖定並向下／向上翻頁。
-    - 空白狀態下未指派的小鍵盤按鍵（`0`、`1`、`2`、`3`、`.`、`+`、`-`、`*`、`/`）直接放行，組字中亦保留主鍵盤上排數字鍵 `1–9` 直接選字。
-- **重要提示（必須重新啟動 Windows）：** 安裝或升級至 `v1.0.16` 後，**請務必重新啟動 Windows**（或關閉並重開已開啟之應用程式），讓所有系統宿主與應用程式載入新版 KeyKeyWin 引擎與詞庫。
-- **升級方式：** 已安裝舊版本的用戶可透過浮動語言列齒輪圖示的 **「檢查更新...」**（或 **「偏好設定 -> 關於 -> 檢查更新」**）或直接執行下方 `KeyKeyWin-Setup-1.0.16.exe` 升級（完整保留 `%APPDATA%\KeyKey` 內的個人詞庫、自訂 `.cin` 碼表與偏好設定），**完成後請重新啟動 Windows**。
+- **全面粵語優先體驗（聯想詞、反查提示、一鍵查詢與詞庫管理）：**
+  - **聯想詞（`Shift + 1..9`）：** 內建精選香港粵語常用接續詞（如 `唔` -> `該、該晒、係、好`、`傾` -> `偈、計`、`搭` -> `𨋢`、`睇` -> `吓、戲`、`香` -> `港、港人`），於智慧粵語、新耶魯、鬆馳粵拼、倉頡、速成及五筆畫等所有輸入法全面優先顯示。
+  - **反查選單與一鍵查詢（`` `c ``）：** 於 **「偏好設定 -> 一般 -> 字根 / 讀音反查」** 優先排列新耶魯、耶魯、劉錫祥、教院及鬆馳粵拼等粵語目標（預設停用，啟用後顯示所選目標之反查提示，並於智慧粵語內自動隱藏重複的自我反查提示）；`` `c `` 倉頡拆碼反查同步優先呈現香港粵語讀音資訊。
+  - **個人詞庫、外觀預覽與舊版簡拼退役：** 更新 **「偏好設定 -> 詞庫」** 預設粵語讀音模式及單字碼表動態字序說明，**「偏好設定 -> 外觀」** 候選字預覽改用香港粵語詞例（`唔該晒`、`唔該`、`唔好意思`），並退役舊版高雜訊單字元 `@CA:`／`粵簡:` 簡拼（唯讀啟動載入時自動過濾，並於首次開啟可寫入個人詞庫時透過 schema v3 遷移自動清除）。
+- **智慧粵語新增實驗性首字母簡拼（`EnablePhonologicalAbbreviations`，預設停用）：**
+  - 為確保一般全拼打字零干擾，此功能預設為**停用**；有需要可於 **「偏好設定 -> 粵語 -> 首字母簡拼（實驗性，如 mgs → 唔該晒、jhy → 張學友）」** 勾選啟用。
+  - 採用 25 符號聲母簡拼索引（`@CI:`，收錄 28,242 組聲母鍵／53,948 條香港粵語 2 至 6 字常用詞），原生支援全部五套粵語拼音方案（預設**新耶魯**、耶魯、劉錫祥、教院、**粵拼嚴格排最後**）及 7 組雙字母聲母（`gw`、`kw`、`ng`、`ch`、`sh`、`ts`、`dz`，例如 `mgs` -> `唔該晒`、`jhy`/`dzhj`/`zhj` -> `張學友`、`gdw`/`gwdw` -> `廣東話`、`chsb`/`tssb`/`csb` -> `叉燒包`）。
+  - 內建嚴格單音節防誤觸機制（合法單音節如 `moh`、`fuk`、`haang`、`cong` 絕不劫持成簡拼詞，需加撇號 `f'u'k` 才解鎖 `返屋企`）、六層詞典序 Viterbi 解碼確保全拼及尾音節聯想（如 `sikf` -> `食飯`）永遠優先、即時支援個人自訂詞庫（`@C:`）簡拼查詢、常用度與 `Delete` 刪除候選綁定至標準 `@C:` 詞條、鎖定雙字母聲母詞組後支援精確逐字刪除與雙詞學習，並支援 `Tab` 斷詞分段選字。
+- **重要提示（必須重新啟動 Windows）：** 安裝或升級至 `v1.0.17` 後，**請務必重新啟動 Windows**（或關閉並重開已開啟之應用程式），讓所有系統宿主與應用程式載入新版 KeyKeyWin 引擎與詞庫。
+- **升級方式：** 已安裝舊版本的用戶可透過浮動語言列齒輪圖示的 **「檢查更新...」**（或 **「偏好設定 -> 關於 -> 檢查更新」**）或直接執行下方 `KeyKeyWin-Setup-1.0.17.exe` 升級（完整保留 `%APPDATA%\KeyKey` 內的個人詞庫、自訂 `.cin` 碼表與偏好設定），**完成後請重新啟動 Windows**。
 
 ### English
 
-- **5-Stroke (`Generic-stroke5-cin`) Triple Letter Keymap (`hspnz` + `wsadz` + `jkluio`):**
-  - 5-Stroke now supports standard `hspnz`, Hong Kong Cantonese `wsadz`, and Apple macOS / HK G6 right-hand `jklui` (`j = 一`, `k = 丨`, `l = 丿`, `u = 丶`, `i = 乛`) simultaneously out of the box with zero mode switching.
-  - `o` acts as the `＊` (`*` zero-or-more wildcard, e.g. `luoi` -> `分/合`, `ljkoijj` -> `香`), automatically respecting the **Match zero or more** wildcard setting in **Preferences -> Generic -> 5-Stroke**.
-  - Updated in the cooked lexicon (`KeyKeyLexicon.klm`), Preferences subtitle, and Setup Wizard input method selector.
-- **Opt-In G6 One-Handed Numpad Mode for 5-Stroke (`UseNumpadStrokeKeys`, disabled by default):**
-  - Enable anytime at the top of **Preferences -> Generic -> 5-Stroke -> One-Handed Numpad Mode (G6 Style)** (shown exclusively for 5-Stroke and disabled by default, keeping standard Numpad digit passthrough 100% unchanged across all input methods unless opted in).
-  - When enabled with `NumLock` ON:
-    - `7 8 9 4 5` input `一 丨 丿 丶 乛` (`h s p n z`), and `6` inputs `＊` (`*` wildcard when configured).
-    - `.` (`VK_DECIMAL`) deletes the last stroke during live composition, unlocks locked candidate selection back to live editing (or closes candidates cleanly while preserving strokes when *Auto compose on typing* is off), and passes through when idle.
-    - `Enter` / `Space` commits the highlighted candidate immediately; `0` locks the candidate list for `1–9` Numpad selection (or commits the highlighted candidate when already locked); `+` / `*` and `-` / `/` lock and page Down / Up.
-    - Idle non-stroke Numpad keys (`0`, `1`, `2`, `3`, `.`, `+`, `-`, `*`, `/`) pass straight through, and main-keyboard top-row `1–9` selection remains active during live composition.
-- **Important Reboot Notice:** After installing or upgrading to `v1.0.16`, **please reboot Windows** (or close and reopen already-open apps) so every desktop, browser, and system host loads the updated KeyKeyWin engine and lexicon cleanly.
-- **Upgrade Path:** Upgrade via **Floating Bar gear -> Check for Updates...** (or **Preferences -> About -> Check for Updates**) or run `KeyKeyWin-Setup-1.0.16.exe` directly while preserving `%APPDATA%\KeyKey` user data, then **reboot Windows**.
+- **Cantonese-First Experience (Associated Phrases, Reverse Lookup, OneKey & Phrases Tab):**
+  - **Associated Phrases (`Shift + 1..9`):** Curated Hong Kong Cantonese colloquial continuations (e.g. `唔` -> `該, 該晒, 係, 好`, `傾` -> `偈, 計`, `搭` -> `𨋢`, `睇` -> `吓, 戲`, `香` -> `港, 港人`) now rank first across every input method including Smart Cantonese, NewYale, RelaxHK, Cangjie, Quick, and 5-Stroke.
+  - **Reverse Lookup & OneKey (`` `c ``):** Ordered Cantonese targets (NewYale, Yale, Sidney Lau, EduHK, RelaxHK) first in **Preferences -> General -> Reverse Lookup** (opt-in, disabled by default; suppresses redundant self-lookup inside Smart Cantonese), and updated `` `c `` Cangjie radical lookup to prioritize Cantonese reading metadata ahead of Bopomofo.
+  - **User Phrases, Appearance Preview & Legacy Cleanup:** Updated **Preferences -> Phrases** with Cantonese-first default reading mode and dynamic-frequency guidance for `.cin` tables, switched the **Preferences -> Appearance** candidate preview to Hong Kong Cantonese examples (`唔該晒`, `唔該`, `唔好意思`), and retired legacy 1-byte `@CA:` abbreviations (filtered during read-only startup loading and removed automatically via schema-v3 migration on the first writable user database open).
+- **Experimental Scheme-Native Cantonese Initial Abbreviations (`EnablePhonologicalAbbreviations`, disabled by default):**
+  - **Opt-in only (OFF by default)** to keep standard full-syllable typing completely undisturbed; enable anytime in **Preferences -> Cantonese -> Initial abbreviations (Experimental, e.g. mgs → 唔該晒, jhy → 張學友)**.
+  - Powered by a 25-symbol phonological onset index (`@CI:`, 28,242 onset keys / 53,948 Hong Kong Cantonese 2 to 6 character phrases) natively supporting all 5 Cantonese schemes (**NewYale** default, Yale, Sidney Lau, EduHK, and **Jyutping strictly last**) plus 7 digraph onsets (`gw`, `kw`, `ng`, `ch`, `sh`, `ts`, `dz`, e.g. `mgs` -> `唔該晒`, `jhy`/`dzhj`/`zhj` -> `張學友`, `gdw`/`gwdw` -> `廣東話`, `chsb`/`tssb`/`csb` -> `叉燒包`).
+  - Enforces hard single-syllable disqualification (attested syllables such as `moh`, `fuk`, `haang`, and `cong` are never hijacked; explicit apostrophe `f'u'k` unlocks `返屋企`), structural 6-tier lexicographic Viterbi ranking so full-syllable and trailing-prefix decodes (`sikf` -> `食飯`) always outrank abbreviations, live custom user `@C:` phrase indexing, canonical `@C:` frequency and `Delete` exclusion persistence, preserved digraph slot spans on pinned candidates, and `Tab` forced-break clause support.
+- **Important Reboot Notice:** After installing or upgrading to `v1.0.17`, **please reboot Windows** (or close and reopen already-open apps) so every desktop, browser, and system host loads the updated KeyKeyWin engine and lexicon cleanly.
+- **Upgrade Path:** Upgrade via **Floating Bar gear -> Check for Updates...** (or **Preferences -> About -> Check for Updates**) or run `KeyKeyWin-Setup-1.0.17.exe` directly while preserving `%APPDATA%\KeyKey` user data, then **reboot Windows**.
 
 ### 下載與校驗 / Downloads & Checksums
 
-- **安裝及一鍵升級程式 / Recommended Installer & Upgrader:** `KeyKeyWin-Setup-1.0.16.exe` (~15.3 MiB, Windows 11 x64 + WOW64)
-- **免安裝便攜版 / Portable Archive:** `KeyKeyWin-Portable-1.0.16-win11.zip` (~14.9 MiB)
+- **安裝及一鍵升級程式 / Recommended Installer & Upgrader:** `KeyKeyWin-Setup-1.0.17.exe` (~16.2 MiB, Windows 11 x64 + WOW64)
+- **免安裝便攜版 / Portable Archive:** `KeyKeyWin-Portable-1.0.17-win11.zip` (~15.7 MiB)
 - **SHA-256 校驗碼 / Checksums:** `SHA256SUMS.txt`
 
 KeyKeyWin created by Keith Li, follow me on [LinkedIn](https://www.linkedin.com/in/keithlihk/) or [keithli.com](https://keithli.com/). MIT License.
 
-**Full Changelog**: https://github.com/keithligh/KeyKeyWin/compare/v1.0.15...v1.0.16
+**Full Changelog**: https://github.com/keithligh/KeyKeyWin/compare/v1.0.16...v1.0.17
