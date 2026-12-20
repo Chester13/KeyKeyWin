@@ -18,7 +18,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$installDisplayVersion = "1.0.17"
+# Self-maintained build marker (U+00A9) appended to the Windows "Installed apps" DisplayVersion;
+# built from its code point because Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
+$forkVersionMarker = " " + [char]0x00A9
+$installDisplayVersion = "1.0.17" + $forkVersionMarker
 $tipClsid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C101}"
 $tipProfileGuid = "{B87C6A12-3D49-4B7E-9A51-7F2B4E91C102}"
 $tipId = "0404:$tipClsid$tipProfileGuid"

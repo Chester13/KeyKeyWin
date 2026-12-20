@@ -1397,7 +1397,7 @@ namespace KeyKeyPreferences
         private void InitializeUi(bool isRebuild = false)
         {
             _dpiScale = GetDpiScale();
-            string appVer = UpdateChecker.GetCurrentVersion();
+            string appVer = UpdateChecker.GetDisplayVersion();
             Text = T(
                 "KeyKey \u504F\u597D\u8A2D\u5B9A (v" + appVer + ")",
                 "KeyKey \u504F\u597D\u8BBE\u7F6E (v" + appVer + ")",
@@ -4035,7 +4035,7 @@ namespace KeyKeyPreferences
             heroText.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             heroText.Controls.Add(new Label
             {
-                Text = "KeyKey  1.0.17",
+                Text = "KeyKey  1.0.17" + UpdateChecker.ForkVersionMarker,
                 Font = F(13.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(88, 28, 135),
                 AutoSize = true,
@@ -4352,7 +4352,7 @@ namespace KeyKeyPreferences
         private void ApplyUpdateIdleUi()
         {
             if (_lblUpdateStatus == null || _lblUpdateStatus.IsDisposed) return;
-            string curVer = UpdateChecker.GetCurrentVersion();
+            string curVer = UpdateChecker.GetDisplayVersion();
             _lblUpdateStatus.ForeColor = Color.FromArgb(51, 65, 85);
             _lblUpdateStatus.Text = T(
                 "目前安裝版本：v" + curVer + "。輸入法引擎 100% 離線，僅在點按「檢查更新」時透過 HTTPS 連線至 GitHub Releases。",
@@ -4377,7 +4377,8 @@ namespace KeyKeyPreferences
         {
             if (info == null || _lblUpdateStatus == null || _lblUpdateStatus.IsDisposed) return;
             _pendingUpdate = info;
-            string curVer = string.IsNullOrEmpty(info.CurrentVersion) ? UpdateChecker.GetCurrentVersion() : info.CurrentVersion;
+            string curVer = UpdateChecker.ToDisplayVersion(
+                string.IsNullOrEmpty(info.CurrentVersion) ? UpdateChecker.GetCurrentVersion() : info.CurrentVersion);
             string newVer = info.LatestVersion ?? "";
             _lblUpdateStatus.ForeColor = Color.FromArgb(88, 28, 135);
             _lblUpdateStatus.Text = T(
@@ -4473,9 +4474,9 @@ namespace KeyKeyPreferences
                     {
                         _lblUpdateStatus.ForeColor = Color.FromArgb(22, 101, 52);
                         _lblUpdateStatus.Text = T(
-                            "您目前已是最新版本（v" + res.CurrentVersion + "）。",
-                            "您当前已是最新版本（v" + res.CurrentVersion + "）。",
-                            "KeyKeyWin is up to date (v" + res.CurrentVersion + ").");
+                            "您目前已是最新版本（v" + UpdateChecker.ToDisplayVersion(res.CurrentVersion) + "）。",
+                            "您当前已是最新版本（v" + UpdateChecker.ToDisplayVersion(res.CurrentVersion) + "）。",
+                            "KeyKeyWin is up to date (v" + UpdateChecker.ToDisplayVersion(res.CurrentVersion) + ").");
                     }
                     if (_btnCheckUpdate != null)
                     {
@@ -7685,7 +7686,7 @@ namespace KeyKeyPreferences
                     }
                 }
                 WinFormsDpiHelper.PrepareOffScreenForLayoutTest(this);
-                string curVer = UpdateChecker.GetCurrentVersion();
+                string curVer = UpdateChecker.GetDisplayVersion();
                 if (string.IsNullOrEmpty(Text) || Text.IndexOf(curVer, StringComparison.Ordinal) < 0)
                 {
                     throw new Exception("PreferencesForm title missing current version '" + curVer + "' at lang=" + _lang + ": got '" + Text + "'");

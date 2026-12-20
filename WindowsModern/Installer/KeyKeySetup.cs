@@ -46,6 +46,13 @@ namespace KeyKeyInstaller
     internal static class KeyKeySetupProgram
     {
         public const string ReleaseVersion = "1.0.17";
+        // Marks this self-maintained build apart from the upstream release in every user-visible
+        // version (setup UI and the Windows "Installed apps" DisplayVersion). ReleaseVersion stays
+        // the bare SemVer used by staging gates and installer asset names.
+        // U+00A9 rather than U+24D2: Microsoft JhengHei UI lacks U+24D2, and GDI font fallback for it
+        // garbled CJK glyph advances across the setup wizard.
+        public const string ForkVersionMarker = " \u00A9";
+        public const string DisplayReleaseVersion = ReleaseVersion + ForkVersionMarker;
         private const string PayloadResourceName = "KeyKeyPayload.zip";
         private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeyKeyWin";
 
@@ -397,7 +404,7 @@ namespace KeyKeyInstaller
                 TsfHotSwapInterop.InstallMachinePackage(
                     stagingDir,
                     cleanInstallDir,
-                    ReleaseVersion,
+                    DisplayReleaseVersion,
                     targetSid,
                     targetAppData,
                     skipTipEnable,
@@ -699,6 +706,13 @@ namespace KeyKeyInstaller
             {
                 trimmed = trimmed.Substring(1);
             }
+            // Keep the self-maintained build marker so a fork <-> upstream switch of the same
+            // SemVer is still reported as an upgrade instead of a same-version reinstall.
+            bool hasForkMarker = trimmed.EndsWith(ForkVersionMarker, StringComparison.Ordinal);
+            if (hasForkMarker)
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - ForkVersionMarker.Length);
+            }
             var sb = new StringBuilder(Math.Min(32, trimmed.Length));
             for (int i = 0; i < trimmed.Length && sb.Length < 32; ++i)
             {
@@ -710,7 +724,11 @@ namespace KeyKeyInstaller
                 }
                 sb.Append(c);
             }
-            return sb.ToString();
+            if (sb.Length == 0)
+            {
+                return "";
+            }
+            return hasForkMarker ? sb.ToString() + ForkVersionMarker : sb.ToString();
         }
 
         internal static string GetInstalledVersion()
@@ -1276,7 +1294,11 @@ namespace KeyKeyInstaller
                 if (SanitizeInstalledVersion("v1.0.2") != "1.0.2" ||
                     SanitizeInstalledVersion(" 1.0.3 ") != "1.0.3" ||
                     SanitizeInstalledVersion("1.0.2;evil") != "" ||
-                    SanitizeInstalledVersion("..\\bad") != "")
+                    SanitizeInstalledVersion("..\\bad") != "" ||
+                    SanitizeInstalledVersion(DisplayReleaseVersion) != DisplayReleaseVersion ||
+                    SanitizeInstalledVersion("v1.0.2" + ForkVersionMarker) != "1.0.2" + ForkVersionMarker ||
+                    SanitizeInstalledVersion(ForkVersionMarker) != "" ||
+                    SanitizeInstalledVersion("1.0.2 \u00A9\u00A9") != "")
                 {
                     throw new Exception("SanitizeInstalledVersion failed safe version filtering assertions.");
                 }
@@ -2768,7 +2790,7 @@ namespace KeyKeyInstaller
             {
                 return _isExistingInstall &&
                        !string.IsNullOrEmpty(_installedVersion) &&
-                       string.Equals(_installedVersion, ReleaseVersion, StringComparison.OrdinalIgnoreCase);
+                       string.Equals(_installedVersion, DisplayReleaseVersion, StringComparison.OrdinalIgnoreCase);
             }
 
             private void ApplyLocalization()
@@ -2776,7 +2798,7 @@ namespace KeyKeyInstaller
                 Text = _isExistingInstall
                     ? T("升級 KeyKey for Windows 11", "升级 KeyKey for Windows 11", "Upgrade KeyKey for Windows 11")
                     : T("安裝 KeyKey for Windows 11", "安装 KeyKey for Windows 11", "KeyKey for Windows 11 Setup");
-                _lblBannerTitle.Text = "KeyKey for Windows 11  (v" + ReleaseVersion + ")";
+                _lblBannerTitle.Text = "KeyKey for Windows 11  (v" + DisplayReleaseVersion + ")";
                 _lblBannerSub.Text = T(
                     "向經典 KeyKey 致敬：粵語優先的全套繁體中文輸入法",
                     "向经典 KeyKey 致敬：粤语优先的全套繁体中文输入法",
@@ -2785,23 +2807,23 @@ namespace KeyKeyInstaller
                 if (IsSameVersionReinstall())
                 {
                     _lblWelcomeLead.Text = T(
-                        "偵測到已安裝相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安裝或修復引擎，所有個人詞庫、自訂 .cin 碼表與偏好設定都會 100% 保留。完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
-                        "检测到已安装相同版本 KeyKey v" + ReleaseVersion + "。您可立即重新安装或修复引擎，所有个人词库、自定义 .cin 码表与偏好设置都会 100% 保留。完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
-                        "KeyKey v" + ReleaseVersion + " is already installed. You can reinstall or repair the engine now while preserving 100% of your user phrases, custom .cin tables, and preferences. Please reboot Windows after setup completes so KeyKeyWin operates properly.");
+                        "偵測到已安裝相同版本 KeyKey v" + DisplayReleaseVersion + "。您可立即重新安裝或修復引擎，所有個人詞庫、自訂 .cin 碼表與偏好設定都會 100% 保留。完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
+                        "检测到已安装相同版本 KeyKey v" + DisplayReleaseVersion + "。您可立即重新安装或修复引擎，所有个人词库、自定义 .cin 码表与偏好设置都会 100% 保留。完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
+                        "KeyKey v" + DisplayReleaseVersion + " is already installed. You can reinstall or repair the engine now while preserving 100% of your user phrases, custom .cin tables, and preferences. Please reboot Windows after setup completes so KeyKeyWin operates properly.");
                 }
                 else if (_isExistingInstall && !string.IsNullOrEmpty(_installedVersion))
                 {
                     _lblWelcomeLead.Text = T(
-                        "偵測到已安裝 KeyKey v" + _installedVersion + "，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留。升級完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
-                        "检测到已安装 KeyKey v" + _installedVersion + "，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留。升级完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
-                        "Detected KeyKey v" + _installedVersion + ", ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved. Please reboot Windows after upgrading so KeyKeyWin operates properly.");
+                        "偵測到已安裝 KeyKey v" + _installedVersion + "，準備升級至 v" + DisplayReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留。升級完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
+                        "检测到已安装 KeyKey v" + _installedVersion + "，准备升级至 v" + DisplayReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留。升级完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
+                        "Detected KeyKey v" + _installedVersion + ", ready to upgrade to v" + DisplayReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved. Please reboot Windows after upgrading so KeyKeyWin operates properly.");
                 }
                 else if (_isExistingInstall)
                 {
                     _lblWelcomeLead.Text = T(
-                        "偵測到已安裝舊版 KeyKey，準備升級至 v" + ReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留。升級完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
-                        "检测到已安装旧版 KeyKey，准备升级至 v" + ReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留。升级完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
-                        "Detected an existing KeyKey installation, ready to upgrade to v" + ReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved. Please reboot Windows after upgrading so KeyKeyWin operates properly.");
+                        "偵測到已安裝舊版 KeyKey，準備升級至 v" + DisplayReleaseVersion + "。您的個人詞庫、粵語常用詞頻、自訂 .cin 碼表與偏好設定將 100% 完整保留。升級完成後請重新啟動 Windows，以確保 KeyKeyWin 正常運作。",
+                        "检测到已安装旧版 KeyKey，准备升级至 v" + DisplayReleaseVersion + "。您的个人词库、粤语常用词频、自定义 .cin 码表与偏好设置将 100% 完整保留。升级完成后请重新启动 Windows，以确保 KeyKeyWin 正常运作。",
+                        "Detected an existing KeyKey installation, ready to upgrade to v" + DisplayReleaseVersion + ". All your user phrases, Cantonese frequencies, custom .cin tables, and preferences are 100% preserved. Please reboot Windows after upgrading so KeyKeyWin operates properly.");
                 }
                 else
                 {
@@ -2811,7 +2833,7 @@ namespace KeyKeyInstaller
                         "Welcome to KeyKey! After setup completes, please reboot Windows and press Win + Space to select KeyKey so it operates properly across all apps.");
                 }
                 _txtLicense.Text = T(
-                    "KeyKey for Windows 11（v" + ReleaseVersion + "）\r\n" +
+                    "KeyKey for Windows 11（v" + DisplayReleaseVersion + "）\r\n" +
                     "KeyKeyWin 由 Keith Li 創作\r\n" +
                     "授權條款：MIT 開源軟件（輸入法引擎 100% 離線、零追蹤、無廣告）\r\n\r\n" +
                     "為香港及經典 KeyKey 愛好者精心打造：\r\n" +
@@ -2828,7 +2850,7 @@ namespace KeyKeyInstaller
                     "• Jackchows 香港倉頡五代碼表（MIT）及 OpenVanilla 倉頡／速成三代與注音碼表（MIT）\r\n" +
                     "• McBopomofo 繁體中文語料庫（MIT）、OpenFormosa / ChiaKey-Lexicon 雙詞語料（CC0-1.0 / CC-BY-4.0）及 OpenCC 繁簡詞表（Apache-2.0）",
 
-                    "KeyKey for Windows 11（v" + ReleaseVersion + "）\r\n" +
+                    "KeyKey for Windows 11（v" + DisplayReleaseVersion + "）\r\n" +
                     "KeyKeyWin 由 Keith Li 创作\r\n" +
                     "许可协议：MIT 开源软件（输入法引擎 100% 离线、零追踪、无广告）\r\n\r\n" +
                     "为香港及经典 KeyKey 爱好者重新打造：\r\n" +
@@ -2845,7 +2867,7 @@ namespace KeyKeyInstaller
                     "• Jackchows 香港仓颉五代码表（MIT）及 OpenVanilla 仓颉／速成三代与注音码表（MIT）\r\n" +
                     "• McBopomofo 繁体中文语料库（MIT）、OpenFormosa / ChiaKey-Lexicon 双词语料（CC0-1.0 / CC-BY-4.0）及 OpenCC 繁简词表（Apache-2.0）",
 
-                    "KeyKey for Windows 11 (v" + ReleaseVersion + ")\r\n" +
+                    "KeyKey for Windows 11 (v" + DisplayReleaseVersion + ")\r\n" +
                     "KeyKeyWin created by Keith Li\r\n" +
                     "License: MIT Open-Source Software (100% offline IME engine, zero telemetry)\r\n\r\n" +
                     "Crafted for Hong Kong typists and longtime KeyKey fans:\r\n" +
@@ -2891,7 +2913,7 @@ namespace KeyKeyInstaller
                         "Installing KeyKey (please approve the Windows prompt)...");
 
                 _lblFinishTitle.Text = _wasUpgrade
-                    ? T("升級完成！請重新啟動 Windows 以讓 KeyKey v" + ReleaseVersion + " 正常運作。", "升级完成！请重新启动 Windows 以让 KeyKey v" + ReleaseVersion + " 正常运作。", "Upgrade Complete! Please reboot Windows for KeyKey v" + ReleaseVersion + " to operate properly.")
+                    ? T("升級完成！請重新啟動 Windows 以讓 KeyKey v" + DisplayReleaseVersion + " 正常運作。", "升级完成！请重新启动 Windows 以让 KeyKey v" + DisplayReleaseVersion + " 正常运作。", "Upgrade Complete! Please reboot Windows for KeyKey v" + DisplayReleaseVersion + " to operate properly.")
                     : T("安裝完成！請重新啟動 Windows 以讓 KeyKey 正常運作。", "安装完成！请重新启动 Windows 以让 KeyKey 正常运作。", "Installation Complete! Please reboot Windows for KeyKey to operate properly.");
                 _lblRebootNotice.Text = T(
                     "重要提示：本版本安裝／升級後需要重新啟動 Windows，以確保所有系統視窗與應用程式載入新版 KeyKeyWin 引擎並正常運作。",
@@ -3125,7 +3147,7 @@ namespace KeyKeyInstaller
                             "SetupWizardForm[" + _lang + "," + tag + ",step=" + step + ",scale=" + scaleStr + "]",
                             _scale);
                     }
-                    // Verify Upgrade mode (1.0.2 -> ReleaseVersion) on Step 0, Step 2, and Step 3
+                    // Verify Upgrade mode (1.0.2 -> DisplayReleaseVersion) on Step 0, Step 2, and Step 3
                     _isExistingInstall = true;
                     _installedVersion = "1.0.2";
                     _wasUpgrade = true;
@@ -3167,7 +3189,7 @@ namespace KeyKeyInstaller
                     _staleLoadedApps = null;
 
                     // Verify Same-version Reinstall mode on Step 0 and Step 1 (Customize Settings -> Reinstall Now)
-                    _installedVersion = ReleaseVersion;
+                    _installedVersion = DisplayReleaseVersion;
                     ApplyLocalization();
                     foreach (int reStep in new[] { 0, 1 })
                     {

@@ -151,6 +151,22 @@ namespace KeyKeyPreferences
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         private static extern bool CreateDirectoryW(string lpPathName, ref SECURITY_ATTRIBUTES lpSecurityAttributes);
 
+        // Marks this self-maintained build apart from the upstream release. Appended to
+        // user-visible version text only; SemVer comparison, the User-Agent, and installer
+        // asset names keep the bare GetCurrentVersion() value.
+        // U+00A9 rather than U+24D2, which Microsoft JhengHei UI lacks (GDI fallback garbles CJK layout).
+        public const string ForkVersionMarker = " \u00A9";
+
+        public static string ToDisplayVersion(string version)
+        {
+            return string.IsNullOrEmpty(version) ? version : version + ForkVersionMarker;
+        }
+
+        public static string GetDisplayVersion()
+        {
+            return ToDisplayVersion(GetCurrentVersion());
+        }
+
         public static string GetCurrentVersion()
         {
             Version v = typeof(UpdateChecker).Assembly.GetName().Version;

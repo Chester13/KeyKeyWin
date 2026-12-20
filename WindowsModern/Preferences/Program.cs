@@ -441,7 +441,7 @@ namespace KeyKeyPreferences
                     langForm.SetChineseConverterToggleKeyForTest("");
                     langForm.SetUiLanguageForTest("en");
                     langForm.SaveSettings();
-                    string expectedEnTitle = "KeyKey Preferences (v" + UpdateChecker.GetCurrentVersion() + ")";
+                    string expectedEnTitle = "KeyKey Preferences (v" + UpdateChecker.GetDisplayVersion() + ")";
                     if (langForm.Text != expectedEnTitle)
                         throw new Exception("Live UI language Apply did not update window title to '" + expectedEnTitle + "': " + langForm.Text);
                     if (langForm.GetActivePageIndexForTest() != 5)
