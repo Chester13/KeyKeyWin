@@ -955,6 +955,7 @@ pub fn is_special_lexicon_key(k: &str) -> bool {
         || k.starts_with("@CA:") // Defensive guard for retired legacy @CA: strings
         || k.starts_with(crate::cantonese::CANTONESE_REV_PREFIX)
         || k.starts_with(crate::cantonese::CANTONESE_PHRASE_TONES_PREFIX)
+        || k.starts_with(crate::cantonese::CANTONESE_ANCHOR_PREFIX)
 }
 
 /// Returns `true` iff `k` is a valid non-empty single-syllable 2-byte `79x79` `absolute_order_string`.
@@ -1092,6 +1093,7 @@ mod tests {
         assert!(is_special_lexicon_key("@C:hoeng-gong"));
         assert!(is_special_lexicon_key("@CT:jat6"));
         assert!(is_special_lexicon_key("@CA:mgs"));
+        assert!(is_special_lexicon_key("@CI:mgs"));
         assert!(is_special_lexicon_key("@CR:香"));
         assert!(is_special_lexicon_key("@CP:aa-baa"));
         assert!(!is_single_syllable_key("_punctuation_<"));

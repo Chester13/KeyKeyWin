@@ -129,6 +129,7 @@ function Ensure-SmartCantonesePlistDefaults {
         $hasScheme = $false
         $hasUseSpace = $false
         $hasFuzzy = $false
+        $hasPhonAbbrev = $false
         $modified = (-not $loaded)
         $nodes = @($dict.ChildNodes)
         for ($i = 0; $i -lt $nodes.Count; $i++) {
@@ -140,6 +141,8 @@ function Ensure-SmartCantonesePlistDefaults {
                     $hasUseSpace = $true
                 } elseif ($n.InnerText -eq "FuzzyLazySounds") {
                     $hasFuzzy = $true
+                } elseif ($n.InnerText -eq "EnablePhonologicalAbbreviations") {
+                    $hasPhonAbbrev = $true
                 } elseif ($n.InnerText -eq "ShowCandidateListWithSpace" -or $n.InnerText -eq "EnableInitialAbbreviations") {
                     $nextVal = $n.NextSibling
                     while ($nextVal -and $nextVal.NodeType -ne [System.Xml.XmlNodeType]::Element) {
@@ -156,7 +159,8 @@ function Ensure-SmartCantonesePlistDefaults {
         foreach ($seed in @(
             @("RomanizationScheme", $hasScheme, "NewYale"),
             @("UseSpaceAsFirstCandidateSelectionKey", $hasUseSpace, "true"),
-            @("FuzzyLazySounds", $hasFuzzy, "false")
+            @("FuzzyLazySounds", $hasFuzzy, "false"),
+            @("EnablePhonologicalAbbreviations", $hasPhonAbbrev, "true")
         )) {
             if (-not $seed[1]) {
                 $k = $doc.CreateElement("key")

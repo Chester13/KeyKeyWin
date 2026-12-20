@@ -155,6 +155,7 @@ pub struct StepSnapshot {
 struct SmartCantoneseConfig {
     scheme: CantoneseScheme,
     fuzzy_lazy_sounds: bool,
+    enable_phonological_abbreviations: bool,
     selection_keys: Vec<char>,
     buffer_size: usize,
     show_candidate_list_with_space: bool,
@@ -173,6 +174,7 @@ impl Default for SmartCantoneseConfig {
         Self {
             scheme: CantoneseScheme::NewYale,
             fuzzy_lazy_sounds: false,
+            enable_phonological_abbreviations: true,
             selection_keys: "1234567890".chars().collect(),
             buffer_size: 15,
             show_candidate_list_with_space: false,
@@ -897,6 +899,8 @@ impl EngineRuntime {
                 cfg.scheme = CantoneseScheme::from_name(sc);
             }
             cfg.fuzzy_lazy_sounds = root.get_bool("FuzzyLazySounds", false);
+            cfg.enable_phonological_abbreviations =
+                root.get_bool("EnablePhonologicalAbbreviations", true);
             if let Some(sk) = root.get_str("CandidateSelectionKeys") {
                 let chars: Vec<char> = sk.chars().collect();
                 if chars.len() >= 4 {
@@ -2105,6 +2109,8 @@ impl EngineSession {
                     cfg.use_dynamic_frequency,
                     cfg.allow_numeric_tone_input,
                 );
+                self.cantonese
+                    .set_phonological_abbreviations(cfg.enable_phonological_abbreviations);
             }
             "SmartMandarin" => {
                 let cfg = rt.smart_mandarin_config();
@@ -3301,6 +3307,7 @@ impl EngineSession {
                     24,
                     true,
                 );
+                probe.set_phonological_abbreviations(false);
                 for ch in canto_q.chars() {
                     if ch.is_ascii_alphanumeric() || ch == '\'' {
                         probe.insert_key_char(ch, &rt.lexicon, &rt.user_cache);
@@ -7740,6 +7747,37 @@ aA 大小混合
             "@C:m-goi-saai".to_string(),
             vec![("唔該晒".to_string(), -1.7, -0.25)],
         );
+        unigrams.insert(
+            "@C:zoeng-hok-jau".to_string(),
+            vec![("張學友".to_string(), -1.7, -0.25)],
+        );
+        unigrams.insert(
+            "@C:haang-gaai".to_string(),
+            vec![("行街".to_string(), -2.1, -0.25)],
+        );
+        unigrams.insert(
+            "@CI:mgs".to_string(),
+            vec![("唔該晒\tm-goi-saai".to_string(), -1.7, -0.25)],
+        );
+        unigrams.insert(
+            "@CI:zhj".to_string(),
+            vec![("張學友\tzoeng-hok-jau".to_string(), -1.7, -0.25)],
+        );
+        unigrams.insert(
+            "@CI:hg".to_string(),
+            vec![
+                ("香港\thoeng-gong".to_string(), -1.8, -0.25),
+                ("行街\thaang-gaai".to_string(), -2.1, -0.25),
+            ],
+        );
+        // Cross-scheme `OneKey` `` `ycyun `` collision guard: `@CI:cjun` would match `cyun` in Yale
+        // if `probe.set_phonological_abbreviations(false)` were omitted, hijacking Jyutping `村`.
+        unigrams.insert("@C:cyun".to_string(), vec![("村".to_string(), -2.3, -0.3)]);
+        unigrams.insert(
+            "@CI:cjun".to_string(),
+            vec![("創業青年\tcong-jip-uk-nin".to_string(), -1.5, -0.25)],
+        );
+        unigrams.insert("@CR:村".to_string(), vec![("cyun1".to_string(), 0.0, 0.0)]);
         unigrams.insert("@CR:日".to_string(), vec![("jat6".to_string(), 0.0, 0.0)]);
         unigrams.insert("@CR:一".to_string(), vec![("jat1".to_string(), 0.0, 0.0)]);
         unigrams.insert("@CR:香".to_string(), vec![("hoeng1".to_string(), 0.0, 0.0)]);
@@ -7820,27 +7858,58 @@ aA 大小混合
         let yaht = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(yaht.committed_text, "日");
 
-        // Retired initial abbreviations: even if a legacy SmartCantonese plist contains
-        // `<key>EnableInitialAbbreviations</key><string>true</string>`, `jhy` / `mgs` never match `@CA:`.
-        for b in b"jhy" {
-            sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        // Scheme-native `@CI:` phonological initial abbreviations default ON (`jhy -> 張學友`, `mgs -> 唔該晒`),
+        // ignore retired `EnableInitialAbbreviations=true`, and turn off via `EnablePhonologicalAbbreviations=false`.
+        for (seq, expected) in [("jhy", "張學友"), ("mgs", "唔該晒")] {
+            for b in seq.as_bytes() {
+                sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+            }
+            let ab_default = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+            assert_eq!(ab_default.committed_text, expected, "default @CI: `{seq}`");
         }
-        let ab_default = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
-        assert_ne!(ab_default.committed_text, "張學友");
 
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnablePhonologicalAbbreviations</key><string>false</string><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
         )
         .unwrap();
         rt.check_and_reload_config_if_needed(true, false);
         for b in b"jhy" {
             sess.handle_ov_key(&mut rt, *b as u32, 0, "");
         }
-        let ab = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
-        assert_ne!(ab.committed_text, "張學友");
+        let ab_off = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_ne!(ab_off.committed_text, "張學友");
 
-        // Opt-in OneKey `yheunggong` offline Cantonese lookup + `chda` HK Cangjie 5 + Cantonese Yale metadata
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnablePhonologicalAbbreviations</key><string>true</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+
+        // Selecting `#2 行街` on `hg` records canonical `@C:haang-gaai` dynamic frequency so `hg` promotes
+        // `行街` to `#1`, and pressing `Delete` on focused index 0 excludes `@C:haang-gaai` so `hg` returns `香港`.
+        let mut hg_snap = StepSnapshot::default();
+        for b in b"hg" {
+            hg_snap = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert_eq!(hg_snap.candidates.get(0).map(|s| s.as_str()), Some("香港"));
+        assert_eq!(hg_snap.candidates.get(1).map(|s| s.as_str()), Some("行街"));
+        let pick2 = sess.handle_ov_key(&mut rt, b'2' as u32, 0, "");
+        assert_eq!(pick2.committed_text, "行街");
+        for b in b"hg" {
+            hg_snap = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert_eq!(hg_snap.composing_text, "行街", "canonical @C: freq promotes 行街 on hg");
+        assert_eq!(hg_snap.candidates.get(0).map(|s| s.as_str()), Some("行街"));
+        sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        sess.handle_ov_key(&mut rt, KEY_UP, 0, "");
+        let del_hg = sess.handle_ov_key(&mut rt, KEY_DELETE, 0, "");
+        assert!(del_hg.handled && del_hg.composing_text == "香港");
+        sess.clear();
+
+        // Opt-in OneKey `yheunggong` offline Cantonese lookup + `ymgs` probe isolation (never matches `@CI:mgs`)
+        // + `chda` HK Cangjie 5 + Cantonese Yale metadata
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.plist"),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>SmartCantonese</string><key>OneKeyTriggerKey</key><string>`</string></dict></plist>\n",
@@ -7855,6 +7924,46 @@ aA 大小混合
         assert!(ok_y.candidate_visible && ok_y.candidates[0].starts_with("香港"));
         let ok_commit = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(ok_commit.committed_text, "香港");
+
+        sess.handle_ov_key(&mut rt, b'`' as u32, 0, "");
+        let mut ok_ymgs = StepSnapshot::default();
+        for b in b"ymgs" {
+            ok_ymgs = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(
+            !ok_ymgs.candidates.iter().any(|c| c.starts_with("唔該晒")),
+            "OneKey `y` probe must disable `@CI:` abbreviations, got: {:?}",
+            ok_ymgs.candidates
+        );
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+
+        // Switch to strict Yale and verify cross-scheme `OneKey` `` `ycyun `` still resolves
+        // Jyutping `村` instead of being hijacked by `@CI:cjun` (`創業青年`) on the earlier Yale probe.
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string><key>EnablePhonologicalAbbreviations</key><string>true</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
+        sess.handle_ov_key(&mut rt, b'`' as u32, 0, "");
+        let mut ok_ycyun = StepSnapshot::default();
+        for b in b"ycyun" {
+            ok_ycyun = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(
+            ok_ycyun.candidate_visible
+                && ok_ycyun.candidates.first().map(|c| c.starts_with("村")).unwrap_or(false)
+                && !ok_ycyun.candidates.iter().any(|c| c.starts_with("創業青年")),
+            "OneKey `ycyun` under Yale must disable @CI: and fall through to Jyutping 村, got: {:?}",
+            ok_ycyun.candidates
+        );
+        sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnablePhonologicalAbbreviations</key><string>true</string></dict></plist>\n",
+        )
+        .unwrap();
+        rt.check_and_reload_config_if_needed(true, false);
 
         sess.handle_ov_key(&mut rt, b'`' as u32, 0, "");
         let mut ok_c = StepSnapshot::default();

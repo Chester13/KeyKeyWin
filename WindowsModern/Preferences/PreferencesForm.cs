@@ -76,6 +76,7 @@ namespace KeyKeyPreferences
         // Cantonese controls
         private ComboBox _cmbCantoScheme;
         private CheckBox _chkCantoFuzzy;
+        private CheckBox _chkCantoInitialAbbrev;
         private ComboBox _cmbCantoSelKeys;
         private ComboBox _cmbCantoSpaceMode;
         private NumericUpDown _numCantoBufferSize;
@@ -1952,6 +1953,14 @@ namespace KeyKeyPreferences
                 AutoSize = true
             };
             AddRow(schemeGrid, null, _chkCantoFuzzy);
+
+            _chkCantoInitialAbbrev = new CheckBox
+            {
+                Text = T("聲母簡拼（如 mgs → 唔該晒、jhy → 張學友）", "声母简拼（如 mgs → 唔该晒、jhy → 张学友）", "Phonological initial abbreviations (e.g. mgs → 唔該晒, jhy → 張學友)"),
+                AutoSize = true,
+                UseMnemonic = false
+            };
+            AddRow(schemeGrid, null, _chkCantoInitialAbbrev);
 
             grpScheme.Controls.Add(schemeGrid);
             stack.Controls.Add(grpScheme, 0, 1);
@@ -5408,6 +5417,7 @@ namespace KeyKeyPreferences
             // Cantonese
             SelectComboByKey(_cmbCantoScheme, _cantoneseDoc.GetString("RomanizationScheme", "NewYale"));
             _chkCantoFuzzy.Checked = _cantoneseDoc.GetBool("FuzzyLazySounds", false);
+            _chkCantoInitialAbbrev.Checked = _cantoneseDoc.GetBool("EnablePhonologicalAbbreviations", true);
             string cantoSelKeys = _cantoneseDoc.GetString("CandidateSelectionKeys", "1234567890");
             if (!string.IsNullOrEmpty(cantoSelKeys) && _cmbCantoSelKeys.Items.IndexOf(cantoSelKeys) < 0)
             {
@@ -5583,6 +5593,7 @@ namespace KeyKeyPreferences
             string cantoSel = _cmbCantoSelKeys.SelectedItem != null ? _cmbCantoSelKeys.SelectedItem.ToString() : "1234567890";
             _cantoneseDoc.SetString("RomanizationScheme", SelectedComboKey(_cmbCantoScheme, "NewYale"));
             _cantoneseDoc.SetBool("FuzzyLazySounds", _chkCantoFuzzy.Checked);
+            _cantoneseDoc.SetBool("EnablePhonologicalAbbreviations", _chkCantoInitialAbbrev.Checked);
             _cantoneseDoc.Strings.Remove("EnableInitialAbbreviations");
             _cantoneseDoc.SetString("CandidateSelectionKeys", cantoSel);
             _cantoneseDoc.SetBool("UseSpaceAsFirstCandidateSelectionKey",
@@ -6769,10 +6780,11 @@ namespace KeyKeyPreferences
             return _isDirty && _btnApply != null && _btnApply.Enabled;
         }
 
-        public void SetCantoneseOptionsForTest(string scheme, bool fuzzy)
+        public void SetCantoneseOptionsForTest(string scheme, bool fuzzy, bool abbrev = true)
         {
             SelectComboByKey(_cmbCantoScheme, string.IsNullOrEmpty(scheme) ? "NewYale" : scheme);
             _chkCantoFuzzy.Checked = fuzzy;
+            _chkCantoInitialAbbrev.Checked = abbrev;
         }
 
         public void SetReverseLookupForTest(string reverseLookupId)

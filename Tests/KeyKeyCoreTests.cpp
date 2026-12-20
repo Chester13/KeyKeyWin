@@ -62,6 +62,202 @@ bool ExecSqlite(sqlite3* db, const char* sql) {
     return rc == SQLITE_OK;
 }
 
+// 36. Scheme-Native, Graph-Disqualified Cantonese Phonological Initial Abbreviations (`@CI:`):
+//     all 5 schemes + 2-letter digraphs, Jyutping-last isolation, hard single-syllable disqualification,
+//     trailing-prefix priority, canonical `@C:` dynamic frequency promotion (zero `@CA:` DB rows),
+//     live custom user phrase indexing, inline `Delete` exclusion, and `EnablePhonologicalAbbreviations=false`.
+void RunSection36CantoneseInitialAbbrevTests(const std::wstring& dataDir, const std::filesystem::path& tempUser) {
+    std::error_code ec;
+    std::filesystem::path ciUser = tempUser / "CantoSchemeNativeInitialAbbrevV1016";
+    std::filesystem::create_directories(ciUser, ec);
+
+    KeyKeyEngineRuntime rt36(dataDir, ciUser.wstring(), "zh_HK", false);
+    Expect(rt36.isInitialized(), "Section 36: Initialize clean zh_HK runtime for @CI: suite");
+    Expect(rt36.setPrimaryInputMethod("SmartCantonese"), "Section 36: Select SmartCantonese");
+    auto s36 = rt36.createSession();
+    s36->activate();
+
+    auto setSchemeAndAbbrev = [&](const std::string& scheme, bool enableAbbrev = true, bool fuzzy = false) {
+        {
+            std::ofstream ofs(ciUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            ofs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                << "<plist version=\"1.0\"><dict>\n"
+                << "  <key>RomanizationScheme</key><string>" << scheme << "</string>\n"
+                << "  <key>FuzzyLazySounds</key><string>" << (fuzzy ? "true" : "false") << "</string>\n"
+                << "  <key>EnablePhonologicalAbbreviations</key><string>" << (enableAbbrev ? "true" : "false") << "</string>\n"
+                << "</dict></plist>\n";
+        }
+        rt36.checkAndReloadConfigIfNeeded(true);
+    };
+    auto typeSeq = [&](const std::string& keys) -> KeyKeyStepResult {
+        s36->clearComposition();
+        KeyKeyStepResult last;
+        for (char ch : keys) {
+            last = s36->handleOVKey(static_cast<uint32_t>(static_cast<unsigned char>(ch)), 0);
+        }
+        return last;
+    };
+    auto hasCand = [](const std::vector<std::wstring>& list, const std::wstring& target, size_t limit = 10) -> bool {
+        const size_t n = (std::min)(list.size(), limit);
+        for (size_t i = 0; i < n; ++i) {
+            if (list[i] == target) return true;
+        }
+        return false;
+    };
+    auto countCp = [](const std::wstring& s) -> size_t {
+        size_t cnt = 0;
+        for (size_t i = 0; i < s.size(); ++i) {
+            ++cnt;
+            if (s[i] >= 0xD800 && s[i] <= 0xDBFF && i + 1 < s.size() &&
+                s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF) {
+                ++i;
+            }
+        }
+        return cnt;
+    };
+
+    // 36a. Default NewYale + all 5 schemes & 2-letter digraphs
+    auto expectTopOrPage1 = [&](const std::string& label, const std::string& keys, const std::wstring& want, bool requireTop1) {
+        KeyKeyStepResult r = typeSeq(keys);
+        if (requireTop1) {
+            Expect(r.composingText == want && !r.candidates.empty() && r.candidates[0] == want,
+                   "Section 36a: " + label + " `" + keys + "` decodes expected phrase at #1");
+        } else {
+            Expect(r.composingText == want || hasCand(r.candidates, want, 10),
+                   "Section 36a: " + label + " `" + keys + "` surfaces expected phrase on Page 1");
+        }
+    };
+    expectTopOrPage1("NewYale(default)", "mgs", L"\u5514\u8A72\u6652", true);
+    expectTopOrPage1("NewYale(default)", "jhy", L"\u5F35\u5B78\u53CB", true);
+    expectTopOrPage1("NewYale(default)", "gdw", L"\u5EE3\u6771\u8A71", true);
+    expectTopOrPage1("NewYale(default)", "gwdw", L"\u5EE3\u6771\u8A71", true);
+    expectTopOrPage1("NewYale(default)", "chsb", L"\u53C9\u71D2\u5305", false);
+
+    setSchemeAndAbbrev("Yale", true, false);
+    expectTopOrPage1("Yale", "jhy", L"\u5F35\u5B78\u53CB", true);
+    expectTopOrPage1("Yale", "chsb", L"\u53C9\u71D2\u5305", false);
+    expectTopOrPage1("Yale", "gwdw", L"\u5EE3\u6771\u8A71", true);
+
+    setSchemeAndAbbrev("SidneyLau", true, false);
+    expectTopOrPage1("SidneyLau", "chsb", L"\u53C9\u71D2\u5305", false);
+    expectTopOrPage1("SidneyLau", "tssb", L"\u53C9\u71D2\u5305", false);
+    expectTopOrPage1("SidneyLau", "tstst", L"\u8336\u9910\u5EF3", false);
+
+    setSchemeAndAbbrev("EduHK", true, false);
+    expectTopOrPage1("EduHK", "dzhj", L"\u5F35\u5B78\u53CB", true);
+    expectTopOrPage1("EduHK", "tssb", L"\u53C9\u71D2\u5305", false);
+    expectTopOrPage1("EduHK", "tstst", L"\u8336\u9910\u5EF3", false);
+
+    setSchemeAndAbbrev("Jyutping", true, false);
+    expectTopOrPage1("Jyutping", "zhj", L"\u5F35\u5B78\u53CB", true);
+    expectTopOrPage1("Jyutping", "csb", L"\u53C9\u71D2\u5305", false);
+
+    // 36b. Hard single-syllable disqualification + apostrophe escape + trailing-prefix priority
+    setSchemeAndAbbrev("NewYale", true, false);
+    {
+        KeyKeyStepResult rFuk = typeSeq("fuk");
+        Expect(countCp(rFuk.composingText) == 1 &&
+               rFuk.composingText != L"\u8FD4\u5C4B\u4F01" &&
+               !hasCand(rFuk.allCandidates, L"\u8FD4\u5C4B\u4F01", rFuk.allCandidates.size()),
+               "Section 36b: Unseparated single syllable `fuk` stays 1-char and disqualifies 返屋企");
+        KeyKeyStepResult rFukApos = typeSeq("f'u'k");
+        Expect(rFukApos.composingText == L"\u8FD4\u5C4B\u4F01" || hasCand(rFukApos.candidates, L"\u8FD4\u5C4B\u4F01", 10),
+               "Section 36b: Explicit apostrophe `f'u'k` unlocks 返屋企");
+
+        KeyKeyStepResult rMoh = typeSeq("moh");
+        Expect(countCp(rMoh.composingText) == 1 &&
+               hasCand(rMoh.candidates, L"\u78E8", 10) &&
+               hasCand(rMoh.candidates, L"\u9B54", 10) &&
+               hasCand(rMoh.candidates, L"\u6469", 10) &&
+               hasCand(rMoh.candidates, L"\u9EBC", 10),
+               "Section 36b: Single syllable `moh` keeps 磨/魔/摩/麼 on Page 1 with zero @CI: interference");
+
+        KeyKeyStepResult rSikf = typeSeq("sikf");
+        Expect(rSikf.composingText == L"\u98DF\u98EF" || hasCand(rSikf.candidates, L"\u98DF\u98EF", 5),
+               "Section 36b: Trailing partial-syllable `sikf` prioritizes 食飯 over @CI:");
+    }
+
+    // 36c. Canonical `@C:` dynamic frequency promotion (`hg -> 行街`) with zero `@CA:` DB rows
+    {
+        KeyKeyStepResult rHg0 = typeSeq("hg");
+        Expect(hasCand(rHg0.allCandidates, L"\u884C\u8857", rHg0.allCandidates.size()),
+               "Section 36c: `hg` includes 行街 in @CI:hg candidate list");
+        KeyKeyStepResult rFull = typeSeq("haanggaai");
+        size_t idx = std::wstring::npos;
+        for (size_t i = 0; i < rFull.candidates.size(); ++i) {
+            if (rFull.candidates[i] == L"\u884C\u8857") { idx = i; break; }
+        }
+        Expect(idx != std::wstring::npos && idx < 10, "Section 36c: `haanggaai` lists 行街 on Page 1");
+        if (idx != std::wstring::npos && idx < 10) {
+            uint32_t dKey = static_cast<uint32_t>(idx == 9 ? '0' : ('1' + idx));
+            KeyKeyStepResult cCommit = s36->handleOVKey(dKey, 0);
+            Expect(cCommit.committedText == L"\u884C\u8857", "Section 36c: Selecting 行街 commits cleanly");
+        }
+        s36->deactivate();
+        s36->activate();
+        KeyKeyStepResult rHg1 = typeSeq("hg");
+        Expect(rHg1.composingText == L"\u884C\u8857" && !rHg1.candidates.empty() && rHg1.candidates[0] == L"\u884C\u8857",
+               "Section 36c: Canonical `@C:haang-gaai` user frequency promotes 行街 to #1 on `hg`");
+    }
+
+    // 36d. Live custom user-defined Cantonese phrase (`九龍灣` -> `glw`) & zero `@CA:` DB pollution
+    std::wstring ciDb = (ciUser / "OVIMMandarinPackage" / "SmartMandarinUserData.db").wstring();
+    Expect(KeyKeyPhrase_AddOrUpdate(ciDb.c_str(), L"\u4E5D\u9F8D\u7063", L"\u7CB5:gau,lung,waan") == 1,
+           "Section 36d: PhraseBridge adds custom Cantonese phrase 九龍灣 (粵:gau,lung,waan)");
+    rt36.checkAndReloadConfigIfNeeded(true);
+    {
+        KeyKeyStepResult rGlw = typeSeq("glw");
+        Expect(rGlw.composingText == L"\u4E5D\u9F8D\u7063" && !rGlw.candidates.empty() && rGlw.candidates[0] == L"\u4E5D\u9F8D\u7063",
+               "Section 36d: Custom user phrase 九龍灣 surfaces automatically at #1 on `glw`");
+    }
+    {
+        int pCount = KeyKeyPhrase_GetCount(ciDb.c_str());
+        bool sawRetiredCa = false;
+        for (int i = 0; i < pCount; ++i) {
+            wchar_t pBuf[64] = {}, rBuf[64] = {};
+            if (KeyKeyPhrase_GetRow(ciDb.c_str(), i, pBuf, 64, rBuf, 64) == 1) {
+                std::wstring rs(rBuf);
+                if (rs.find(L"@CA:") != std::wstring::npos || rs.find(L"\u7CB5\u7C21:") != std::wstring::npos) {
+                    sawRetiredCa = true;
+                }
+            }
+        }
+        Expect(!sawRetiredCa, "Section 36d: Zero retired @CA: / 粵簡: rows exist in SmartMandarinUserData.db");
+    }
+
+    // 36e. Inline `Delete` exclusion on focused `@CI:` candidate binds to canonical `粵:m,goi,saai`
+    {
+        KeyKeyStepResult rMgs = typeSeq("mgs");
+        Expect(rMgs.candidateVisible && !rMgs.candidates.empty() && rMgs.candidates[0] == L"\u5514\u8A72\u6652",
+               "Section 36e: `mgs` highlights 唔該晒 at #1 before Delete");
+        s36->handleOVKey(OVKeyCode::Down, 0);
+        s36->handleOVKey(OVKeyCode::Up, 0);
+        KeyKeyStepResult rDel = s36->handleOVKey(OVKeyCode::Delete, 0);
+        Expect(rDel.handled && rDel.composingText != L"\u5514\u8A72\u6652",
+               "Section 36e: Focused Delete excludes 唔該晒 from `mgs`");
+        s36->clearComposition();
+        s36->deactivate();
+        wchar_t exP[64] = {}, exR[64] = {};
+        Expect(KeyKeyPhrase_GetExclusionCount(ciDb.c_str()) == 1 &&
+               KeyKeyPhrase_GetExclusionRow(ciDb.c_str(), 0, exP, 64, exR, 64) == 1 &&
+               std::wstring(exP) == L"\u5514\u8A72\u6652" &&
+               std::wstring(exR) == L"\u7CB5:m,goi,saai",
+               "Section 36e: Exclusion stored under canonical 粵:m,goi,saai (not @CI: or @CA:)");
+        Expect(KeyKeyPhrase_RemoveExclusion(ciDb.c_str(), exP, exR) == 1,
+               "Section 36e: Removing canonical exclusion restores 唔該晒");
+        s36->activate();
+    }
+
+    // 36f. `EnablePhonologicalAbbreviations=false` cleanly disables `mgs`, `gdw`, `jhy`
+    setSchemeAndAbbrev("NewYale", false, false);
+    Expect(typeSeq("mgs").composingText != L"\u5514\u8A72\u6652", "Section 36f: Disabled `mgs` does not decode 唔該晒");
+    Expect(typeSeq("gdw").composingText != L"\u5EE3\u6771\u8A71", "Section 36f: Disabled `gdw` does not decode 廣東話");
+    Expect(typeSeq("jhy").composingText != L"\u5F35\u5B78\u53CB", "Section 36f: Disabled `jhy` does not decode 張學友");
+
+    s36->clearComposition();
+    s36->deactivate();
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -1741,15 +1937,17 @@ int main(int argc, char* argv[]) {
         }
         Expect(typeAndCommit("leuhnggo") == L"\u5169\u500B",
                "Section 23a: Yale low-register leuhnggo -> 兩個");
-        // Fresh default NewYale includes spoken Layer A mergers (lei -> 你); retired initial abbreviations never match
+        // Fresh default NewYale includes spoken Layer A mergers (lei -> 你) AND scheme-native `@CI:` abbreviations
         Expect(typeAndCommit("lei") == L"\u4F60",
                "Section 23a: Fresh default NewYale maps spoken lei -> 你 out of the box");
-        Expect(typeAndCommit("mgs") != L"\u5514\u8A72\u6652",
-               "Section 23a: Retired initial abbreviation mgs does not map to 唔該晒");
-        Expect(typeAndCommit("gdw") != L"\u5EE3\u6771\u8A71",
-               "Section 23a: Retired initial abbreviation gdw does not map to 廣東話");
-        Expect(typeAndCommit("jhy") != L"\u5F35\u5B78\u53CB",
-               "Section 23a: Retired initial abbreviation jhy does not map to 張學友");
+        Expect(typeAndCommit("mgs") == L"\u5514\u8A72\u6652",
+               "Section 23a: Default NewYale @CI: abbreviation mgs -> 唔該晒");
+        Expect(typeAndCommit("gdw") == L"\u5EE3\u6771\u8A71",
+               "Section 23a: Default NewYale @CI: abbreviation gdw -> 廣東話");
+        Expect(typeAndCommit("gwdw") == L"\u5EE3\u6771\u8A71",
+               "Section 23a: Default NewYale @CI: digraph abbreviation gwdw -> 廣東話");
+        Expect(typeAndCommit("jhy") == L"\u5F35\u5B78\u53CB",
+               "Section 23a: Default NewYale @CI: abbreviation jhy -> 張學友");
         // Strict Yale with default FuzzyLazySounds=false keeps lei distinct from 你
         {
             std::ofstream strictYaleFs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
@@ -1761,12 +1959,13 @@ int main(int argc, char* argv[]) {
         cRt.checkAndReloadConfigIfNeeded(true);
         Expect(typeAndCommit("lei") != L"\u4F60",
                "Section 23a: Strict Yale with default FuzzyLazySounds=false does not map lei -> 你");
-        // Opt-in FuzzyLazySounds=true re-enables fuzzy (while legacy EnableInitialAbbreviations=true in plist is ignored)
+        // Opt-in FuzzyLazySounds=true + EnablePhonologicalAbbreviations=false (legacy EnableInitialAbbreviations=true ignored)
         {
             std::ofstream optfs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
             optfs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                   << "<plist version=\"1.0\"><dict>\n"
                   << "  <key>FuzzyLazySounds</key><string>true</string>\n"
+                  << "  <key>EnablePhonologicalAbbreviations</key><string>false</string>\n"
                   << "  <key>EnableInitialAbbreviations</key><string>true</string>\n"
                   << "</dict></plist>\n";
         }
@@ -1774,11 +1973,21 @@ int main(int argc, char* argv[]) {
         Expect(typeAndCommit("lei") == L"\u4F60",
                "Section 23a: Opt-in HK lazy-sound fuzzy merger lei -> 你");
         Expect(typeAndCommit("mgs") != L"\u5514\u8A72\u6652",
-               "Section 23a: Legacy plist EnableInitialAbbreviations=true is ignored for mgs");
+               "Section 23a: EnablePhonologicalAbbreviations=false disables mgs (legacy EnableInitialAbbreviations=true ignored)");
         Expect(typeAndCommit("gdw") != L"\u5EE3\u6771\u8A71",
-               "Section 23a: Legacy plist EnableInitialAbbreviations=true is ignored for gdw");
+               "Section 23a: EnablePhonologicalAbbreviations=false disables gdw");
         Expect(typeAndCommit("jhy") != L"\u5F35\u5B78\u53CB",
-               "Section 23a: Legacy plist EnableInitialAbbreviations=true is ignored for jhy");
+               "Section 23a: EnablePhonologicalAbbreviations=false disables jhy");
+        // Re-enable default EnablePhonologicalAbbreviations=true for remaining Section 23a checks
+        {
+            std::ofstream optOnFs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            optOnFs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    << "<plist version=\"1.0\"><dict>\n"
+                    << "  <key>FuzzyLazySounds</key><string>true</string>\n"
+                    << "  <key>EnablePhonologicalAbbreviations</key><string>true</string>\n"
+                    << "</dict></plist>\n";
+        }
+        cRt.checkAndReloadConfigIfNeeded(true);
         Expect(typeAndCommit("daaplip") == L"\u642D\U000282E2",
                "Section 23a: HK colloquial lexicon daaplip -> 搭𨋢");
         Expect(typeAndCommit("gaaudim") == L"\u641E\u6382",
@@ -1864,7 +2073,7 @@ int main(int argc, char* argv[]) {
         };
         writeCantoScheme("Jyutping", true);
         Expect(typeAndCommit("hoeng1gong2") == L"\u9999\u6E2F", "Section 23b: Jyutping hoeng1gong2 -> 香港 (opt-in numeric tones)");
-        Expect(typeAndCommit("zhj") != L"\u5F35\u5B78\u53CB", "Section 23b: Retired Jyutping abbrev zhj does not map to 張學友");
+        Expect(typeAndCommit("zhj") == L"\u5F35\u5B78\u53CB", "Section 23b: Jyutping @CI: abbreviation zhj -> 張學友");
         Expect(typeAndCommit("aa3baa4") == L"\u963F\u7238",
                "Section 23b: Jyutping pinjam phrase aa3baa4 -> 阿爸 (@CP: phrase tone)");
 
@@ -4051,8 +4260,8 @@ int main(int argc, char* argv[]) {
                        "Section 32: Jyutping trailing-prefix `" + hk + "` surfaces 香港");
             }
             KeyKeyStepResult rMgs = typeKeys("mgs");
-            Expect(rMgs.composingText != L"\u5514\u8A72\u6652",
-                   "Section 32: Retired abbreviation `mgs` does not decode to 唔該晒");
+            Expect(rMgs.composingText == L"\u5514\u8A72\u6652",
+                   "Section 32: Jyutping scheme-native `@CI:` abbreviation `mgs` decodes to 唔該晒");
             KeyKeyStepResult rNoh = typeKeys("noh");
             Expect(rNoh.composingText != L"\u5357\u6FB3\u9109" &&
                    (rNoh.candidates.empty() || rNoh.candidates[0] != L"\u5357\u6FB3\u9109"),
@@ -4069,11 +4278,9 @@ int main(int argc, char* argv[]) {
             KeyKeyStepResult rYaleCoNg = typeKeys("co'ng");
             Expect(rYaleCoNg.composingText == L"\u932F\u8AA4" || hasInTop(rYaleCoNg.candidates, L"\u932F\u8AA4", 5),
                    "Section 32: Yale explicit `co'ng` surfaces 錯誤");
-            for (const std::string& abbr : {"jhy", "zhj"}) {
-                KeyKeyStepResult rAb = typeKeys(abbr);
-                Expect(rAb.composingText != L"\u5F35\u5B78\u53CB",
-                       "Section 32: Retired Yale abbrev `" + abbr + "` does not decode to 張學友");
-            }
+            KeyKeyStepResult rYaleJhy = typeKeys("jhy");
+            Expect(rYaleJhy.composingText == L"\u5F35\u5B78\u53CB",
+                   "Section 32: Yale `@CI:` abbreviation `jhy` decodes to 張學友");
             for (const std::string& hk : {"hoengg", "heungg"}) {
                 KeyKeyStepResult rHk = typeKeys(hk);
                 Expect(rHk.composingText == L"\u9999\u6E2F" || hasInTop(rHk.candidates, L"\u9999\u6E2F", 10),
@@ -4538,6 +4745,8 @@ int main(int argc, char* argv[]) {
         s35->clearComposition();
         s35->deactivate();
     }
+
+    RunSection36CantoneseInitialAbbrevTests(dataDir, tempUser);
 
     std::filesystem::remove_all(tempUser, ec);
 

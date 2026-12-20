@@ -280,6 +280,35 @@ def verify_cooked_artifacts(db_path: str, klm_path: str, from_source_only: bool 
             raise RuntimeError(
                 f"Cooked lexicon must contain 0 retired '@CA:%' rows, found {retired_abbrev_count}"
             )
+        ci_anchor_count = cur.execute(
+            "SELECT COUNT(*) FROM unigrams WHERE qstring LIKE '@CI:%'"
+        ).fetchone()[0]
+        min_ci_rows = 15 if from_source_only else 15000
+        if ci_anchor_count < min_ci_rows:
+            raise RuntimeError(
+                f"Cooked lexicon missing Cantonese '@CI:%' anchor index: {ci_anchor_count} rows (minimum {min_ci_rows})"
+            )
+        ci_mgs = cur.execute(
+            "SELECT current FROM unigrams WHERE qstring = '@CI:mgs' ORDER BY probability DESC LIMIT 1"
+        ).fetchone()
+        if not ci_mgs or ci_mgs[0] != "唔該晒\tm-goi-saai":
+            raise RuntimeError(
+                f"@CI:mgs top entry must be '唔該晒\\tm-goi-saai', got {ci_mgs}"
+            )
+        ci_gdw = cur.execute(
+            "SELECT current FROM unigrams WHERE qstring = '@CI:Gdw' ORDER BY probability DESC LIMIT 1"
+        ).fetchone()
+        if not ci_gdw or ci_gdw[0] != "廣東話\tgwong-dung-waa":
+            raise RuntimeError(
+                f"@CI:Gdw top entry must be '廣東話\\tgwong-dung-waa', got {ci_gdw}"
+            )
+        ci_zhj = cur.execute(
+            "SELECT COUNT(*) FROM unigrams WHERE qstring = '@CI:zhj' AND current = '張學友\tzoeng-hok-jau'"
+        ).fetchone()[0]
+        if ci_zhj != 1:
+            raise RuntimeError(
+                f"@CI:zhj must contain '張學友\\tzoeng-hok-jau', found {ci_zhj}"
+            )
         assoc_m = cur.execute(
             "SELECT data FROM associated_phrases WHERE headchar = '唔'"
         ).fetchone()
