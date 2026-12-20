@@ -71,6 +71,7 @@ namespace KeyKeyPreferences
         private ComboBox _cmbReverseLookup;
         private ComboBox _cmbUiLang;
         private CheckBox _chkAssociatedPhrase;
+        private CheckBox _chkSpaceSelectsCandidate;
         private bool _populatingModules;
 
         // Cantonese controls
@@ -1752,11 +1753,12 @@ namespace KeyKeyPreferences
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 ColumnCount = 2,
-                RowCount = 3,
+                RowCount = 4,
                 Margin = SPad(0, 2, 0, 0)
             });
             toggleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             toggleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            toggleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             toggleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             toggleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             toggleGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1783,6 +1785,14 @@ namespace KeyKeyPreferences
             _chkShowNotify = new CheckBox { Text = T("切換模式時顯示提示視窗", "切换模式时显示提示窗口", "Show mode-switch notify window"), AutoSize = true, Margin = SPad(2, 2, 2, 2) };
             _chkAssociatedPhrase = new CheckBox { Text = T("啟用聯想詞", "启用联想词", "Enable Associated Phrases"), AutoSize = true, Margin = SPad(2, 2, 8, 2) };
             _chkSimplified = new CheckBox { Text = T("輸出簡體中文", "输出简体中文", "Output Simplified Chinese"), AutoSize = true, Margin = SPad(2, 2, 2, 2) };
+            // Global override across all input methods (incl. custom .cin): Space commits the
+            // highlighted candidate whenever a candidate list is shown.
+            _chkSpaceSelectsCandidate = new CheckBox
+            {
+                Text = T("使用空白鍵來選擇候選字（所有輸入法適用）", "使用空格键来选择候选字（所有输入法适用）", "Use Space to select the highlighted candidate (all input methods)"),
+                AutoSize = true,
+                Margin = SPad(2, 2, 2, 2)
+            };
 
             toggleGrid.Controls.Add(_chkShiftToggle, 0, 0);
             toggleGrid.Controls.Add(_chkCapsLockAlpha, 1, 0);
@@ -1790,6 +1800,8 @@ namespace KeyKeyPreferences
             toggleGrid.Controls.Add(_chkShowNotify, 1, 1);
             toggleGrid.Controls.Add(_chkAssociatedPhrase, 0, 2);
             toggleGrid.Controls.Add(_chkSimplified, 1, 2);
+            toggleGrid.Controls.Add(_chkSpaceSelectsCandidate, 0, 3);
+            toggleGrid.SetColumnSpan(_chkSpaceSelectsCandidate, 2);
             AddRow(basicGrid, null, toggleGrid);
 
             grpBasic.Controls.Add(basicGrid);
@@ -5407,6 +5419,7 @@ namespace KeyKeyPreferences
             _chkAssociatedPhrase.Checked = aroundFilters.Contains("AssociatedPhrase");
             _chkBopomofoCorrection.Checked = aroundFilters.Contains("BopomofoCorrection");
             _chkShowNotify.Checked = _generalDoc.GetBool("ShouldUseNotifyWindow", false);
+            _chkSpaceSelectsCandidate.Checked = _generalDoc.GetBool("UseSpaceToSelectHighlightedCandidate", false);
             if (_cmbPhraseReadingMode != null)
             {
                 string primaryForPhrases = _generalDoc.GetString("PrimaryInputMethod", PlistStore.DefaultPrimaryInputMethod);
@@ -5576,6 +5589,7 @@ namespace KeyKeyPreferences
             _generalDoc.SetBool("ShouldUseFloatingInputBuffer", _chkFloatingInputBuffer.Checked);
             _generalDoc.SetBool("KeyboardFormShouldFollowCursor", _chkKeyboardFollowCursor.Checked);
             _generalDoc.SetBool("ShouldUseNotifyWindow", _chkShowNotify.Checked);
+            _generalDoc.SetBool("UseSpaceToSelectHighlightedCandidate", _chkSpaceSelectsCandidate.Checked);
             _generalDoc.SetBool("ShouldPlaySoundOnTypingError", _chkPlayErrorSound.Checked);
 
             var outFilters = _generalDoc.GetArray("ActivatedOutputFilters");

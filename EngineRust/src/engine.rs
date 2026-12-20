@@ -79,6 +79,10 @@ pub struct AppearanceSettings {
     pub background_color: String,
     pub text_color: String,
     pub last_symbol_table_page: i32,
+    /// General-tab `UseSpaceToSelectHighlightedCandidate` (off by default): Space commits the
+    /// highlighted candidate in any visible input-method candidate panel. Engine-internal only
+    /// (not part of the FFI appearance payload).
+    pub space_selects_highlighted_candidate: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -108,6 +112,7 @@ impl Default for AppearanceSettings {
             background_color: String::new(),
             text_color: String::new(),
             last_symbol_table_page: 0,
+            space_selects_highlighted_candidate: false,
         }
     }
 }
@@ -929,6 +934,11 @@ impl EngineRuntime {
                 cfg.use_override_table = ov.trim().to_string();
             }
         }
+        // Global `UseSpaceToSelectHighlightedCandidate` forces the "Send candidate" Space mode,
+        // overriding a per-module "Next page" choice.
+        if self.appearance.space_selects_highlighted_candidate {
+            cfg.use_space_as_first_candidate = true;
+        }
         cfg
     }
 
@@ -1506,6 +1516,8 @@ impl EngineRuntime {
             .trim()
             .to_string();
         app.last_symbol_table_page = root.get_i32("LastSymbolTablePage", 0).max(0);
+        app.space_selects_highlighted_candidate =
+            root.get_bool("UseSpaceToSelectHighlightedCandidate", false);
         self.appearance = app;
     }
 
@@ -3729,6 +3741,14 @@ impl EngineSession {
                 Some(true)
             }
             KEY_RETURN => {
+                let global = self.cand_page * self.per_page() + self.cand_highlight;
+                Some(self.apply_candidate_index(rt, global))
+            }
+            // Global `UseSpaceToSelectHighlightedCandidate` (General tab, off by default): Space
+            // commits the highlighted candidate in every visible Smart Mandarin, Traditional
+            // Mandarin, and Generic `.cin` panel, overriding per-module Space paging/locking.
+            // Per-module selection keys (`UseSpaceAsFirstCandidateSelectionKey`) stay untouched.
+            KEY_SPACE if rt.appearance.space_selects_highlighted_candidate => {
                 let global = self.cand_page * self.per_page() + self.cand_highlight;
                 Some(self.apply_candidate_index(rt, global))
             }
@@ -9490,6 +9510,159 @@ go 哥
             picked.committed_text, cands[9],
             "Pressing '1' on page 1 after Space paging must commit page 1's first candidate ({}), not extend prefix sik1",
             cands[9]
+        );
+
+        drop(sess);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_global_space_selects_highlighted_candidate_across_generic_and_cantonese() {
+        let root = std::env::temp_dir().join(format!(
+            "kk_engine_global_space_select_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let user_dir = root.join("user");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
+        fs::create_dir_all(user_dir.join("DataTables").join("Generic")).unwrap();
+
+        let sik = [
+            "食", "識", "色", "式", "適", "息", "釋", "飾", "惜", "悉", "析", "昔", "熄", "錫",
+            "拭", "軾", "嗇", "瘜", "皙", "奭",
+        ];
+        let mut unigrams = BTreeMap::new();
+        unigrams.insert(
+            "@C:sik".to_string(),
+            sik.iter()
+                .enumerate()
+                .map(|(i, ch)| (ch.to_string(), -1.0f32 - (i as f32) * 0.1, 0.0f32))
+                .collect::<Vec<(String, f32, f32)>>(),
+        );
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "2.3.1-test".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+
+        let mut cin_txt = String::from(
+            "%gen_inp\n%ename SpaceTest\n%cname 空白鍵測試\n%selkey 1234567890\n%keyname begin\ns s\ni i\nk k\n%keyname end\n%chardef begin\n",
+        );
+        for ch in &sik {
+            cin_txt.push_str(&format!("sik {}\n", ch));
+        }
+        cin_txt.push_str("%chardef end\n");
+        fs::write(
+            user_dir.join("DataTables").join("Generic").join("SpaceTest.cin"),
+            &cin_txt,
+        )
+        .unwrap();
+        // Global opt-in on the loader plist; per-module plists keep their own Space paging modes.
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>Generic-SpaceTest-cin</string><key>UseSpaceToSelectHighlightedCandidate</key><string>true</string></dict></plist>",
+        )
+        .unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.Generic-SpaceTest-cin.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>ComposeWhileTyping</key><string>true</string><key>UseDynamicFrequency</key><string>false</string></dict></plist>",
+        )
+        .unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>RomanizationScheme</key><string>Yale</string><key>UseSpaceAsFirstCandidateSelectionKey</key><string>false</string><key>UseDynamicFrequency</key><string>false</string></dict></plist>",
+        )
+        .unwrap();
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh_HK".to_string()).unwrap();
+        assert!(rt.appearance.space_selects_highlighted_candidate);
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. Live multi-page custom `.cin`: Down moves the highlight, Space commits it instead of paging.
+        let mut st = sess.handle_ov_key(&mut rt, b's' as u32, 0, "");
+        for b in b"ik" {
+            st = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(st.candidate_visible && st.page_count >= 2 && st.current_page == 0);
+        assert!(
+            !st.selection_keys.contains(&' '),
+            "Global Space selection must not inject Space into per-module selection keys, got {:?}",
+            st.selection_keys
+        );
+        let down = sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        assert_eq!(down.highlighted_candidate_index, 1);
+        let expected = down.candidates[down.highlighted_candidate_index].clone();
+        let commit = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(
+            commit.committed_text == expected && !commit.candidate_visible,
+            "Global Space selection must commit highlighted Generic candidate {:?}, got {:?}",
+            expected,
+            commit
+        );
+
+        // 2. Digits keep their per-module mapping ('1' -> first candidate on the current page).
+        for b in b"sik" {
+            st = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(st.candidate_visible);
+        let first = st.candidates[0].clone();
+        let digit = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(digit.committed_text, first);
+
+        // 3. Non-live Generic: first Space still composes and opens the list, second Space commits highlight.
+        let gen_plist = rt
+            .user_dir
+            .join("com.keykeywin.KeyKey.Generic-SpaceTest-cin.plist");
+        fs::write(
+            &gen_plist,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>ComposeWhileTyping</key><string>false</string><key>UseDynamicFrequency</key><string>false</string></dict></plist>",
+        )
+        .unwrap();
+        rt.module_plists.remove("Generic-SpaceTest-cin");
+        rt.ensure_module_plist_loaded("Generic-SpaceTest-cin");
+        for b in b"sik" {
+            st = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(!st.candidate_visible);
+        let open = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(open.candidate_visible && open.committed_text.is_empty());
+        let expected_nl = open.candidates[open.highlighted_candidate_index].clone();
+        let commit_nl = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(
+            commit_nl.committed_text == expected_nl && !commit_nl.candidate_visible,
+            "Second Space on a non-live Generic panel must commit highlighted {:?}, got {:?}",
+            expected_nl,
+            commit_nl
+        );
+
+        // 4. SmartCantonese "Next page" mode is overridden: Space commits the highlighted candidate.
+        assert!(rt.set_primary_input_method("SmartCantonese"));
+        drop(sess);
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+        for b in b"sik" {
+            st = sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+        }
+        assert!(st.candidate_visible && st.page_count >= 2);
+        let expected_c = st.candidates[st.highlighted_candidate_index].clone();
+        let canto = sess.handle_ov_key(&mut rt, KEY_SPACE, 0, "");
+        assert!(
+            canto.committed_text == expected_c,
+            "Global Space selection must override Cantonese Next-page mode and commit {:?}, got {:?}",
+            expected_c,
+            canto
         );
 
         drop(sess);
