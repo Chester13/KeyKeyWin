@@ -2951,9 +2951,9 @@ namespace KeyKeyPreferences
             _lblPhraseScopeNote = new Label
             {
                 Text = T(
-                    "適用於「智慧粵語」及「好打注音」整句詞庫（單字碼表如新耶魯、鬆馳粵拼、倉頡、速成及五筆畫會自動記憶常用字序）。",
-                    "适用于“智慧粤语”及“好打注音”整句词库（单字码表如新耶鲁、松驰粤拼、仓颉、速成及五笔画会自动记忆常用字序）。",
-                    "Applies to Smart Cantonese & Smart Phonetic phrase decoding (.cin tables such as NewYale, RelaxHK, Cangjie, Quick & 5-Stroke learn character frequency automatically)."),
+                    "適用於「智慧粵語」及「好打注音」整句詞庫（單字碼表如新耶魯、鬆馳粵拼、倉頡、速成及五筆畫於開啟常用度排序時會自動記憶字序）。",
+                    "适用于“智慧粤语”及“好打注音”整句词库（单字码表如新耶鲁、松驰粤拼、仓颉、速成及五笔画于开启常用度排序时会自动记忆字序）。",
+                    "Applies to Smart Cantonese & Smart Phonetic phrase decoding (.cin tables such as NewYale, RelaxHK, Cangjie, Quick & 5-Stroke learn character order when dynamic frequency is enabled)."),
                 ForeColor = SystemColors.GrayText,
                 AutoSize = true,
                 UseMnemonic = false,

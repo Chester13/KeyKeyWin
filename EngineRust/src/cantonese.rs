@@ -2217,6 +2217,9 @@ struct CantonesePin {
     raw_start: usize,
     raw_end: usize,
     text: String,
+    qstring: String,
+    slot_bases: Vec<String>,
+    slot_raw_spans: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -2251,6 +2254,8 @@ pub struct CantoneseCandidateChoice {
     pub delete_qstring: Option<String>,
     pub is_punctuation: bool,
     pub score: f32,
+    pub slot_bases: Vec<String>,
+    pub slot_raw_spans: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -3120,6 +3125,28 @@ impl SmartCantoneseComposer {
             (self.locate_slot(start), self.locate_slot(end - 1))
         {
             if e0 == e1 && re1 > rs0 {
+                let mut pin_bases = Vec::with_capacity(span);
+                let mut pin_spans = Vec::with_capacity(span);
+                for slot in start..end {
+                    if let Some(seg) = self
+                        .segments
+                        .iter()
+                        .find(|s| slot >= s.start_slot && slot < s.end_slot)
+                    {
+                        let rel = slot - seg.start_slot;
+                        pin_bases.push(seg.slot_bases.get(rel).cloned().unwrap_or_default());
+                        if let Some(&sp) = seg.slot_raw_spans.get(rel) {
+                            pin_spans.push(sp);
+                        }
+                    }
+                }
+                let pin_qstring = if pin_bases.len() == span
+                    && pin_bases.iter().all(|b| !b.is_empty())
+                {
+                    format!("{CANTONESE_KEY_PREFIX}{}", pin_bases.join("-"))
+                } else {
+                    String::new()
+                };
                 self.pins
                     .retain(|p| p.entry_idx != e0 || p.raw_end <= rs0 || p.raw_start >= re1);
                 self.pins.push(CantonesePin {
@@ -3127,6 +3154,9 @@ impl SmartCantoneseComposer {
                     raw_start: rs0,
                     raw_end: re1,
                     text: phrase.to_string(),
+                    qstring: pin_qstring,
+                    slot_bases: pin_bases,
+                    slot_raw_spans: pin_spans,
                 });
                 self.forced_breaks
                     .retain(|&(ei, b)| !(ei == e0 && b > rs0 && b < re1));
@@ -4755,30 +4785,60 @@ impl SmartCantoneseComposer {
             }
         }
 
-        // Ensure every explicit user pin (including incomplete prefix completions like `h` -> `香`
-        // or rare homophones below the unpinned shortlist cap) has a dedicated Viterbi node.
+        // Ensure every explicit user pin (including `@CI:` anchors, trailing-prefix phrases,
+        // incomplete prefix completions like `h` -> `香`, or rare homophones below the unpinned
+        // shortlist cap) has a dedicated pinned Viterbi node with exact slot metadata intact.
         for pin in &self.pins {
             if pin.entry_idx != eidx || pin.raw_start >= pin.raw_end || pin.raw_end > n {
                 continue;
             }
-            let already = nodes_by_end[pin.raw_end].iter().any(|nd| {
-                nd.start == pin.raw_start && nd.end == pin.raw_end && nd.text == pin.text
-            });
+            let mut already = false;
+            for nd in &mut nodes_by_end[pin.raw_end] {
+                if nd.start == pin.raw_start
+                    && nd.end == pin.raw_end
+                    && nd.text == pin.text
+                    && !nd.is_incomplete
+                {
+                    if nd.bonus < PINNED_BONUS * 0.5 {
+                        nd.bonus += PINNED_BONUS;
+                    }
+                    nd.is_abbrev = false;
+                    nd.is_colliding_jp = false;
+                    already = true;
+                }
+            }
             if !already {
                 let ch_cnt = pin.text.chars().count().max(1);
                 let len = pin.raw_end - pin.raw_start;
-                let slot_raw_spans = (0..ch_cnt)
-                    .map(|k| {
-                        (
-                            pin.raw_start + (k * len) / ch_cnt,
-                            pin.raw_start + ((k + 1) * len) / ch_cnt,
-                        )
-                    })
-                    .collect();
+                let spans_valid = pin.slot_raw_spans.len() == ch_cnt
+                    && pin.slot_raw_spans.first().map(|x| x.0) == Some(pin.raw_start)
+                    && pin.slot_raw_spans.last().map(|x| x.1) == Some(pin.raw_end)
+                    && pin
+                        .slot_raw_spans
+                        .iter()
+                        .all(|&(s, e)| s < e && s >= pin.raw_start && e <= pin.raw_end)
+                    && pin.slot_raw_spans.windows(2).all(|w| w[0].1 <= w[1].0);
+                let slot_raw_spans = if spans_valid {
+                    pin.slot_raw_spans.clone()
+                } else {
+                    (0..ch_cnt)
+                        .map(|k| {
+                            (
+                                pin.raw_start + (k * len) / ch_cnt,
+                                pin.raw_start + ((k + 1) * len) / ch_cnt,
+                            )
+                        })
+                        .collect()
+                };
+                let slot_bases = if pin.slot_bases.len() == ch_cnt {
+                    pin.slot_bases.clone()
+                } else {
+                    vec![String::new(); ch_cnt]
+                };
                 nodes_by_end[pin.raw_end].push(DagNode {
                     start: pin.raw_start,
                     end: pin.raw_end,
-                    qstring: String::new(),
+                    qstring: pin.qstring.clone(),
                     text: pin.text.clone(),
                     log_prob: -0.01,
                     backoff: 0.0,
@@ -4786,7 +4846,7 @@ impl SmartCantoneseComposer {
                     is_incomplete: false,
                     is_abbrev: false,
                     is_colliding_jp: false,
-                    slot_bases: vec![String::new(); ch_cnt],
+                    slot_bases,
                     slot_raw_spans,
                     first_edge: None,
                     last_edge: None,
@@ -5592,6 +5652,8 @@ impl SmartCantoneseComposer {
                         delete_qstring: None,
                         is_punctuation: true,
                         score,
+                        slot_bases: Vec::new(),
+                        slot_raw_spans: Vec::new(),
                     });
                 }
             };
@@ -5690,13 +5752,17 @@ impl SmartCantoneseComposer {
                 || (rem_segs.len() == 1 && rem_segs[0].text.chars().count() >= 2);
             if all_complete && is_multi {
                 let mut sent_text = String::new();
-                for s in &rem_segs {
-                    sent_text.push_str(&s.text);
-                }
                 let sent_raw_start = rem_segs.first().unwrap().raw_start;
                 let sent_raw_end = rem_segs.last().unwrap().raw_end;
                 let sent_span_len =
                     rem_segs.last().unwrap().end_slot - rem_segs.first().unwrap().start_slot;
+                let mut sent_bases: Vec<String> = Vec::with_capacity(sent_span_len);
+                let mut sent_spans: Vec<(usize, usize)> = Vec::with_capacity(sent_span_len);
+                for s in &rem_segs {
+                    sent_text.push_str(&s.text);
+                    sent_bases.extend(s.slot_bases.iter().cloned());
+                    sent_spans.extend(s.slot_raw_spans.iter().copied());
+                }
                 let sent_qstring = if rem_segs.len() == 1
                     && rem_segs[0].qstring.starts_with(CANTONESE_KEY_PREFIX)
                 {
@@ -5716,6 +5782,8 @@ impl SmartCantoneseComposer {
                         delete_qstring: None,
                         is_punctuation: false,
                         score: 100.0,
+                        slot_bases: sent_bases,
+                        slot_raw_spans: sent_spans,
                     });
                 }
             }
@@ -5852,7 +5920,14 @@ impl SmartCantoneseComposer {
                                     seen_texts: &mut HashSet<String>| {
                 if self.enable_phonological_abbreviations && target_raw_end > min_bound + 1 {
                     let run_bytes = run.as_bytes();
-                    let mut a_start = min_bound;
+                    let clause_min_bound = self
+                        .forced_breaks
+                        .iter()
+                        .filter(|&&(ei, b)| ei == eidx && b > min_bound && b < target_raw_end)
+                        .map(|&(_, b)| b)
+                        .max()
+                        .unwrap_or(min_bound);
+                    let mut a_start = clause_min_bound;
                     let mut a_end = target_raw_end;
                     while a_start < a_end && run_bytes[a_start] == b'\'' {
                         a_start += 1;
@@ -5885,17 +5960,20 @@ impl SmartCantoneseComposer {
                             let st_slot = self.slot_at_entry_byte(eidx, ps);
                             for h in hits {
                                 if seen_texts.insert(h.text.clone()) {
+                                    let span_len = h.slot_bases.len();
                                     out.push(CantoneseCandidateChoice {
                                         text: h.text,
                                         entry_idx: eidx,
                                         raw_start: ps,
                                         raw_end: pe,
                                         start_slot: st_slot,
-                                        span_len: h.slot_bases.len(),
+                                        span_len,
                                         qstring: h.qstring,
                                         delete_qstring: None,
                                         is_punctuation: false,
                                         score: h.score,
+                                        slot_bases: h.slot_bases,
+                                        slot_raw_spans: h.slot_raw_spans,
                                     });
                                 }
                             }
@@ -6036,8 +6114,15 @@ impl SmartCantoneseComposer {
                                     seen_texts: &mut HashSet<String>| {
                 if self.enable_phonological_abbreviations && limit_raw_end > target_raw_start + 1 {
                     let run_bytes = run.as_bytes();
+                    let clause_limit_end = self
+                        .forced_breaks
+                        .iter()
+                        .filter(|&&(ei, b)| ei == eidx && b > target_raw_start && b < limit_raw_end)
+                        .map(|&(_, b)| b)
+                        .min()
+                        .unwrap_or(limit_raw_end);
                     let mut a_start = target_raw_start;
-                    let mut a_end = limit_raw_end;
+                    let mut a_end = clause_limit_end;
                     while a_start < a_end && run_bytes[a_start] == b'\'' {
                         a_start += 1;
                     }
@@ -6069,17 +6154,20 @@ impl SmartCantoneseComposer {
                             let st_slot = self.slot_at_entry_byte(eidx, ps);
                             for h in hits {
                                 if seen_texts.insert(h.text.clone()) {
+                                    let span_len = h.slot_bases.len();
                                     out.push(CantoneseCandidateChoice {
                                         text: h.text,
                                         entry_idx: eidx,
                                         raw_start: ps,
                                         raw_end: pe,
                                         start_slot: st_slot,
-                                        span_len: h.slot_bases.len(),
+                                        span_len,
                                         qstring: h.qstring,
                                         delete_qstring: None,
                                         is_punctuation: false,
                                         score: h.score,
+                                        slot_bases: h.slot_bases,
+                                        slot_raw_spans: h.slot_raw_spans,
                                     });
                                 }
                             }
@@ -6138,6 +6226,8 @@ impl SmartCantoneseComposer {
                             delete_qstring: src_q,
                             is_punctuation: false,
                             score: log_prob,
+                            slot_bases: vec![base.clone()],
+                            slot_raw_spans: vec![(anchor_seg.raw_start, anchor_seg.raw_end)],
                         },
                         use_count,
                         last_seq,
@@ -6411,6 +6501,9 @@ impl SmartCantoneseComposer {
                             &mut clean_raw
                         };
                         let found = !hits.is_empty();
+                        let path_bases: Vec<String> = path.iter().map(|e| e.base.clone()).collect();
+                        let path_spans: Vec<(usize, usize)> =
+                            path.iter().map(|e| (e.start, e.end)).collect();
                         for (text, log_prob, _, src_q) in hits {
                             let eff_log_prob = if path_has_colliding_jp_last {
                                 log_prob.min(-2.50)
@@ -6442,6 +6535,8 @@ impl SmartCantoneseComposer {
                                     delete_qstring: src_q,
                                     is_punctuation: false,
                                     score: eff_log_prob + fsum + boost,
+                                    slot_bases: path_bases.clone(),
+                                    slot_raw_spans: path_spans.clone(),
                                 },
                                 use_count,
                                 is_exact,
@@ -6538,6 +6633,12 @@ impl SmartCantoneseComposer {
                             } else {
                                 0.0
                             };
+                            let mut ext_bases: Vec<String> =
+                                path.iter().map(|e| e.base.clone()).collect();
+                            ext_bases.push(b_last.clone());
+                            let mut ext_spans: Vec<(usize, usize)> =
+                                path.iter().map(|e| (e.start, e.end)).collect();
+                            ext_spans.push((tail_start, n));
                             for (text, log_prob, _, src_q) in self.query_cantonese_span(
                                 &q_ext,
                                 &specs_ext,
@@ -6567,6 +6668,8 @@ impl SmartCantoneseComposer {
                                             + fsum
                                             + tail_jp_pen
                                             + TRAILING_PREFIX_PHRASE_PENALTY,
+                                        slot_bases: ext_bases.clone(),
+                                        slot_raw_spans: ext_spans.clone(),
                                     },
                                     use_count,
                                     false,
@@ -6763,6 +6866,8 @@ impl SmartCantoneseComposer {
                                                 delete_qstring: None,
                                                 is_punctuation: false,
                                                 score: prob.max(-5.05),
+                                                slot_bases: vec![e.base.clone()],
+                                                slot_raw_spans: vec![(raw_start, raw_end)],
                                             };
                                             if has_non_jp_edge && e.is_jyutping_last {
                                                 colliding_jp_user_items.push(choice);
@@ -6793,6 +6898,11 @@ impl SmartCantoneseComposer {
                                 } else {
                                     (-5.05 - (idx as f32) * 0.004).max(-8.45)
                                 };
+                                let single_base = qstr
+                                    .strip_prefix(CANTONESE_KEY_PREFIX)
+                                    .filter(|b| !b.starts_with("@ny:"))
+                                    .unwrap_or("")
+                                    .to_string();
                                 let choice = CantoneseCandidateChoice {
                                     text: ch.clone(),
                                     entry_idx: eidx,
@@ -6804,6 +6914,8 @@ impl SmartCantoneseComposer {
                                     delete_qstring: None,
                                     is_punctuation: false,
                                     score,
+                                    slot_bases: vec![single_base],
+                                    slot_raw_spans: vec![(raw_start, raw_end)],
                                 };
                                 if self.use_dynamic_frequency && !(has_non_jp_edge && is_jp_last) {
                                     let (uc, ls) =
@@ -6952,6 +7064,8 @@ impl SmartCantoneseComposer {
                 if span == 1 { 256 } else { 32 },
             );
             let is_exact = fuzzy_sum == 0.0;
+            let path_bases: Vec<String> = path.iter().map(|e| e.base.clone()).collect();
+            let path_spans: Vec<(usize, usize)> = path.iter().map(|e| (e.start, e.end)).collect();
             for (text, log_prob, _, src_q) in hits {
                 let eff_log_prob = if has_colliding_jp_last {
                     log_prob.min(-2.50)
@@ -6983,6 +7097,8 @@ impl SmartCantoneseComposer {
                         delete_qstring: src_q,
                         is_punctuation: false,
                         score: eff_log_prob + fuzzy_sum + boost,
+                        slot_bases: path_bases.clone(),
+                        slot_raw_spans: path_spans.clone(),
                     },
                     use_count,
                     is_exact,
@@ -7055,6 +7171,9 @@ impl SmartCantoneseComposer {
             raw_start: choice.raw_start,
             raw_end: choice.raw_end,
             text: choice.text.clone(),
+            qstring: choice.qstring.clone(),
+            slot_bases: choice.slot_bases.clone(),
+            slot_raw_spans: choice.slot_raw_spans.clone(),
         });
 
         if self.use_dynamic_frequency
@@ -7268,6 +7387,10 @@ impl SmartCantoneseComposer {
                             p.entry_idx += 1;
                             p.raw_start -= rs;
                             p.raw_end -= rs;
+                            for (s, e) in &mut p.slot_raw_spans {
+                                *s = s.saturating_sub(rs);
+                                *e = e.saturating_sub(rs);
+                            }
                             true
                         } else {
                             false
@@ -7344,6 +7467,10 @@ impl SmartCantoneseComposer {
             if bp <= p.raw_start {
                 p.raw_start += delta;
                 p.raw_end += delta;
+                for (s, e) in &mut p.slot_raw_spans {
+                    *s += delta;
+                    *e += delta;
+                }
                 true
             } else if bp >= p.raw_end {
                 true
@@ -7373,6 +7500,10 @@ impl SmartCantoneseComposer {
             if e <= p.raw_start {
                 p.raw_start -= len;
                 p.raw_end -= len;
+                for (ps, pe) in &mut p.slot_raw_spans {
+                    *ps = ps.saturating_sub(len);
+                    *pe = pe.saturating_sub(len);
+                }
                 true
             } else if s >= p.raw_end {
                 true
@@ -9049,5 +9180,149 @@ mod tests {
             .insert(("@C:hoeng-gong".to_string(), "香港".to_string()));
         let (_, hg_after_excl) = type_str(&mut comp, "hg", &cache);
         assert!(!hg_after_excl.iter().any(|c| c.text == "香港"));
+    }
+
+    #[test]
+    fn test_cantonese_anchor_pin_metadata_and_forced_break_bounds() {
+        let mut unigrams: BTreeMap<String, Vec<(String, f32, f32)>> = BTreeMap::new();
+        unigrams.insert("@C:m".to_string(), vec![("唔".to_string(), -2.28, -0.30)]);
+        unigrams.insert(
+            "@CI:Gdw".to_string(),
+            vec![("廣東話\tgwong-dung-waa".to_string(), -1.0, -0.1)],
+        );
+        unigrams.insert(
+            "@CI:mgs".to_string(),
+            vec![
+                ("唔該晒\tm-goi-saai".to_string(), -1.0, -0.1),
+                ("唔敢想\tm-gam-soeng".to_string(), -1.8, -0.1),
+            ],
+        );
+        unigrams.insert(
+            "@CI:hg".to_string(),
+            vec![
+                ("香港\thoeng-gong".to_string(), -1.0, -0.1),
+                ("行街\thaang-gaai".to_string(), -1.9, -0.1),
+            ],
+        );
+
+        let bytes = build_klm_bytes(&KlmBuildInput {
+            version: "test-ci-pin-break-2026".to_string(),
+            unigrams,
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc: BTreeMap::new(),
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: Vec::new(),
+            canned_messages_xml: String::new(),
+        })
+        .unwrap();
+        let store = LexiconStore::from_owned_bytes(bytes).unwrap();
+        let mut cache = UserLearningCache::default();
+
+        // 1. Pinning digraph-onset `@CI:Gdw` (`gwdw` -> `廣東話`) retains exact canonical bases,
+        //    `@C:gwong-dung-waa` qstring, and `[(0,2),(2,3),(3,4)]` spans across redecode so
+        //    mid-buffer deletion of `東` deletes `d` (leaving `gww`, NOT `gdw` -> `廣東話`).
+        let mut comp = SmartCantoneseComposer::new(CantoneseScheme::NewYale, false, 20, false);
+        comp.set_phonological_abbreviations(true);
+        for ch in "gwdw".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        assert_eq!(comp.full_text(), "廣東話");
+        let cands = comp.collect_candidates(&store, &cache);
+        let gdw_choice = cands
+            .iter()
+            .find(|c| c.text == "廣東話")
+            .expect("廣東話 candidate must appear on gwdw")
+            .clone();
+        assert_eq!(gdw_choice.slot_raw_spans, vec![(0, 2), (2, 3), (3, 4)]);
+        assert_eq!(gdw_choice.slot_bases, vec!["gwong", "dung", "waa"]);
+        comp.apply_candidate_choice(&gdw_choice, false, &store, &mut cache);
+        assert_eq!(comp.segments().len(), 1);
+        assert_eq!(comp.segments()[0].qstring, "@C:gwong-dung-waa");
+        assert_eq!(comp.segments()[0].slot_bases, vec!["gwong", "dung", "waa"]);
+        assert_eq!(comp.segments()[0].slot_raw_spans, vec![(0, 2), (2, 3), (3, 4)]);
+
+        // Move left once (`cursor = 2`, right after `東`) and press Backspace: removes `d` (`2..3`).
+        assert!(comp.move_left(false));
+        assert_eq!(comp.cursor_slot(), 2);
+        assert!(comp.backspace(&store, &cache));
+        assert_eq!(comp.raw_ascii_text(), "gww");
+        assert_ne!(comp.full_text(), "廣東話");
+
+        // 2. Post-pin bigram learning: pinning `香港` on `hg` right after pinned `廣東話` on `gwdwhg`
+        //    records `("廣東話", "@C:hoeng-gong", "香港")` because the pinned segment kept `@C:gwong-dung-waa`.
+        comp.clear();
+        for ch in "gwdw".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        let gdw_pin = comp
+            .collect_candidates(&store, &cache)
+            .into_iter()
+            .find(|c| c.text == "廣東話")
+            .unwrap();
+        comp.apply_candidate_choice(&gdw_pin, false, &store, &mut cache);
+        for ch in "hg".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        assert_eq!(comp.full_text(), "廣東話香港");
+        let hg_choice = comp
+            .collect_candidates(&store, &cache)
+            .into_iter()
+            .find(|c| c.text == "香港" && c.raw_start == 4 && c.raw_end == 6)
+            .expect("香港 anchor candidate must appear on trailing hg after pinned 廣東話");
+        comp.apply_candidate_choice(&hg_choice, false, &store, &mut cache);
+        assert!(
+            cache.bigrams.contains_key(&(
+                "廣東話".to_string(),
+                "@C:hoeng-gong".to_string(),
+                "香港".to_string()
+            )),
+            "pinned @CI: segment must preserve @C: qstring for downstream bigram learning"
+        );
+
+        // 3. Forced `Tab` break between `mgs` and `hg` in `mgshg` must bound `@CI:` candidate
+        //    queries on both sides in forward and end-of-block modes.
+        comp.clear();
+        for ch in "mgshg".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        comp.forced_breaks.insert((0, 3));
+        comp.redecode(&store, &cache);
+        assert_eq!(comp.full_text(), "唔該晒香港");
+
+        // Forward mode (cursor at end -> progressive anchor at 0, and explicit cursor = 0): offers `唔敢想`.
+        let fwd_end_cands = comp.collect_candidates(&store, &cache);
+        assert!(
+            fwd_end_cands.iter().any(|c| c.text == "唔敢想"),
+            "forward progressive mode must offer `唔敢想` for left forced-break clause `mgs`"
+        );
+        comp.move_home();
+        let fwd_home_cands = comp.collect_candidates(&store, &cache);
+        assert!(
+            fwd_home_cands.iter().any(|c| c.text == "唔敢想"),
+            "forward cursor=0 mode must offer `唔敢想` for left forced-break clause `mgs`"
+        );
+
+        // Forward mode at slot 3 (`hg` clause): offers `行街`.
+        comp.move_right(false);
+        comp.move_right(false);
+        comp.move_right(false);
+        assert_eq!(comp.cursor_slot(), 3);
+        let fwd_right_cands = comp.collect_candidates(&store, &cache);
+        assert!(
+            fwd_right_cands.iter().any(|c| c.text == "行街"),
+            "forward cursor=3 mode must offer `行街` for right forced-break clause `hg`"
+        );
+
+        // End-of-block mode (`cursor_at_end_of_target_block = true`, cursor at end): offers `行街`.
+        comp.set_config(CantoneseScheme::NewYale, false, 20, true);
+        comp.move_end();
+        let end_block_cands = comp.collect_candidates(&store, &cache);
+        assert!(
+            end_block_cands.iter().any(|c| c.text == "行街"),
+            "end-of-block mode must offer `行街` for right forced-break clause `hg`"
+        );
     }
 }

@@ -215,19 +215,68 @@ void RunSection36CantoneseInitialAbbrevTests(const std::wstring& dataDir, const 
         Expect(rGlw.composingText == L"\u4E5D\u9F8D\u7063" && !rGlw.candidates.empty() && rGlw.candidates[0] == L"\u4E5D\u9F8D\u7063",
                "Section 36d: Custom user phrase 九龍灣 surfaces automatically at #1 on `glw`");
     }
-    {
-        int pCount = KeyKeyPhrase_GetCount(ciDb.c_str());
-        bool sawRetiredCa = false;
-        for (int i = 0; i < pCount; ++i) {
-            wchar_t pBuf[64] = {}, rBuf[64] = {};
-            if (KeyKeyPhrase_GetRow(ciDb.c_str(), i, pBuf, 64, rBuf, 64) == 1) {
-                std::wstring rs(rBuf);
-                if (rs.find(L"@CA:") != std::wstring::npos || rs.find(L"\u7CB5\u7C21:") != std::wstring::npos) {
-                    sawRetiredCa = true;
-                }
-            }
+    auto countRetiredOrNonCanonicalRows = [](const std::wstring& dbPath) -> int {
+        sqlite3* db = nullptr;
+        if (sqlite3_open_v2(KeyKeyEngineRuntime::WideToUtf8(dbPath).c_str(), &db,
+                            SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK || !db) {
+            if (db) sqlite3_close(db);
+            return -1;
         }
-        Expect(!sawRetiredCa, "Section 36d: Zero retired @CA: / 粵簡: rows exist in SmartMandarinUserData.db");
+        const char* tables[] = {
+            "user_unigrams",
+            "user_bigram_cache",
+            "user_candidate_override_cache",
+            "user_phrase_exclusions",
+            "user_candidate_freq",
+        };
+        int total = 0;
+        for (const char* tbl : tables) {
+            std::string sql = std::string("SELECT COUNT(*) FROM ") + tbl +
+                " WHERE qstring LIKE '@CA:%' OR qstring LIKE '@CI:%' OR qstring LIKE '%\xE7\xB2\xB5\xE7\xB0\xA1:%'";
+            sqlite3_stmt* stmt = nullptr;
+            if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+                if (stmt) sqlite3_finalize(stmt);
+                sqlite3_close(db);
+                return -1;
+            }
+            if (sqlite3_step(stmt) == SQLITE_ROW) {
+                total += sqlite3_column_int(stmt, 0);
+            } else {
+                sqlite3_finalize(stmt);
+                sqlite3_close(db);
+                return -1;
+            }
+            sqlite3_finalize(stmt);
+        }
+        sqlite3_close(db);
+        return total;
+    };
+
+    {
+        // Prove falsifiability: seed one physical `@CA:` row directly in SQLite (which
+        // `KeyKeyPhrase_GetCount`/`GetRow` intentionally hides) and confirm the raw query catches it.
+        sqlite3* rwDb = nullptr;
+        Expect(sqlite3_open_v2(KeyKeyEngineRuntime::WideToUtf8(ciDb).c_str(), &rwDb,
+                               SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK && rwDb != nullptr,
+               "Section 36d: Open SmartMandarinUserData.db directly via winsqlite3");
+        if (rwDb) {
+            Expect(ExecSqlite(rwDb,
+                              "INSERT INTO user_unigrams (qstring, current, probability, backoff) "
+                              "VALUES ('@CA:retired_probe', '\xE6\xB8\xAC\xE8\xA9\xA6', -1.0, 0.0)"),
+                   "Section 36d: Seed temporary physical @CA: probe row");
+            sqlite3_close(rwDb);
+            rwDb = nullptr;
+        }
+        Expect(countRetiredOrNonCanonicalRows(ciDb) == 1,
+               "Section 36d: Raw SQLite detector catches seeded physical @CA: row hidden from PhraseBridge");
+        if (sqlite3_open_v2(KeyKeyEngineRuntime::WideToUtf8(ciDb).c_str(), &rwDb,
+                            SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK && rwDb != nullptr) {
+            Expect(ExecSqlite(rwDb, "DELETE FROM user_unigrams WHERE qstring = '@CA:retired_probe'"),
+                   "Section 36d: Remove temporary @CA: probe row");
+            sqlite3_close(rwDb);
+        }
+        Expect(countRetiredOrNonCanonicalRows(ciDb) == 0,
+               "Section 36d: Zero physical @CA: / @CI: / 粵簡: rows exist across all 5 user DB tables");
     }
 
     // 36e. Inline `Delete` exclusion on focused `@CI:` candidate binds to canonical `粵:m,goi,saai`
@@ -248,9 +297,77 @@ void RunSection36CantoneseInitialAbbrevTests(const std::wstring& dataDir, const 
                std::wstring(exP) == L"\u5514\u8A72\u6652" &&
                std::wstring(exR) == L"\u7CB5:m,goi,saai",
                "Section 36e: Exclusion stored under canonical 粵:m,goi,saai (not @CI: or @CA:)");
+        Expect(countRetiredOrNonCanonicalRows(ciDb) == 0,
+               "Section 36e: Exclusion & frequency writes leave zero physical @CA: / @CI: rows across all 5 user DB tables");
         Expect(KeyKeyPhrase_RemoveExclusion(ciDb.c_str(), exP, exR) == 1,
                "Section 36e: Removing canonical exclusion restores 唔該晒");
         s36->activate();
+    }
+
+    // 36g. Pinned digraph `@CI:` metadata (`gwdw'hg`) & `Tab` forced-break anchor bounds (`mgshg`)
+    {
+        setSchemeAndAbbrev("NewYale", true, false);
+        KeyKeyStepResult rPinPre = typeSeq("gwdw'hg");
+        Expect(rPinPre.composingText == L"\u5EE3\u6771\u8A71\u884C\u8857" ||
+               rPinPre.composingText == L"\u5EE3\u6771\u8A71\u9999\u6E2F",
+               "Section 36g: `gwdw'hg` decodes 廣東話 + hg phrase before pinning");
+        size_t gdwIdx = std::wstring::npos;
+        for (size_t i = 0; i < rPinPre.candidates.size(); ++i) {
+            if (rPinPre.candidates[i] == L"\u5EE3\u6771\u8A71") { gdwIdx = i; break; }
+        }
+        Expect(gdwIdx != std::wstring::npos && gdwIdx < 10,
+               "Section 36g: `gwdw'hg` lists 廣東話 on Page 1 for progressive pinning");
+        if (gdwIdx != std::wstring::npos && gdwIdx < 10) {
+            uint32_t dKey = static_cast<uint32_t>(gdwIdx == 9 ? '0' : ('1' + gdwIdx));
+            KeyKeyStepResult cur = s36->handleOVKey(dKey, 0);
+            Expect(cur.committedText.empty() && cur.composingText.rfind(L"\u5EE3\u6771\u8A71", 0) == 0,
+                   "Section 36g: Pinning 廣東話 keeps trailing `hg` unpinned in composition");
+            // Move cursor to slot 2 (right after `東` in `廣東話...`) and delete the middle slot (`d`).
+            for (int guard = 0; guard < 10 && cur.cursorIndex > 2; ++guard) {
+                cur = s36->handleOVKey(OVKeyCode::Left, 0);
+            }
+            Expect(cur.cursorIndex == 2, "Section 36g: Cursor positioned at slot 2 after 東");
+            KeyKeyStepResult afterBs = s36->handleOVKey(OVKeyCode::Backspace, 0);
+            Expect(afterBs.handled &&
+                   afterBs.composingText.rfind(L"\u5EE3\u6771\u8A71", 0) != 0,
+                   "Section 36g: Deleting pinned middle slot of `gwdw` removes `d` instead of `w` (no longer 廣東話)");
+        }
+        s36->clearComposition();
+
+        // Forced `Tab` break at byte 3 inside `jhyhg` (`jhy | hg`, no 5-char collision or digraph):
+        // both clauses surface `@CI:` candidates (including secondary alternatives).
+        KeyKeyStepResult rRaw = typeSeq("jhyhg");
+        Expect(rRaw.cursorIndex == 5, "Section 36g: Unbroken `jhyhg` has 5 raw single-byte slots");
+        for (int guard = 0; guard < 10 && rRaw.cursorIndex > 3; ++guard) {
+            rRaw = s36->handleOVKey(OVKeyCode::Left, 0);
+        }
+        Expect(rRaw.cursorIndex == 3, "Section 36g: Cursor positioned at byte/slot 3 of `jhyhg`");
+        KeyKeyStepResult rBreak = s36->handleOVKey(OVKeyCode::Tab, 0);
+        Expect(rBreak.handled &&
+               (rBreak.composingText == L"\u5F35\u5B78\u53CB\u884C\u8857" ||
+                rBreak.composingText == L"\u5F35\u5B78\u53CB\u9999\u6E2F"),
+               "Section 36g: `Tab` break at slot 3 of `jhyhg` decodes 張學友 + hg phrase");
+        // Cursor is at slot 3 (`hg` clause): must offer both 行街 and 香港 from `@CI:hg`.
+        bool sawHangGaai = false;
+        bool sawHeungGong = false;
+        for (const auto& c : rBreak.allCandidates) {
+            if (c == L"\u884C\u8857") { sawHangGaai = true; }
+            if (c == L"\u9999\u6E2F") { sawHeungGong = true; }
+        }
+        Expect(sawHangGaai && sawHeungGong,
+               "Section 36g: `Tab`-split `jhyhg` at cursor 3 offers 行街 and 香港 for right clause `hg`");
+        for (int guard = 0; guard < 10 && rBreak.cursorIndex > 0; ++guard) {
+            rBreak = s36->handleOVKey(OVKeyCode::Left, 0);
+        }
+        bool sawZhjPrimary = false;
+        bool sawZhjSecondary = false;
+        for (const auto& c : rBreak.allCandidates) {
+            if (c == L"\u5F35\u5B78\u53CB") { sawZhjPrimary = true; }
+            if (c == L"\u505A\u8D77\u5622") { sawZhjSecondary = true; }
+        }
+        Expect(sawZhjPrimary && sawZhjSecondary,
+               "Section 36g: `Tab`-split `jhyhg` at cursor 0 offers 張學友 and 做起嘢 for left clause `jhy`");
+        s36->clearComposition();
     }
 
     // 36f. `EnablePhonologicalAbbreviations=false` cleanly disables `mgs`, `gdw`, `jhy`
