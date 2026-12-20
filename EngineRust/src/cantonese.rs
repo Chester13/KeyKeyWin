@@ -2317,7 +2317,7 @@ impl SmartCantoneseComposer {
         Self {
             scheme,
             fuzzy_lazy_sounds,
-            enable_phonological_abbreviations: true,
+            enable_phonological_abbreviations: false,
             max_buffer_len: max_buffer_len.clamp(4, 40),
             cursor_at_end_of_target_block,
             use_dynamic_frequency: true,
@@ -7747,30 +7747,8 @@ mod tests {
         }
         assert_eq!(comp.full_text(), "日");
 
-        // Scheme-native `@CI:` phonological initial abbreviations default ON (`mgs`/`gdw`/`gwdw`/`jhy`)
-        // and turn off cleanly via `set_phonological_abbreviations(false)`.
-        for (seq, expected) in [
-            ("mgs", "唔該晒"),
-            ("gdw", "廣東話"),
-            ("gwdw", "廣東話"),
-            ("jhy", "張學友"),
-        ] {
-            comp.clear();
-            for ch in seq.chars() {
-                comp.insert_key_char(ch, &store, &cache);
-            }
-            assert_eq!(comp.full_text(), expected, "enabled @CI: abbrev {seq}");
-        }
-        // `mgs` surfaces secondary `@CI:mgs` phrase `唔敢想` right at #2 (ahead of dead-end `m` singles)
-        comp.clear();
-        for ch in "mgs".chars() {
-            comp.insert_key_char(ch, &store, &cache);
-        }
-        let mgs_cands = comp.collect_candidates(&store, &cache);
-        assert_eq!(mgs_cands.first().map(|c| c.text.as_str()), Some("唔該晒"));
-        assert_eq!(mgs_cands.get(1).map(|c| c.text.as_str()), Some("唔敢想"));
-
-        comp.set_phonological_abbreviations(false);
+        // Experimental scheme-native `@CI:` initial abbreviations default OFF (`mgs`/`gdw`/`jhy`/`zhj`
+        // stay inactive out of the box) and activate cleanly when opted in via `set_phonological_abbreviations(true)`.
         for (seq, disabled) in [
             ("mgs", "唔該晒"),
             ("gdw", "廣東話"),
@@ -7781,9 +7759,31 @@ mod tests {
             for ch in seq.chars() {
                 comp.insert_key_char(ch, &store, &cache);
             }
-            assert_ne!(comp.full_text(), disabled, "disabled @CI: abbrev {seq}");
+            assert_ne!(comp.full_text(), disabled, "default-OFF @CI: abbrev {seq}");
         }
+
         comp.set_phonological_abbreviations(true);
+        for (seq, expected) in [
+            ("mgs", "唔該晒"),
+            ("gdw", "廣東話"),
+            ("gwdw", "廣東話"),
+            ("jhy", "張學友"),
+        ] {
+            comp.clear();
+            for ch in seq.chars() {
+                comp.insert_key_char(ch, &store, &cache);
+            }
+            assert_eq!(comp.full_text(), expected, "opt-in @CI: abbrev {seq}");
+        }
+        // `mgs` surfaces secondary `@CI:mgs` phrase `唔敢想` right at #2 (ahead of dead-end `m` singles)
+        comp.clear();
+        for ch in "mgs".chars() {
+            comp.insert_key_char(ch, &store, &cache);
+        }
+        let mgs_cands = comp.collect_candidates(&store, &cache);
+        assert_eq!(mgs_cands.first().map(|c| c.text.as_str()), Some("唔該晒"));
+        assert_eq!(mgs_cands.get(1).map(|c| c.text.as_str()), Some("唔敢想"));
+        comp.set_phonological_abbreviations(false);
 
         // HK lazy sound fuzzy (`lei` -> `你`)
         comp.clear();
@@ -8347,9 +8347,14 @@ mod tests {
             );
         }
 
-        // 2g. Graph-disqualified `@CI:` never hijacks phonetic syllables (`noh`/`goh`/`gok`), while
-        //     scheme-native abbreviations (`mgs`/`gdw`/`zhj` in Jyutping, `jhy` in Yale) decode cleanly
-        //     when enabled and turn off completely when `set_phonological_abbreviations(false)`.
+        // 2g. Experimental `@CI:` defaults OFF, never hijacks phonetic syllables (`noh`/`goh`/`gok`)
+        //     even when opted in, and decodes `mgs`/`gdw`/`zhj` (Jyutping) + `jhy` (Yale) cleanly on opt-in.
+        for (input, disabled) in [("mgs", "唔該晒"), ("gdw", "廣東話"), ("zhj", "張學友")] {
+            let (full, cands) = type_str(&mut comp, input, &cache);
+            assert_ne!(full, disabled, "Default-OFF Jyutping `{input}` must not decode `{disabled}`");
+            assert_ne!(cands.first().map(|c| c.text.as_str()), Some(disabled));
+        }
+        comp.set_phonological_abbreviations(true);
         for (input, forbidden) in [
             ("noh", "南澳鄉"),
             ("goh", "吉安鄉"),
@@ -8368,25 +8373,17 @@ mod tests {
         }
         for (input, expected) in [("mgs", "唔該晒"), ("gdw", "廣東話"), ("zhj", "張學友")] {
             let (full, cands) = type_str(&mut comp, input, &cache);
-            assert_eq!(full, expected, "Jyutping @CI: `{input}` should decode `{expected}`");
+            assert_eq!(full, expected, "Jyutping opt-in @CI: `{input}` should decode `{expected}`");
             assert_eq!(cands.first().map(|c| c.text.as_str()), Some(expected));
         }
-        comp.set_phonological_abbreviations(false);
-        for (input, disabled) in [("mgs", "唔該晒"), ("gdw", "廣東話"), ("zhj", "張學友")] {
-            let (full, cands) = type_str(&mut comp, input, &cache);
-            assert_ne!(full, disabled, "Disabled Jyutping `{input}` must not decode `{disabled}`");
-            assert_ne!(cands.first().map(|c| c.text.as_str()), Some(disabled));
-        }
-        comp.set_phonological_abbreviations(true);
         comp.set_config(CantoneseScheme::Yale, true, 20, false);
         let (jhy_full, jhy_cands) = type_str(&mut comp, "jhy", &cache);
-        assert_eq!(jhy_full, "張學友", "Yale @CI: `jhy` should decode `張學友`");
+        assert_eq!(jhy_full, "張學友", "Yale opt-in @CI: `jhy` should decode `張學友`");
         assert_eq!(jhy_cands.first().map(|c| c.text.as_str()), Some("張學友"));
         comp.set_phonological_abbreviations(false);
         let (jhy_off, jhy_off_cands) = type_str(&mut comp, "jhy", &cache);
         assert_ne!(jhy_off, "張學友", "Disabled Yale `jhy` must not decode `張學友`");
         assert_ne!(jhy_off_cands.first().map(|c| c.text.as_str()), Some("張學友"));
-        comp.set_phonological_abbreviations(true);
 
         // 2h. Pinning first syllable in `keimo` updates `formatted_preedit()` to `"奇 mo"`.
         comp.set_config(CantoneseScheme::Yale, true, 20, false);
@@ -8536,13 +8533,15 @@ mod tests {
             );
         }
 
-        // Bullet 2: colloquial syllables never hijack via `@CI:`, while scheme-native `@CI:`
-        // decodes `mgs`/`gdw` + Yale `jhy` / Jyutping `zhj` cleanly and respects disable toggle.
+        // Bullet 2: experimental `@CI:` defaults OFF, never hijacks colloquial syllables even when
+        // opted in, and decodes `mgs`/`gdw` + Yale `jhy` / Jyutping `zhj` cleanly when opted in.
+        comp.set_phonological_abbreviations(true);
         for (inp, forbidden) in [("noh", "南澳鄉"), ("goh", "吉安鄉"), ("gok", "膠氨芹")] {
             let (full, cands) = type_str(&mut comp, inp, &empty);
             assert_ne!(full, forbidden, "Yale `{inp}` hijacked by @CI: `{forbidden}`");
             assert_ne!(cands.first().map(|c| c.text.as_str()), Some(forbidden));
         }
+        comp.set_phonological_abbreviations(false);
         for (scheme, seqs) in [
             (
                 CantoneseScheme::Yale,
@@ -8554,19 +8553,18 @@ mod tests {
             ),
         ] {
             comp.set_config(scheme, true, 15, false);
-            comp.set_phonological_abbreviations(true);
-            for (inp, expected) in seqs {
-                let (full, cands) = type_str(&mut comp, inp, &empty);
-                assert_eq!(full, expected, "{scheme:?} @CI: `{inp}` should decode `{expected}`");
-                assert_eq!(cands.first().map(|c| c.text.as_str()), Some(expected));
-            }
-            comp.set_phonological_abbreviations(false);
             for (inp, disabled) in seqs {
                 let (full, cands) = type_str(&mut comp, inp, &empty);
-                assert_ne!(full, disabled, "{scheme:?} disabled `{inp}` must not decode `{disabled}`");
+                assert_ne!(full, disabled, "{scheme:?} default-OFF `{inp}` must not decode `{disabled}`");
                 assert_ne!(cands.first().map(|c| c.text.as_str()), Some(disabled));
             }
             comp.set_phonological_abbreviations(true);
+            for (inp, expected) in seqs {
+                let (full, cands) = type_str(&mut comp, inp, &empty);
+                assert_eq!(full, expected, "{scheme:?} opt-in @CI: `{inp}` should decode `{expected}`");
+                assert_eq!(cands.first().map(|c| c.text.as_str()), Some(expected));
+            }
+            comp.set_phonological_abbreviations(false);
         }
 
         // Bullet 3: cross-habit Jyutping spellings work in Yale, and SidneyLau spellings work in Jyutping.
@@ -8971,6 +8969,8 @@ mod tests {
             (CantoneseScheme::Jyutping, "csb", "叉燒包"),
         ] {
             let mut comp = SmartCantoneseComposer::new(scheme, false, 20, false);
+            assert!(!comp.enable_phonological_abbreviations, "{scheme:?} must default experimental @CI: OFF");
+            comp.set_phonological_abbreviations(true);
             let (full, cands) = type_str(&mut comp, seq, &cache);
             assert_eq!(full, expected, "{scheme:?} `{seq}` should decode `{expected}`");
             assert_eq!(cands.first().map(|c| c.text.as_str()), Some(expected));
@@ -8979,6 +8979,8 @@ mod tests {
         // Hard Single-Syllable Disqualification: unseparated `fuk` stays `福` (never `返屋企`),
         // while explicit apostrophe `f'u'k` unlocks `返屋企`.
         let mut comp = SmartCantoneseComposer::new(CantoneseScheme::NewYale, false, 20, false);
+        assert!(!SmartCantoneseComposer::default().enable_phonological_abbreviations);
+        comp.set_phonological_abbreviations(true);
         let (fuk_full, fuk_cands) = type_str(&mut comp, "fuk", &cache);
         assert_eq!(fuk_full, "福");
         assert!(!fuk_cands.iter().any(|c| c.text == "返屋企"));

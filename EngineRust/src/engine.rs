@@ -174,7 +174,7 @@ impl Default for SmartCantoneseConfig {
         Self {
             scheme: CantoneseScheme::NewYale,
             fuzzy_lazy_sounds: false,
-            enable_phonological_abbreviations: true,
+            enable_phonological_abbreviations: false,
             selection_keys: "1234567890".chars().collect(),
             buffer_size: 15,
             show_candidate_list_with_space: false,
@@ -900,7 +900,7 @@ impl EngineRuntime {
             }
             cfg.fuzzy_lazy_sounds = root.get_bool("FuzzyLazySounds", false);
             cfg.enable_phonological_abbreviations =
-                root.get_bool("EnablePhonologicalAbbreviations", true);
+                root.get_bool("EnablePhonologicalAbbreviations", false);
             if let Some(sk) = root.get_str("CandidateSelectionKeys") {
                 let chars: Vec<char> = sk.chars().collect();
                 if chars.len() >= 4 {
@@ -7858,27 +7858,27 @@ aA 大小混合
         let yaht = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
         assert_eq!(yaht.committed_text, "日");
 
-        // Scheme-native `@CI:` phonological initial abbreviations default ON (`jhy -> 張學友`, `mgs -> 唔該晒`),
-        // ignore retired `EnableInitialAbbreviations=true`, and turn off via `EnablePhonologicalAbbreviations=false`.
-        for (seq, expected) in [("jhy", "張學友"), ("mgs", "唔該晒")] {
+        // Experimental `@CI:` initial abbreviations default OFF (even if legacy `EnableInitialAbbreviations=true`
+        // is present in plist) and activate cleanly when opted in via `EnablePhonologicalAbbreviations=true`.
+        for (seq, disabled) in [("jhy", "張學友"), ("mgs", "唔該晒")] {
             for b in seq.as_bytes() {
                 sess.handle_ov_key(&mut rt, *b as u32, 0, "");
             }
             let ab_default = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
-            assert_eq!(ab_default.committed_text, expected, "default @CI: `{seq}`");
+            assert_ne!(ab_default.committed_text, disabled, "default-OFF @CI: `{seq}`");
         }
 
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnablePhonologicalAbbreviations</key><string>false</string><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>FuzzyLazySounds</key><string>true</string><key>EnableInitialAbbreviations</key><string>true</string></dict></plist>\n",
         )
         .unwrap();
         rt.check_and_reload_config_if_needed(true, false);
         for b in b"jhy" {
             sess.handle_ov_key(&mut rt, *b as u32, 0, "");
         }
-        let ab_off = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
-        assert_ne!(ab_off.committed_text, "張學友");
+        let ab_legacy = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+        assert_ne!(ab_legacy.committed_text, "張學友");
 
         fs::write(
             user_dir.join("com.keykeywin.KeyKey.SmartCantonese.plist"),
@@ -7886,6 +7886,13 @@ aA 大小混合
         )
         .unwrap();
         rt.check_and_reload_config_if_needed(true, false);
+        for (seq, expected) in [("jhy", "張學友"), ("mgs", "唔該晒")] {
+            for b in seq.as_bytes() {
+                sess.handle_ov_key(&mut rt, *b as u32, 0, "");
+            }
+            let ab_on = sess.handle_ov_key(&mut rt, KEY_RETURN, 0, "");
+            assert_eq!(ab_on.committed_text, expected, "opt-in @CI: `{seq}`");
+        }
 
         // Selecting `#2 行街` on `hg` records canonical `@C:haang-gaai` dynamic frequency so `hg` promotes
         // `行街` to `#1`, and pressing `Delete` on focused index 0 excludes `@C:haang-gaai` so `hg` returns `香港`.

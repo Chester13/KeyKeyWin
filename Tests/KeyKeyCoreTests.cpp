@@ -116,7 +116,12 @@ void RunSection36CantoneseInitialAbbrevTests(const std::wstring& dataDir, const 
         return cnt;
     };
 
-    // 36a. Default NewYale + all 5 schemes & 2-letter digraphs
+    // 36a. Fresh default OFF + opt-in NewYale & all 5 schemes with 2-letter digraphs
+    Expect(typeSeq("mgs").composingText != L"\u5514\u8A72\u6652", "Section 36a: Fresh default keeps experimental `mgs` OFF");
+    Expect(typeSeq("gdw").composingText != L"\u5EE3\u6771\u8A71", "Section 36a: Fresh default keeps experimental `gdw` OFF");
+    Expect(typeSeq("jhy").composingText != L"\u5F35\u5B78\u53CB", "Section 36a: Fresh default keeps experimental `jhy` OFF");
+
+    setSchemeAndAbbrev("NewYale", true, false);
     auto expectTopOrPage1 = [&](const std::string& label, const std::string& keys, const std::wstring& want, bool requireTop1) {
         KeyKeyStepResult r = typeSeq(keys);
         if (requireTop1) {
@@ -127,11 +132,11 @@ void RunSection36CantoneseInitialAbbrevTests(const std::wstring& dataDir, const 
                    "Section 36a: " + label + " `" + keys + "` surfaces expected phrase on Page 1");
         }
     };
-    expectTopOrPage1("NewYale(default)", "mgs", L"\u5514\u8A72\u6652", true);
-    expectTopOrPage1("NewYale(default)", "jhy", L"\u5F35\u5B78\u53CB", true);
-    expectTopOrPage1("NewYale(default)", "gdw", L"\u5EE3\u6771\u8A71", true);
-    expectTopOrPage1("NewYale(default)", "gwdw", L"\u5EE3\u6771\u8A71", true);
-    expectTopOrPage1("NewYale(default)", "chsb", L"\u53C9\u71D2\u5305", false);
+    expectTopOrPage1("NewYale(opt-in)", "mgs", L"\u5514\u8A72\u6652", true);
+    expectTopOrPage1("NewYale(opt-in)", "jhy", L"\u5F35\u5B78\u53CB", true);
+    expectTopOrPage1("NewYale(opt-in)", "gdw", L"\u5EE3\u6771\u8A71", true);
+    expectTopOrPage1("NewYale(opt-in)", "gwdw", L"\u5EE3\u6771\u8A71", true);
+    expectTopOrPage1("NewYale(opt-in)", "chsb", L"\u53C9\u71D2\u5305", false);
 
     setSchemeAndAbbrev("Yale", true, false);
     expectTopOrPage1("Yale", "jhy", L"\u5F35\u5B78\u53CB", true);
@@ -1937,17 +1942,17 @@ int main(int argc, char* argv[]) {
         }
         Expect(typeAndCommit("leuhnggo") == L"\u5169\u500B",
                "Section 23a: Yale low-register leuhnggo -> 兩個");
-        // Fresh default NewYale includes spoken Layer A mergers (lei -> 你) AND scheme-native `@CI:` abbreviations
+        // Fresh default NewYale includes spoken Layer A mergers (lei -> 你) while experimental `@CI:` abbreviations default OFF
         Expect(typeAndCommit("lei") == L"\u4F60",
                "Section 23a: Fresh default NewYale maps spoken lei -> 你 out of the box");
-        Expect(typeAndCommit("mgs") == L"\u5514\u8A72\u6652",
-               "Section 23a: Default NewYale @CI: abbreviation mgs -> 唔該晒");
-        Expect(typeAndCommit("gdw") == L"\u5EE3\u6771\u8A71",
-               "Section 23a: Default NewYale @CI: abbreviation gdw -> 廣東話");
-        Expect(typeAndCommit("gwdw") == L"\u5EE3\u6771\u8A71",
-               "Section 23a: Default NewYale @CI: digraph abbreviation gwdw -> 廣東話");
-        Expect(typeAndCommit("jhy") == L"\u5F35\u5B78\u53CB",
-               "Section 23a: Default NewYale @CI: abbreviation jhy -> 張學友");
+        Expect(typeAndCommit("mgs") != L"\u5514\u8A72\u6652",
+               "Section 23a: Experimental @CI: abbreviation mgs defaults OFF");
+        Expect(typeAndCommit("gdw") != L"\u5EE3\u6771\u8A71",
+               "Section 23a: Experimental @CI: abbreviation gdw defaults OFF");
+        Expect(typeAndCommit("gwdw") != L"\u5EE3\u6771\u8A71",
+               "Section 23a: Experimental @CI: digraph abbreviation gwdw defaults OFF");
+        Expect(typeAndCommit("jhy") != L"\u5F35\u5B78\u53CB",
+               "Section 23a: Experimental @CI: abbreviation jhy defaults OFF");
         // Strict Yale with default FuzzyLazySounds=false keeps lei distinct from 你
         {
             std::ofstream strictYaleFs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
@@ -1959,13 +1964,12 @@ int main(int argc, char* argv[]) {
         cRt.checkAndReloadConfigIfNeeded(true);
         Expect(typeAndCommit("lei") != L"\u4F60",
                "Section 23a: Strict Yale with default FuzzyLazySounds=false does not map lei -> 你");
-        // Opt-in FuzzyLazySounds=true + EnablePhonologicalAbbreviations=false (legacy EnableInitialAbbreviations=true ignored)
+        // Opt-in FuzzyLazySounds=true with retired legacy EnableInitialAbbreviations=true (still keeps @CI: OFF)
         {
             std::ofstream optfs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
             optfs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                   << "<plist version=\"1.0\"><dict>\n"
                   << "  <key>FuzzyLazySounds</key><string>true</string>\n"
-                  << "  <key>EnablePhonologicalAbbreviations</key><string>false</string>\n"
                   << "  <key>EnableInitialAbbreviations</key><string>true</string>\n"
                   << "</dict></plist>\n";
         }
@@ -1973,12 +1977,12 @@ int main(int argc, char* argv[]) {
         Expect(typeAndCommit("lei") == L"\u4F60",
                "Section 23a: Opt-in HK lazy-sound fuzzy merger lei -> 你");
         Expect(typeAndCommit("mgs") != L"\u5514\u8A72\u6652",
-               "Section 23a: EnablePhonologicalAbbreviations=false disables mgs (legacy EnableInitialAbbreviations=true ignored)");
+               "Section 23a: Legacy EnableInitialAbbreviations=true is ignored for mgs");
         Expect(typeAndCommit("gdw") != L"\u5EE3\u6771\u8A71",
-               "Section 23a: EnablePhonologicalAbbreviations=false disables gdw");
+               "Section 23a: Legacy EnableInitialAbbreviations=true is ignored for gdw");
         Expect(typeAndCommit("jhy") != L"\u5F35\u5B78\u53CB",
-               "Section 23a: EnablePhonologicalAbbreviations=false disables jhy");
-        // Re-enable default EnablePhonologicalAbbreviations=true for remaining Section 23a checks
+               "Section 23a: Legacy EnableInitialAbbreviations=true is ignored for jhy");
+        // Explicit opt-in EnablePhonologicalAbbreviations=true activates experimental `@CI:` abbreviations
         {
             std::ofstream optOnFs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
             optOnFs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -1986,6 +1990,24 @@ int main(int argc, char* argv[]) {
                     << "  <key>FuzzyLazySounds</key><string>true</string>\n"
                     << "  <key>EnablePhonologicalAbbreviations</key><string>true</string>\n"
                     << "</dict></plist>\n";
+        }
+        cRt.checkAndReloadConfigIfNeeded(true);
+        Expect(typeAndCommit("mgs") == L"\u5514\u8A72\u6652",
+               "Section 23a: Opt-in experimental @CI: mgs -> 唔該晒");
+        Expect(typeAndCommit("gdw") == L"\u5EE3\u6771\u8A71",
+               "Section 23a: Opt-in experimental @CI: gdw -> 廣東話");
+        Expect(typeAndCommit("gwdw") == L"\u5EE3\u6771\u8A71",
+               "Section 23a: Opt-in experimental @CI: gwdw -> 廣東話");
+        Expect(typeAndCommit("jhy") == L"\u5F35\u5B78\u53CB",
+               "Section 23a: Opt-in experimental @CI: jhy -> 張學友");
+        // Reset back to default EnablePhonologicalAbbreviations=false for remaining Section 23a checks
+        {
+            std::ofstream optResetFs(cantoUser / "com.keykeywin.KeyKey.SmartCantonese.plist", std::ios::binary);
+            optResetFs << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                       << "<plist version=\"1.0\"><dict>\n"
+                       << "  <key>FuzzyLazySounds</key><string>true</string>\n"
+                       << "  <key>EnablePhonologicalAbbreviations</key><string>false</string>\n"
+                       << "</dict></plist>\n";
         }
         cRt.checkAndReloadConfigIfNeeded(true);
         Expect(typeAndCommit("daaplip") == L"\u642D\U000282E2",
@@ -2073,7 +2095,7 @@ int main(int argc, char* argv[]) {
         };
         writeCantoScheme("Jyutping", true);
         Expect(typeAndCommit("hoeng1gong2") == L"\u9999\u6E2F", "Section 23b: Jyutping hoeng1gong2 -> 香港 (opt-in numeric tones)");
-        Expect(typeAndCommit("zhj") == L"\u5F35\u5B78\u53CB", "Section 23b: Jyutping @CI: abbreviation zhj -> 張學友");
+        Expect(typeAndCommit("zhj") != L"\u5F35\u5B78\u53CB", "Section 23b: Default-OFF Jyutping does not decode experimental zhj");
         Expect(typeAndCommit("aa3baa4") == L"\u963F\u7238",
                "Section 23b: Jyutping pinjam phrase aa3baa4 -> 阿爸 (@CP: phrase tone)");
 
@@ -4260,8 +4282,8 @@ int main(int argc, char* argv[]) {
                        "Section 32: Jyutping trailing-prefix `" + hk + "` surfaces 香港");
             }
             KeyKeyStepResult rMgs = typeKeys("mgs");
-            Expect(rMgs.composingText == L"\u5514\u8A72\u6652",
-                   "Section 32: Jyutping scheme-native `@CI:` abbreviation `mgs` decodes to 唔該晒");
+            Expect(rMgs.composingText != L"\u5514\u8A72\u6652",
+                   "Section 32: Default-OFF Jyutping does not decode experimental `mgs`");
             KeyKeyStepResult rNoh = typeKeys("noh");
             Expect(rNoh.composingText != L"\u5357\u6FB3\u9109" &&
                    (rNoh.candidates.empty() || rNoh.candidates[0] != L"\u5357\u6FB3\u9109"),
@@ -4279,8 +4301,8 @@ int main(int argc, char* argv[]) {
             Expect(rYaleCoNg.composingText == L"\u932F\u8AA4" || hasInTop(rYaleCoNg.candidates, L"\u932F\u8AA4", 5),
                    "Section 32: Yale explicit `co'ng` surfaces 錯誤");
             KeyKeyStepResult rYaleJhy = typeKeys("jhy");
-            Expect(rYaleJhy.composingText == L"\u5F35\u5B78\u53CB",
-                   "Section 32: Yale `@CI:` abbreviation `jhy` decodes to 張學友");
+            Expect(rYaleJhy.composingText != L"\u5F35\u5B78\u53CB",
+                   "Section 32: Default-OFF Yale does not decode experimental `jhy`");
             for (const std::string& hk : {"hoengg", "heungg"}) {
                 KeyKeyStepResult rHk = typeKeys(hk);
                 Expect(rHk.composingText == L"\u9999\u6E2F" || hasInTop(rHk.candidates, L"\u9999\u6E2F", 10),
