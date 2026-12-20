@@ -585,6 +585,8 @@ int main(int argc, char* argv[]) {
         Expect(rtReload.isInitialized(), "Hot-reload runtime initialized");
         Expect(rtReload.setPrimaryInputMethod("Generic-cj-cin"), "Select Generic-cj-cin for hot-reload check");
         Expect(!rtReload.appearanceSettings().horizontalCandidatePanel, "Initial loader candidate panel style is vertical");
+        Expect(rtReload.appearanceSettings().notifyWindowPosition == "TopRight",
+               "Missing NotifyWindowPosition keeps the classic TopRight mode-switch toast placement");
 
         auto s = rtReload.createSession();
         s->activate();
@@ -600,6 +602,7 @@ int main(int argc, char* argv[]) {
                 << "<plist version=\"1.0\">\n<dict>\n"
                 << "  <key>PrimaryInputMethod</key><string>Generic-cj-cin</string>\n"
                 << "  <key>OneDimensionalCandidatePanelStyle</key><string>horizontal</string>\n"
+                << "  <key>NotifyWindowPosition</key><string>BottomRight</string>\n"
                 << "</dict>\n</plist>\n";
         }
         std::filesystem::path cjPlist = reloadUserDir / "com.keykeywin.KeyKey.Generic-cj-cin.plist";
@@ -617,6 +620,8 @@ int main(int argc, char* argv[]) {
         rtReload.checkAndReloadConfigIfNeeded(false);
         Expect(rtReload.appearanceSettings().horizontalCandidatePanel,
                "Same-second loader plist hot-reload updates OneDimensionalCandidatePanelStyle=horizontal");
+        Expect(rtReload.appearanceSettings().notifyWindowPosition == "BottomRight",
+               "Loader plist hot-reload carries NotifyWindowPosition=BottomRight through the Rust appearance FFI");
         KeyKeyStepResult rAfter = s->handleOVKey('a', 0);
         Expect(rAfter.candidateVisible && !rAfter.candidates.empty(),
                "Same-second module plist hot-reload applies ComposeWhileTyping=true and auto-opens candidate panel");

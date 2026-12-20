@@ -310,7 +310,8 @@ bool UiHostClient::sendShowNotify(bool isToolTip,
                                   const std::wstring& message,
                                   const RECT& anchorRect,
                                   bool nearCaret,
-                                  const std::string& themeMode) {
+                                  const std::string& themeMode,
+                                  ToastPlacement placement) {
     UiHostWireWriter w(UiHostCommand::ShowNotify);
     w.writeBool(isToolTip);
     w.writeWString(title);
@@ -318,6 +319,8 @@ bool UiHostClient::sendShowNotify(bool isToolTip,
     w.writeRect(anchorRect);
     w.writeBool(nearCaret);
     w.writeString(themeMode);
+    // Optional trailing field: older UIHost builds ignore it and keep the top-right toast.
+    w.writeU8(static_cast<uint8_t>(placement));
     return sendPacket(w);
 }
 

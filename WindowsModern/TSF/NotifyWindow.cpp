@@ -218,7 +218,7 @@ void NotifyWindow::configureForRenderAudit(const std::wstring& title,
 void NotifyWindow::showToast(const std::wstring& title,
                              const std::wstring& message,
                              const RECT& anchorRect,
-                             bool nearCaret,
+                             ToastPlacement placement,
                              const std::string& themeMode,
                              UINT holdDurationMs) {
     if (!m_hwnd || (title.empty() && message.empty())) {
@@ -236,7 +236,7 @@ void NotifyWindow::showToast(const std::wstring& title,
     computeToastSize(dpi, width, height);
 
     POINT pos = {};
-    if (nearCaret) {
+    if (placement == ToastPlacement::NearCaret) {
         pos = ClampPopupToMonitorWorkArea(anchorRect, width, height, ScaleByDpi(8, dpi));
     } else {
         HMONITOR mon = MonitorFromPoint(POINT{anchorRect.left, anchorRect.bottom}, MONITOR_DEFAULTTONEAREST);
@@ -248,7 +248,10 @@ void NotifyWindow::showToast(const std::wstring& title,
         }
         int margin = ScaleByDpi(16, dpi);
         pos.x = work.right - width - margin;
-        pos.y = work.top + margin;
+        // BottomRight sits just above the taskbar's input indicator; TopRight is the classic corner.
+        pos.y = (placement == ToastPlacement::BottomRight)
+            ? work.bottom - height - margin
+            : work.top + margin;
     }
 
     UiPalette pal = ResolveUiPalette(m_themeMode);
@@ -268,7 +271,7 @@ void NotifyWindow::showToast(const std::wstring& title,
 void NotifyWindow::showToolTip(const std::wstring& message,
                                const RECT& anchorRect,
                                const std::string& themeMode) {
-    showToast(L"", message, anchorRect, true, themeMode, kToolTipHoldMs);
+    showToast(L"", message, anchorRect, ToastPlacement::NearCaret, themeMode, kToolTipHoldMs);
 }
 
 void NotifyWindow::hide() {

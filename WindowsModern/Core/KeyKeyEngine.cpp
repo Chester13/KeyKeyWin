@@ -1654,6 +1654,10 @@ void KeyKeyEngineRuntime::refreshAppearanceLocked() {
         if (r.readI32(lastSymPage)) {
             app.lastSymbolTablePage = (lastSymPage > 0) ? lastSymPage : 0;
         }
+        std::string notifyPos;
+        if (r.readString(notifyPos) && !notifyPos.empty()) {
+            app.notifyWindowPosition = std::move(notifyPos);
+        }
         app.candidateFontSize = static_cast<int>(fontSize);
         if (!app.uiLanguage.empty()) {
             m_locale = app.uiLanguage;
@@ -2016,6 +2020,21 @@ const wchar_t* LocalizedToastText(const std::string& uiLang,
 
 } // namespace
 
+std::wstring KeyKeyEngineSession::alphanumericModeToastText() const {
+    if (!m_runtime) return {};
+    std::lock_guard<std::recursive_mutex> lock(m_runtime->m_mutex);
+    if (!m_runtime->m_appearance.showNotifyWindow) return {};
+    const std::string& lang = m_runtime->m_appearance.uiLanguage;
+    if (m_alphanumericMode) {
+        return m_fullWidthMode
+            ? LocalizedToastText(lang, L"英文（全形）", L"英文（全角）", L"English (Full-Width)")
+            : LocalizedToastText(lang, L"英文", L"英文", L"English");
+    }
+    return m_fullWidthMode
+        ? LocalizedToastText(lang, L"中文（全形）", L"中文（全角）", L"Chinese (Full-Width)")
+        : LocalizedToastText(lang, L"中文", L"中文", L"Chinese");
+}
+
 KeyKeyStepResult KeyKeyEngineSession::toggleAlphanumericModeWithToast() {
     KeyKeyStepResult res;
     if (!m_runtime) return res;
@@ -2034,19 +2053,8 @@ KeyKeyStepResult KeyKeyEngineSession::toggleAlphanumericModeWithToast() {
     m_alphanumericMode = !m_alphanumericMode;
     res.handled = true;
     res.stateChanged = true;
-    if (m_runtime->m_appearance.showNotifyWindow) {
-        const std::string& lang = m_runtime->m_appearance.uiLanguage;
-        res.statusToastTitle.clear();
-        if (m_alphanumericMode) {
-            res.statusToastBody = m_fullWidthMode
-                ? LocalizedToastText(lang, L"英文（全形）", L"英文（全角）", L"English (Full-Width)")
-                : LocalizedToastText(lang, L"英文", L"英文", L"English");
-        } else {
-            res.statusToastBody = m_fullWidthMode
-                ? LocalizedToastText(lang, L"中文（全形）", L"中文（全角）", L"Chinese (Full-Width)")
-                : LocalizedToastText(lang, L"中文", L"中文", L"Chinese");
-        }
-    }
+    res.statusToastTitle.clear();
+    res.statusToastBody = alphanumericModeToastText();
     return res;
 }
 

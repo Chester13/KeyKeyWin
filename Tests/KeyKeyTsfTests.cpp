@@ -2481,6 +2481,32 @@ int main(int argc, char* argv[]) {
         Expect(nw.ensureCreated(hInst), "NotifyWindow created cleanly");
         nw.showToast(L"KeyKey", L"\u4E2D\u6587 / \u534A\u5F62", caret, false, "Classic");
         Expect(nw.isVisible(), "NotifyWindow renders toast without error");
+        {
+            MONITORINFO nwMi = {};
+            nwMi.cbSize = sizeof(nwMi);
+            GetMonitorInfoW(MonitorFromPoint(POINT{caret.left, caret.bottom}, MONITOR_DEFAULTTONEAREST), &nwMi);
+            const LONG midX = (nwMi.rcWork.left + nwMi.rcWork.right) / 2;
+            const LONG midY = (nwMi.rcWork.top + nwMi.rcWork.bottom) / 2;
+            RECT nwRc = {};
+            GetWindowRect(nw.hwnd(), &nwRc);
+            Expect(nwRc.right <= nwMi.rcWork.right && nwRc.top >= nwMi.rcWork.top &&
+                   nwRc.left > midX && nwRc.bottom < midY,
+                   "Legacy NotifyWindow toast (nearCaret=false) keeps the classic top-right work-area corner");
+
+            nw.showToast(L"KeyKey", L"中文", caret, ToastPlacement::BottomRight, "Classic");
+            GetWindowRect(nw.hwnd(), &nwRc);
+            Expect(nw.isVisible() &&
+                   nwRc.right <= nwMi.rcWork.right && nwRc.bottom <= nwMi.rcWork.bottom &&
+                   nwRc.left > midX && nwRc.top > midY,
+                   "ToastPlacement::BottomRight anchors the toast to the bottom-right of the work area");
+
+            nw.showToast(L"KeyKey", L"中文", caret, ToastPlacement::NearCaret, "Classic");
+            GetWindowRect(nw.hwnd(), &nwRc);
+            Expect(nw.isVisible() &&
+                   nwRc.left < midX && nwRc.top < midY &&
+                   std::abs(nwRc.left - caret.left) < 200 && std::abs(nwRc.top - caret.bottom) < 200,
+                   "ToastPlacement::NearCaret places the toast next to the text cursor");
+        }
         float nwDpiX = 0.0f, nwDpiY = 0.0f;
         Expect(nw.getRenderTargetDpi(nwDpiX, nwDpiY) && nwDpiX == 96.0f && nwDpiY == 96.0f,
                "NotifyWindow D2D render target locked to 96 DPI (zero HiDPI double-scaling)");
@@ -3495,6 +3521,18 @@ int main(int argc, char* argv[]) {
             ITfThreadMgr* m_inner = nullptr;
         };
 
+        // Isolated user dir enabling the opt-in mode-switch toast (ShouldUseNotifyWindow).
+        std::filesystem::path liveUser = tempUser / "LiveMsctfNotifyUser";
+        std::filesystem::create_directories(liveUser, ec);
+        {
+            std::ofstream plist(liveUser / "com.keykeywin.KeyKey.plist", std::ios::binary);
+            plist << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                  << "<plist version=\"1.0\"><dict>"
+                  << "<key>ShouldUseNotifyWindow</key><string>true</string>"
+                  << "</dict></plist>\n";
+        }
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", liveUser.wstring().c_str());
+
         ITfThreadMgr* realTm = nullptr;
         HRESULT hrTm = CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
                                         IID_ITfThreadMgr, reinterpret_cast<void**>(&realTm));
@@ -3576,6 +3614,33 @@ int main(int argc, char* argv[]) {
                         writeCompI4(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, TF_CONVERSIONMODE_NATIVE);
                         Expect(!liveSvc->isAlphanumericMode() && !liveSvc->isFullWidthMode(),
                                "Restored Chinese half-width mode via real INPUTMODE_CONVERSION");
+
+                        // With ShouldUseNotifyWindow=true, programmatic OPENCLOSE flips (apps / foreign
+                        // layouts) stay silent, while a user Windows Ctrl+Space IME toggle requests the
+                        // mode-switch toast. (Toast rendering itself is covered by Section 14c and the
+                        // NotifyWindow placement check; this live msctf harness has no popup owner.)
+                        Expect(!liveSvc->engineSessionForTest()->alphanumericModeToastText().empty(),
+                               "Live msctf runtime loads ShouldUseNotifyWindow=true from the isolated user plist");
+                        liveSvc->clearLastRequestedStatusToastForTest();
+                        liveSvc->setCtrlSpaceChordOverrideForTest(0);
+                        writeCompI4(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 0);
+                        Expect(liveSvc->isAlphanumericMode() && liveSvc->lastRequestedStatusToastForTest().empty(),
+                               "Programmatic real OPENCLOSE=0 switches to English without a mode-switch toast");
+                        writeCompI4(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
+                        Expect(!liveSvc->isAlphanumericMode() && liveSvc->lastRequestedStatusToastForTest().empty(),
+                               "Programmatic real OPENCLOSE=1 switches back to Chinese without a mode-switch toast");
+                        liveSvc->setCtrlSpaceChordOverrideForTest(1);
+                        writeCompI4(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 0);
+                        Expect(liveSvc->isAlphanumericMode() &&
+                               !liveSvc->lastRequestedStatusToastForTest().empty() &&
+                               liveSvc->lastRequestedStatusToastForTest() ==
+                                   liveSvc->engineSessionForTest()->alphanumericModeToastText(),
+                               "Ctrl+Space real OPENCLOSE=0 switches to English and requests the English mode-switch toast");
+                        liveSvc->clearLastRequestedStatusToastForTest();
+                        writeCompI4(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, TF_CONVERSIONMODE_NATIVE);
+                        Expect(!liveSvc->isAlphanumericMode() && liveSvc->lastRequestedStatusToastForTest().empty(),
+                               "INPUTMODE_CONVERSION change stays silent even while Ctrl+Space is held");
+                        liveSvc->setCtrlSpaceChordOverrideForTest(-1);
 
                         // Verify foreign OPENCLOSE=0 on real msctf.dll while KeyKey profile is deactivated
                         // does NOT flip KeyKey into English mode, and switching back restores OPENCLOSE=1.
@@ -3788,6 +3853,7 @@ int main(int argc, char* argv[]) {
             }
             realTm->Release();
         }
+        SetEnvironmentVariableW(L"KEYKEYWIN_USER_DIR", tempUser.wstring().c_str());
     }
 
     // 11. Generic Module Management in TSF LangBar menu, disabled Ctrl+\ preserved key, and Space selection badge

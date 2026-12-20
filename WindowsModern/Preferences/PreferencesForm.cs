@@ -72,6 +72,7 @@ namespace KeyKeyPreferences
         private ComboBox _cmbUiLang;
         private CheckBox _chkAssociatedPhrase;
         private CheckBox _chkSpaceSelectsCandidate;
+        private ComboBox _cmbNotifyPosition;
         private bool _populatingModules;
 
         // Cantonese controls
@@ -1803,6 +1804,18 @@ namespace KeyKeyPreferences
             toggleGrid.Controls.Add(_chkSpaceSelectsCandidate, 0, 3);
             toggleGrid.SetColumnSpan(_chkSpaceSelectsCandidate, 2);
             AddRow(basicGrid, null, toggleGrid);
+
+            _cmbNotifyPosition = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(280) };
+            _cmbNotifyPosition.Items.AddRange(new object[]
+            {
+                new KeyValuePair<string, string>("TopRight", T("螢幕右上角（預設）", "屏幕右上角（默认）", "Top-right of screen (Default)")),
+                new KeyValuePair<string, string>("BottomRight", T("螢幕右下角（工作列上方）", "屏幕右下角（任务栏上方）", "Bottom-right of screen (above taskbar)")),
+                new KeyValuePair<string, string>("NearCaret", T("輸入游標旁", "输入光标旁", "Next to text cursor"))
+            });
+            _cmbNotifyPosition.DisplayMember = "Value";
+            _cmbNotifyPosition.Enabled = false;
+            _chkShowNotify.CheckedChanged += (s, e) => _cmbNotifyPosition.Enabled = _chkShowNotify.Checked;
+            AddRow(basicGrid, T("提示視窗位置：", "提示窗口位置：", "Notify Window Position:"), _cmbNotifyPosition);
 
             grpBasic.Controls.Add(basicGrid);
             stack.Controls.Add(grpBasic, 0, 1);
@@ -5419,6 +5432,9 @@ namespace KeyKeyPreferences
             _chkAssociatedPhrase.Checked = aroundFilters.Contains("AssociatedPhrase");
             _chkBopomofoCorrection.Checked = aroundFilters.Contains("BopomofoCorrection");
             _chkShowNotify.Checked = _generalDoc.GetBool("ShouldUseNotifyWindow", false);
+            _cmbNotifyPosition.Enabled = _chkShowNotify.Checked;
+            SelectComboByKey(_cmbNotifyPosition, _generalDoc.GetString("NotifyWindowPosition", "TopRight"));
+            if (_cmbNotifyPosition.SelectedIndex < 0) SelectComboByKey(_cmbNotifyPosition, "TopRight");
             _chkSpaceSelectsCandidate.Checked = _generalDoc.GetBool("UseSpaceToSelectHighlightedCandidate", false);
             if (_cmbPhraseReadingMode != null)
             {
@@ -5589,6 +5605,7 @@ namespace KeyKeyPreferences
             _generalDoc.SetBool("ShouldUseFloatingInputBuffer", _chkFloatingInputBuffer.Checked);
             _generalDoc.SetBool("KeyboardFormShouldFollowCursor", _chkKeyboardFollowCursor.Checked);
             _generalDoc.SetBool("ShouldUseNotifyWindow", _chkShowNotify.Checked);
+            _generalDoc.SetString("NotifyWindowPosition", SelectedComboKey(_cmbNotifyPosition, "TopRight"));
             _generalDoc.SetBool("UseSpaceToSelectHighlightedCandidate", _chkSpaceSelectsCandidate.Checked);
             _generalDoc.SetBool("ShouldPlaySoundOnTypingError", _chkPlayErrorSound.Checked);
 

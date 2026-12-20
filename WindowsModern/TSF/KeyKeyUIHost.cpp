@@ -665,10 +665,16 @@ private:
                 RECT effAnchor = (isToolTip && nearCaret && m_inputBufferWindow.isVisible())
                     ? m_inputBufferWindow.cursorAnchorRect()
                     : anchorRect;
+                // Optional trailing placement byte (absent from older TIP builds -> legacy mapping).
+                ToastPlacement placement = nearCaret ? ToastPlacement::NearCaret : ToastPlacement::TopRight;
+                uint8_t placementRaw = 0;
+                if (r.readU8(placementRaw) && placementRaw <= static_cast<uint8_t>(ToastPlacement::NearCaret)) {
+                    placement = static_cast<ToastPlacement>(placementRaw);
+                }
                 if (isToolTip) {
                     targetWin.showToolTip(message, effAnchor, themeMode);
                 } else {
-                    targetWin.showToast(title, message, effAnchor, nearCaret, themeMode);
+                    targetWin.showToast(title, message, effAnchor, placement, themeMode);
                 }
                 return 1;
             }

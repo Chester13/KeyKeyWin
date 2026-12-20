@@ -101,6 +101,7 @@ fn encode_appearance(a: &AppearanceSettings) -> Vec<u8> {
     push_str(&mut b, &a.background_color);
     push_str(&mut b, &a.text_color);
     push_i32(&mut b, a.last_symbol_table_page);
+    push_str(&mut b, &a.notify_window_position);
     b
 }
 

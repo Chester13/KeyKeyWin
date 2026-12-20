@@ -2644,6 +2644,10 @@ STDMETHODIMP KeyKeyTextService::OnChange(REFGUID rguid) {
         return S_OK;
     }
 
+    // OPENCLOSE / CONVERSION can also be flipped by apps or foreign layouts, so the mode-switch
+    // toast is shown only for a user-initiated Windows Ctrl+Space (IME on/off) hotkey.
+    const bool userToggledOpenClose = isOpenClose && isUserCtrlSpaceChordDown();
+
     if (wantAlpha && !m_session->isAlphanumericMode() && (m_session->isComposing() || m_composition != nullptr)) {
         ITfContext* ctx = nullptr;
         if (m_activeContext) {
@@ -2653,9 +2657,9 @@ STDMETHODIMP KeyKeyTextService::OnChange(REFGUID rguid) {
             ctx = getFocusedContext();
         }
         KeyKeyStepResult res = m_session->toggleAlphanumericModeWithToast();
-        res.statusToastTitle.clear();
-        res.statusToastBody.clear();
         m_session->setFullWidthMode(wantFull);
+        res.statusToastTitle.clear();
+        res.statusToastBody = userToggledOpenClose ? m_session->alphanumericModeToastText() : std::wstring();
         applyStepResult(ctx, res, true);
         if (ctx) {
             ctx->Release();
@@ -2664,9 +2668,32 @@ STDMETHODIMP KeyKeyTextService::OnChange(REFGUID rguid) {
         m_session->cancelPendingShiftTap();
         m_session->setAlphanumericMode(wantAlpha);
         m_session->setFullWidthMode(wantFull);
-        syncCompartmentsFromSession();
+        KeyKeyStepResult toast;
+        if (userToggledOpenClose) {
+            toast.statusToastBody = m_session->alphanumericModeToastText();
+        }
+        if (!toast.statusToastBody.empty()) {
+            // Same caret anchor as an idle Shift / language-bar toggle (live system caret first);
+            // presentAuxiliaryPopups() ends with syncCompartmentsFromSession().
+            dismissToolTipWindow();
+            presentAuxiliaryPopups(toast, fallbackCaretRect());
+        } else {
+            syncCompartmentsFromSession();
+        }
     }
     return S_OK;
+}
+
+bool KeyKeyTextService::isUserCtrlSpaceChordDown() const {
+    if (m_ctrlSpaceChordOverrideForTest >= 0) {
+        return m_ctrlSpaceChordOverrideForTest != 0;
+    }
+    // The IME on/off hotkey may be dispatched before or after its keydown is dequeued, so accept
+    // either the thread's queued key state or the physical key state.
+    auto isDown = [](int vk) {
+        return GetKeyState(vk) < 0 || (GetAsyncKeyState(vk) & 0x8000) != 0;
+    };
+    return isDown(VK_CONTROL) && isDown(VK_SPACE);
 }
 
 // ---------------------------------------------------------------------------
@@ -2674,6 +2701,9 @@ STDMETHODIMP KeyKeyTextService::OnChange(REFGUID rguid) {
 // ---------------------------------------------------------------------------
 
 void KeyKeyTextService::presentAuxiliaryPopups(const KeyKeyStepResult& step, const RECT& anchorRect) {
+    if (!step.statusToastBody.empty()) {
+        m_lastRequestedStatusToastForTest = step.statusToastBody;
+    }
     if (!IsSecureMode(m_activateFlags) && !IsNonImmersiveGameUiLessMode(m_activateFlags) && !m_hasThreadFocusLoss) {
         std::string theme = m_runtime ? m_runtime->appearanceSettings().themeMode : "Auto";
         if (step.openPunctuationKeyboard && isPunctuationKeyboardAvailable()) {
@@ -2683,18 +2713,21 @@ void KeyKeyTextService::presentAuxiliaryPopups(const KeyKeyStepResult& step, con
             toggleSymbolWindow(nullptr);
         }
         if (!step.statusToastBody.empty()) {
+            const ToastPlacement placement = ToastPlacementFromSetting(
+                m_runtime ? m_runtime->appearanceSettings().notifyWindowPosition : std::string());
+            const bool nearCaret = (placement == ToastPlacement::NearCaret);
             if (shouldDelegateToUiHost(m_notifyWindow.hwnd())) {
                 m_notifyWindow.hide();
-                m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
+                m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, nearCaret, theme, placement);
             } else if (ensureNotifyWindow()) {
                 if (shouldDelegateToUiHost(m_notifyWindow.hwnd())) {
                     m_notifyWindow.hide();
-                    m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
+                    m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, nearCaret, theme, placement);
                 } else {
-                    m_notifyWindow.showToast(step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
+                    m_notifyWindow.showToast(step.statusToastTitle, step.statusToastBody, anchorRect, placement, theme);
                     if (shouldDelegateToUiHost(m_notifyWindow.hwnd())) {
                         m_notifyWindow.hide();
-                        m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, false, theme);
+                        m_uiHostClient.sendShowNotify(false, step.statusToastTitle, step.statusToastBody, anchorRect, nearCaret, theme, placement);
                     }
                 }
             }

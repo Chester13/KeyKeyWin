@@ -79,6 +79,9 @@ pub struct AppearanceSettings {
     pub background_color: String,
     pub text_color: String,
     pub last_symbol_table_page: i32,
+    /// General-tab `NotifyWindowPosition` for the mode-switch toast: `TopRight` (default),
+    /// `BottomRight`, or `NearCaret`.
+    pub notify_window_position: String,
     /// General-tab `UseSpaceToSelectHighlightedCandidate` (off by default): Space commits the
     /// highlighted candidate in any visible input-method candidate panel. Engine-internal only
     /// (not part of the FFI appearance payload).
@@ -112,6 +115,7 @@ impl Default for AppearanceSettings {
             background_color: String::new(),
             text_color: String::new(),
             last_symbol_table_page: 0,
+            notify_window_position: "TopRight".to_string(),
             space_selects_highlighted_candidate: false,
         }
     }
@@ -1516,6 +1520,12 @@ impl EngineRuntime {
             .trim()
             .to_string();
         app.last_symbol_table_page = root.get_i32("LastSymbolTablePage", 0).max(0);
+        if let Some(pos) = root.get_str("NotifyWindowPosition") {
+            let pos = pos.trim();
+            if matches!(pos, "TopRight" | "BottomRight" | "NearCaret") {
+                app.notify_window_position = pos.to_string();
+            }
+        }
         app.space_selects_highlighted_candidate =
             root.get_bool("UseSpaceToSelectHighlightedCandidate", false);
         self.appearance = app;

@@ -25,6 +25,20 @@ struct KeyKeySymbolCategory {
     bool isButtonList = false;
 };
 
+// Mode-switch status toast placement (`NotifyWindowPosition` in the loader plist). Values are
+// part of the UIHost ShowNotify wire format: append new ones, never renumber.
+enum class ToastPlacement : unsigned char {
+    TopRight = 0,    // Top-right of the monitor work area (classic default)
+    BottomRight = 1, // Bottom-right of the work area, just above the taskbar
+    NearCaret = 2    // Next to the text cursor
+};
+
+inline ToastPlacement ToastPlacementFromSetting(const std::string& value) {
+    if (value == "BottomRight") return ToastPlacement::BottomRight;
+    if (value == "NearCaret") return ToastPlacement::NearCaret;
+    return ToastPlacement::TopRight;
+}
+
 inline std::string TrimAsciiUiTagInline(const std::string& raw) {
     size_t start = 0;
     while (start < raw.size() &&

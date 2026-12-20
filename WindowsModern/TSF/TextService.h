@@ -141,6 +141,11 @@ public:
     PunctuationKeyboardWindow& punctuationKeyboardWindowMutableForTest() { return m_punctuationKeyboardWindow; }
     const NotifyWindow& notifyWindowForTest() const { return m_notifyWindow; }
     NotifyWindow& notifyWindowMutableForTest() { return m_notifyWindow; }
+    // -1 = read the physical keyboard; 0 / 1 = force the Ctrl+Space chord state seen by OnChange.
+    void setCtrlSpaceChordOverrideForTest(int value) { m_ctrlSpaceChordOverrideForTest = value; }
+    // Last status toast body handed to presentAuxiliaryPopups() (before popup availability gates).
+    const std::wstring& lastRequestedStatusToastForTest() const { return m_lastRequestedStatusToastForTest; }
+    void clearLastRequestedStatusToastForTest() { m_lastRequestedStatusToastForTest.clear(); }
     const NotifyWindow& toolTipWindowForTest() const { return m_toolTipWindow; }
     const SymbolWindow& symbolWindowForTest() const { return m_symbolWindow; }
     SymbolWindow& symbolWindowMutableForTest() { return m_symbolWindow; }
@@ -244,6 +249,7 @@ private:
     void onUiElementShowChanged(bool wantShow);
     void endUIElementIfNeeded();
     void syncCompartmentsFromSession();
+    bool isUserCtrlSpaceChordDown() const;
     FloatingBarState buildFloatingBarState() const;
     void syncFloatingBar(bool allowShow, bool deferredForWinSpace, bool forceAsyncReveal = false);
     void persistLoaderPlistKey(const std::string& key, const std::string& value);
@@ -284,6 +290,8 @@ private:
     DWORD m_openCloseCompSinkCookie = TF_INVALID_COOKIE;
     DWORD m_conversionCompSinkCookie = TF_INVALID_COOKIE;
     bool m_updatingCompartments = false;
+    int m_ctrlSpaceChordOverrideForTest = -1;
+    std::wstring m_lastRequestedStatusToastForTest;
     bool m_inOwnEditSession = false;
     ITfComposition* m_composition = nullptr;
     ITfContext* m_compositionContext = nullptr;

@@ -56,7 +56,8 @@ public:
                         const std::wstring& message,
                         const RECT& anchorRect,
                         bool nearCaret,
-                        const std::string& themeMode);
+                        const std::string& themeMode,
+                        ToastPlacement placement = ToastPlacement::TopRight);
     bool sendHideNotify(bool isToolTip);
     bool sendShowPunctKeyboard(const RECT& anchorRect,
                                bool followCursor,

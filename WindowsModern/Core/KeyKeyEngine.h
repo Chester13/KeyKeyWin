@@ -83,6 +83,7 @@ struct KeyKeyAppearanceSettings {
     std::string backgroundColor;
     std::string textColor;
     int lastSymbolTablePage = 0;
+    std::string notifyWindowPosition = "TopRight"; // "TopRight", "BottomRight", "NearCaret"
 };
 
 struct KeyKeyStepResult {
@@ -281,6 +282,10 @@ public:
 
     // Refresh snapshot of current composition and candidate state.
     KeyKeyStepResult snapshotState() const;
+
+    // Localized Chinese/English (+ Full-Width) status toast text for the current mode, or empty
+    // when the mode-switch notify window (`ShouldUseNotifyWindow`) is disabled.
+    std::wstring alphanumericModeToastText() const;
 
     // Mode helpers that return toast info when notifications are enabled.
     KeyKeyStepResult toggleAlphanumericModeWithToast();

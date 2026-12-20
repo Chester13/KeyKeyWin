@@ -28,9 +28,20 @@ public:
     void showToast(const std::wstring& title,
                    const std::wstring& message,
                    const RECT& anchorRect,
-                   bool nearCaret,
+                   ToastPlacement placement,
                    const std::string& themeMode,
                    UINT holdDurationMs = kDefaultToastHoldMs);
+    // Legacy form: nearCaret=false keeps the classic top-right placement.
+    void showToast(const std::wstring& title,
+                   const std::wstring& message,
+                   const RECT& anchorRect,
+                   bool nearCaret,
+                   const std::string& themeMode,
+                   UINT holdDurationMs = kDefaultToastHoldMs) {
+        showToast(title, message, anchorRect,
+                  nearCaret ? ToastPlacement::NearCaret : ToastPlacement::TopRight,
+                  themeMode, holdDurationMs);
+    }
     void showToolTip(const std::wstring& message,
                      const RECT& anchorRect,
                      const std::string& themeMode);
